@@ -430,8 +430,8 @@ export class GraphicsPipelineController {
       }
     }
 
-    // 3. View Distance (camera far plane)
-    const targetFar = g.viewDistance === 'far' ? 95 : g.viewDistance === 'medium' ? 72 : 52;
+    // 3. View Distance (camera far plane — extended for open-air Exterior Security Grounds)
+    const targetFar = g.viewDistance === 'far' ? 145 : g.viewDistance === 'medium' ? 105 : 78;
     if (Math.abs(this.camera.far - targetFar) > 0.5) {
       this.camera.far = targetFar;
       this.camera.updateProjectionMatrix();
@@ -508,6 +508,8 @@ export class GraphicsPipelineController {
   }
 
   public render(): void {
+    const gl = this.renderer.getContext();
+    if (!gl || gl.isContextLost()) return;
     if (this.useComposer && this.composer) {
       this.composer.render();
     } else {

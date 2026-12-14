@@ -91,6 +91,11 @@ export const SECTOR_CENTERS: Record<ZoneId, { x: number; z: number; label: strin
   containment: { x: 22.0, z: -39.0, label: 'Containment Wing' },
   tunnels: { x: -18.0, z: -39.0, label: 'Maint. Tunnels' },
   reactor: { x: 0, z: -46.5, label: 'Reactor Complex' },
+  exterior: { x: 0, z: 15.0, label: 'Exterior Security Grounds' },
+  security_annex: { x: -32.5, z: 22.0, label: 'Security Annex' },
+  warehouse: { x: 33.0, z: 12.0, label: 'Industrial Warehouse' },
+  aux_research: { x: 0, z: 48.0, label: 'Auxiliary Research Bldg' },
+  service_tunnel: { x: -30.5, z: -12.0, label: 'Service Tunnel' },
 };
 
 const SECTOR_BOUNDS: Record<ZoneId, { minX: number; maxX: number; minZ: number; maxZ: number }> = {
@@ -105,17 +110,24 @@ const SECTOR_BOUNDS: Record<ZoneId, { minX: number; maxX: number; minZ: number; 
   containment: { minX: 10, maxX: 34, minZ: -47, maxZ: -31 },
   tunnels: { minX: -36, maxX: -10, minZ: -47, maxZ: -31 },
   reactor: { minX: -10, maxX: 10, minZ: -53, maxZ: -37 },
+  exterior: { minX: -24, maxX: 24, minZ: 7, maxZ: 45 },
+  security_annex: { minX: -42, maxX: -24, minZ: 7, maxZ: 31 },
+  warehouse: { minX: 24, maxX: 44, minZ: -13, maxZ: 35 },
+  aux_research: { minX: -18, maxX: 18, minZ: 45, maxZ: 61 },
+  service_tunnel: { minX: -36, maxX: -24, minZ: -31, maxZ: 7 },
 };
 
 export function createDefaultManualChecklist(): ManualChecklistItem[] {
   return [
-    { id: 'mc_lighting', area: 'Visual Polish', label: 'Power OFF red emergency beacons -> Power ON zone lighting (steel-blue / clinical white / warm amber)', checked: false },
-    { id: 'mc_ramps', area: 'Verticality', label: 'Loading Bay, Ops overlook, Archives mezzanine, Containment gallery & Reactor dual-stair perimeter platforms', checked: false },
-    { id: 'mc_doorways', area: 'Map Flow', label: 'All 12 purchasable doorways open cleanly and allow comfortable horde kiting across all 3 zones', checked: false },
-    { id: 'mc_shafts', area: 'Windows', label: 'All 17 zombie windows have clear ground floor landings (including Reactor north window & Loading west window)', checked: false },
+    { id: 'mc_lighting', area: 'Visual Polish', label: 'Power OFF red emergency beacons -> Power ON zone lighting & exterior floodlights', checked: false },
+    { id: 'mc_exterior', area: 'Exterior', label: 'Exterior Security Grounds: checkpoint deck, military trucks, fencing, comms tower & open night sky', checked: false },
+    { id: 'mc_buildings', area: 'Expansion', label: 'Security Annex, Industrial Warehouse, Auxiliary Research Bldg & Underground Service Tunnel loops', checked: false },
+    { id: 'mc_ramps', area: 'Verticality', label: 'All interior & exterior staircases, catwalks, overlooks, and guardrails navigate cleanly', checked: false },
+    { id: 'mc_doorways', area: 'Map Flow', label: 'All 20 purchasable doorways open cleanly and connect underground & surface loops', checked: false },
+    { id: 'mc_shafts', area: 'Windows', label: 'All 28 zombie windows have clear ground floor landings & solid exterior shafts', checked: false },
     { id: 'mc_quests', area: 'Quests', label: 'All 3 Easter Egg quests (Vortex / Cryo / Singularity) remain completable end-to-end', checked: false },
     { id: 'mc_hounds', area: 'Spawns', label: 'Ember Hounds spawn only via lightning strikes on clear floor (never in windows or walls)', checked: false },
-    { id: 'mc_traps', area: 'Systems', label: 'All 6 traps and 3 buildable workbenches remain functional and unobstructed', checked: false },
+    { id: 'mc_traps', area: 'Systems', label: 'All 8 traps and 4 buildable workbenches remain functional and unobstructed', checked: false },
   ];
 }
 

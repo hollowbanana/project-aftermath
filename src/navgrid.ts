@@ -5,10 +5,10 @@ import { AABB } from './types';
  * locked doors, and facility furniture.
  */
 export class NavGrid {
-  public readonly minX = -38;
-  public readonly maxX = 42;
+  public readonly minX = -46;
+  public readonly maxX = 48;
   public readonly minZ = -55;
-  public readonly maxZ = 10;
+  public readonly maxZ = 64;
   public readonly cellSize = 1.0;
   public readonly cols: number;
   public readonly rows: number;
@@ -337,7 +337,7 @@ export class NavGrid {
 
     let found = false;
     let expanded = 0;
-    while (heapIdx.length > 0 && expanded < 1600) {
+    while (heapIdx.length > 0 && expanded < 4800) {
       const cur = popHeap();
       if (closed[cur]) continue;
       closed[cur] = 1;

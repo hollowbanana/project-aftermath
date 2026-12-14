@@ -121,6 +121,35 @@ export function hadSavedGraphicsSettings(): boolean {
   return lastLoadedHadGraphics;
 }
 
+const WEAPON_SWITCH_ACTIONS: readonly KeybindAction[] = ['weapon1', 'weapon2', 'weapon3'];
+
+export function isForbiddenWeaponSwitchBinding(action: KeybindAction, code: string): boolean {
+  if (!WEAPON_SWITCH_ACTIONS.includes(action)) return false;
+  return code === 'Mouse0' || code === 'Mouse2';
+}
+
+export function sanitizeKeybinds(keybinds: KeybindConfig): KeybindConfig {
+  const clean: KeybindConfig = { ...keybinds };
+  if (!clean.shoot) clean.shoot = DEFAULT_KEYBINDS.shoot;
+  if (!clean.ads) clean.ads = DEFAULT_KEYBINDS.ads;
+  if (clean.shoot === clean.ads) {
+    clean.shoot = DEFAULT_KEYBINDS.shoot;
+    clean.ads = DEFAULT_KEYBINDS.ads;
+  }
+  for (const action of WEAPON_SWITCH_ACTIONS) {
+    const code = clean[action];
+    if (
+      !code ||
+      isForbiddenWeaponSwitchBinding(action, code) ||
+      code === clean.shoot ||
+      code === clean.ads
+    ) {
+      clean[action] = DEFAULT_KEYBINDS[action];
+    }
+  }
+  return clean;
+}
+
 function mergeParsedSettings(raw: string | null): PlayerSettings {
   const base = cloneDefaultSettings();
   if (!raw) {
@@ -148,6 +177,7 @@ function mergeParsedSettings(raw: string | null): PlayerSettings {
           base.keybinds[action] = val;
         }
       }
+      base.keybinds = sanitizeKeybinds(base.keybinds);
     }
     if (parsed.graphics && typeof parsed.graphics === 'object') {
       lastLoadedHadGraphics = true;

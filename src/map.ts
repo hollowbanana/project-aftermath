@@ -26,6 +26,7 @@ import {
   ZoneId,
 } from './types';
 import { WEAPON_DEFS } from './weapons';
+import { buildSurfaceExpansion } from './mapExpansion';
 
 export interface FacilityLight {
   light: THREE.PointLight;
@@ -70,6 +71,7 @@ export interface FacilityMap {
   overclockStation: OverclockStationState;
   powerSwitch: PowerSwitchState;
   lights: FacilityLight[];
+  propLights: THREE.PointLight[];
   hemiLight: THREE.HemisphereLight;
   dirLight: THREE.DirectionalLight;
   dustPoints: THREE.Points;
@@ -97,6 +99,11 @@ const ZONE_NAMES: Record<ZoneId, string> = {
   containment: 'SECTOR 09 — CONTAINMENT WING',
   tunnels: 'SECTOR 10 — MAINTENANCE TUNNELS',
   reactor: 'SECTOR 11 — REACTOR COMPLEX',
+  exterior: 'SECTOR 12 — EXTERIOR SECURITY GROUNDS',
+  security_annex: 'SECTOR 13 — SECURITY ANNEX',
+  warehouse: 'SECTOR 14 — INDUSTRIAL WAREHOUSE',
+  aux_research: 'SECTOR 15 — AUXILIARY RESEARCH BUILDING',
+  service_tunnel: 'SECTOR 16 — UNDERGROUND SERVICE TUNNEL',
 };
 
 function makeSignTexture(title: string, subtitle: string, accentHex = '#e6a832'): THREE.CanvasTexture {
@@ -267,16 +274,22 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   const workbenches: BuildableWorkbenchDef[] = [];
   const lights: FacilityLight[] = [];
 
-  // Interior windows whose rear spawn shafts sit inside an adjacent expansion room
+  // Interior windows whose rear spawn shafts sit inside an adjacent expansion room or exterior yard
   const INTERIOR_WINDOW_IDS = new Set<string>([
     'win_lab_west',
     'win_lab_east',
+    'win_lab_south',
     'win_barracks_west',
     'win_barracks_east',
     'win_power_north',
+    'win_power_west',
     'win_research_east',
     'win_research_north',
     'win_testing_north',
+    'win_loading_south',
+    'win_loading_west',
+    'win_ops_south',
+    'win_ops_east',
   ]);
 
   // Helper to create a textured concrete wall with accurate UV repeat & AABB collider
@@ -324,19 +337,25 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
   };
 
-  // Floor & Ceiling across full expanded facility bounding box (x: -38..42, z: -55..10)
-  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(86, 70), floorMat);
+  // Floor & Ceiling across underground facility (x: -38..44, z: -55..7; exterior z > 7 has open sky)
+  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(86, 65), floorMat);
   floorMesh.rotation.x = -Math.PI / 2;
-  floorMesh.position.set(2, 0, -22.5);
+  floorMesh.position.set(2, 0, -25.5);
   floorMesh.receiveShadow = true;
   scene.add(floorMesh);
   staticSolidMeshes.push(floorMesh);
 
-  const ceilMesh = new THREE.Mesh(new THREE.PlaneGeometry(86, 70), ceilMat);
-  ceilMesh.rotation.x = Math.PI / 2;
-  ceilMesh.position.set(2, WALL_H, -22.5);
-  scene.add(ceilMesh);
-  staticSolidMeshes.push(ceilMesh);
+  const ceilMeshNorth = new THREE.Mesh(new THREE.PlaneGeometry(80, 44), ceilMat);
+  ceilMeshNorth.rotation.x = Math.PI / 2;
+  ceilMeshNorth.position.set(2, WALL_H, -35.0); // x: -38..42, z: -57..-13
+  scene.add(ceilMeshNorth);
+  staticSolidMeshes.push(ceilMeshNorth);
+
+  const ceilMeshSouth = new THREE.Mesh(new THREE.PlaneGeometry(62, 20), ceilMat);
+  ceilMeshSouth.rotation.x = Math.PI / 2;
+  ceilMeshSouth.position.set(-7, WALL_H, -3.0); // x: -38..24, z: -13..7
+  scene.add(ceilMeshSouth);
+  staticSolidMeshes.push(ceilMeshSouth);
 
   // Helper to add a wall with a 3.2m doorway gap and animated blast door
   const addDoorWall = (
@@ -561,10 +580,13 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       plankMeshes.push(plank);
     }
 
-    // Subtle red eerie backlight in window alcove
-    const winLight = new THREE.PointLight(0x882218, 2.2, 5.5, 1.8);
-    winLight.position.set(x - inwardX * 0.9, 1.8, z - inwardZ * 0.9);
-    scene.add(winLight);
+    // Subtle red eerie emissive backlight strip inside window alcove (zero dynamic PointLight cost)
+    const winGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(isEW ? winW * 0.72 : 0.08, 0.14, isEW ? 0.08 : winW * 0.72),
+      redAccentMat
+    );
+    winGlow.position.set(x - inwardX * 0.85, 1.92, z - inwardZ * 0.85);
+    scene.add(winGlow);
 
     windows.push({
       id,
@@ -708,8 +730,12 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   // ============================================================
 
   // --- ZONE 6: UNDERGROUND LOADING BAY (x: -24..-7, z: -13..7) ---
-  addWindowWall('win_loading_south', 'loading', -24, 7, -7, 7, -15.5, 0, -1);
-  addWindowWall('win_loading_west', 'loading', -24, -13, -24, 7, -3.0, 1, 0);
+  // South wall: existing window at x=-15.5 + Exterior Airlock Door at x=-10.2 (1250 pts)
+  addWindowWall('win_loading_south', 'loading', -24, 7, -13.0, 7, -15.5, 0, -1);
+  addDoorWall('door_loading_exterior', 'EXTERIOR GROUNDS', 1250, false, ['loading', 'exterior'], -13.0, 7, -7, 7, -10.2);
+  // West wall: existing window at z=-3.0 + Service Tunnel Door at z=2.2 (1000 pts)
+  addWindowWall('win_loading_west', 'loading', -24, -13, -24, -0.5, -3.0, 1, 0);
+  addDoorWall('door_loading_service', 'SERVICE TUNNEL', 1000, false, ['loading', 'service_tunnel'], -24, -0.5, -24, 7, 2.2);
   // Elevated steel gantry helper with grounded support columns & optional industrial safety railings
   const addWalkablePlatform = (
     id: string,
@@ -959,8 +985,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
 
   // --- ZONE 7: MILITARY OPERATIONS CENTER (x: 7..24, z: -13..7) ---
   addWindowWall('win_ops_south', 'ops', 7, 7, 24, 7, 15.5, 0, -1);
-  addWindowWall('win_ops_east', 'ops', 24, -13, 24, 7, -3.0, -1, 0);
-  // Upper Tactical Overlook in South-East Ops (y=1.35m, clear of win_ops_east at z=-3.0 & win_ops_south at x=15.5) with dual flanking stairs
+  addDoorWall('door_ops_warehouse', 'INDUSTRIAL WAREHOUSE', 1500, false, ['ops', 'warehouse'], 24, -13, 24, -5.0, -8.5);
+  addWindowWall('win_ops_east', 'ops', 24, -5.0, 24, 7, -1.5, -1, 0);
+  // Upper Tactical Overlook in South-East Ops (y=1.35m, clear of win_ops_east at z=-1.5 & win_ops_south at x=15.5) with dual flanking stairs
   addWalkablePlatform('plat_ops_overlook', 18.2, 23.4, 0.4, 6.4, 1.35, ['S', 'E']);
   addWalkableStairs('stairs_ops_west', 15.0, 18.2, 1.0, 3.6, 0.0, 1.35, 'x', 7);
   addWalkableStairs('stairs_ops_north', 18.8, 21.6, -2.6, 0.4, 0.0, 1.35, 'z', 7);
@@ -993,7 +1020,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addCatwalkGuardrail('rail_containment_e_s', 15.92, -35.55, 15.92, -34.6, 1.60);
 
   // --- ZONE 10: MAINTENANCE TUNNELS (x: -36..-10, z: -47..-31) ---
-  addWall(-36, -31, -24, -31);
+  addDoorWall('door_tunnels_service', 'SERVICE TUNNEL', 1500, false, ['tunnels', 'service_tunnel'], -36, -31, -24, -31, -30.5);
   addWindowWall('win_tunnels_west', 'tunnels', -36, -47, -36, -31, -39.0, 1, 0);
   addWindowWall('win_tunnels_north', 'tunnels', -36, -47, -10, -47, -23.0, 0, 1);
   // East wall connects to Reactor Complex (2000 pts, power req)
@@ -2845,7 +2872,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     prePowerColor: number,
     postPowerColor: number,
     flickerStrength: number,
-    distance = 17.5
+    distance = 17.5,
+    yPos = WALL_H - 0.06
   ) => {
     const fixtureMat = new THREE.MeshStandardMaterial({
       color: prePowerColor,
@@ -2853,11 +2881,11 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       emissiveIntensity: prePowerIntensity > 3 ? 2.0 : 0.9,
     });
     const fixture = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.10, 0.34), fixtureMat);
-    fixture.position.set(x, WALL_H - 0.06, z);
+    fixture.position.set(x, yPos, z);
     scene.add(fixture);
 
     const pt = new THREE.PointLight(prePowerColor, prePowerIntensity, distance, 1.45);
-    pt.position.set(x, WALL_H - 0.35, z);
+    pt.position.set(x, yPos - 0.29, z);
     scene.add(pt);
 
     lights.push({
@@ -2950,14 +2978,14 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addCeilingLight(7.5, -49.5, 7.5, 20, 0xd42e1c, 0xffbc5c, 0.30, 16.5);
 
   // ============================================================
-  // ATMOSPHERIC DUST PARTICLES (COVERS ALL 11 SECTORS)
+  // ATMOSPHERIC DUST PARTICLES (COVERS ALL 16 SECTORS)
   // ============================================================
-  const dustCount = 620;
+  const dustCount = 720;
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
-    dustPos[i * 3] = -36 + Math.random() * 76;
-    dustPos[i * 3 + 1] = 0.3 + Math.random() * (WALL_H - 0.6);
-    dustPos[i * 3 + 2] = -53 + Math.random() * 60;
+    dustPos[i * 3] = -42 + Math.random() * 86;
+    dustPos[i * 3 + 1] = 0.3 + Math.random() * 5.2;
+    dustPos[i * 3 + 2] = -53 + Math.random() * 114;
   }
   const dustGeo = new THREE.BufferGeometry();
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
@@ -3010,6 +3038,12 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   const getZoneAt = (x: number, z: number): ZoneId => {
+    if (z >= 45) return 'aux_research';
+    if (z >= 7) {
+      if (x < -24) return 'security_annex';
+      if (x > 24) return 'warehouse';
+      return 'exterior';
+    }
     if (z < -37) {
       if (x < -10) return 'tunnels';
       if (x > 10) return 'containment';
@@ -3020,6 +3054,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       if (x > 10) return 'containment';
       return 'testing';
     }
+    if (x < -24) return 'service_tunnel';
+    if (x > 24 && z > -13) return 'warehouse';
     if (z > -7) {
       if (x < -7) return 'loading';
       if (x > 7) return 'ops';
@@ -3079,7 +3115,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   // ============================================================
-  // DEDICATED EMBER HOUND GROUND SPAWN POINTS (ALL 11 SECTORS)
+  // DEDICATED EMBER HOUND GROUND SPAWN POINTS (ALL 16 SECTORS)
   // ============================================================
   const houndSpawns: HoundSpawnPoint[] = [
     // Sector 01 — Starting Lab
@@ -3135,6 +3171,84 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     { id: 'hs_reac_e', zone: 'reactor', x: 5.5, z: -43.5 },
   ];
 
+  // ============================================================
+  // BUILD SURFACE EXPANSION (EXTERIOR GROUNDS + 3 BUILDINGS + SERVICE TUNNEL)
+  // ============================================================
+  buildSurfaceExpansion({
+    scene,
+    texLoader,
+    colliders,
+    supportSurfaces,
+    staticSolidMeshes,
+    lights,
+    houndSpawns,
+    ordnanceLocations,
+    trimMat,
+    propSteelMat,
+    woodMat,
+    redAccentMat,
+    hazardNosingMat,
+    screenBlueMat,
+    screenAmberMat,
+    screenGreenMat,
+    conduitMat,
+    ceilMat,
+    makeSignTexture,
+    loadTileTexture,
+    addWall,
+    addDoorWall,
+    addWindowWall,
+    addWalkablePlatform,
+    addWalkableStairs,
+    addCatwalkGuardrail,
+    addPropBox,
+    addWallBuy,
+    addTrap,
+    addWorkbench,
+    addWorkstation,
+    addLockerBank,
+    addConduitPipe,
+    addWallSign,
+    addContainmentTube,
+    addCeilingLight,
+    addEmergencyBeacon,
+  });
+
+  // Collect all secondary prop/interactable PointLights so main.ts can enforce a strict
+  // nearest-N active PointLight budget (prevents WebGL2 shader uniform overflow & boosts FPS!)
+  const managedCeilingLights = new Set<THREE.PointLight>(lights.map((fl) => fl.light));
+  const propLights: THREE.PointLight[] = [];
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.PointLight && !managedCeilingLights.has(obj)) {
+      // Skip camera-attached lights (viewmodel / muzzle)
+      let p: THREE.Object3D | null = obj.parent;
+      let isCameraChild = false;
+      while (p) {
+        if (p instanceof THREE.Camera) {
+          isCameraChild = true;
+          break;
+        }
+        p = p.parent;
+      }
+      if (!isCameraChild) {
+        propLights.push(obj);
+      }
+    }
+  });
+
+  // Initialize distant lights to visible = false before first render so WebGL2 compiles a lean shader
+  for (let i = 0; i < lights.length; i++) {
+    const pos = lights[i].light.position;
+    lights[i].light.visible = pos.x * pos.x + pos.z * pos.z < 20 * 20;
+  }
+  const tmpWorld = new THREE.Vector3();
+  for (let i = 0; i < propLights.length; i++) {
+    propLights[i].getWorldPosition(tmpWorld);
+    if (tmpWorld.x * tmpWorld.x + tmpWorld.z * tmpWorld.z > 16 * 16) {
+      propLights[i].visible = false;
+    }
+  }
+
   return {
     colliders,
     supportSurfaces,
@@ -3158,6 +3272,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     overclockStation,
     powerSwitch,
     lights,
+    propLights,
     hemiLight: hemi,
     dirLight,
     dustPoints,

@@ -55,6 +55,11 @@ export type DevSpawnLocation =
   | 'containment'
   | 'tunnels'
   | 'reactor'
+  | 'exterior'
+  | 'security_annex'
+  | 'warehouse'
+  | 'aux_research'
+  | 'service_tunnel'
   | 'hound_spawn';
 
 export interface DevCustomTab {
@@ -316,6 +321,11 @@ const TELEPORT_LOCATIONS: Array<{ id: string; label: string }> = [
   { id: 'containment', label: 'Containment Wing' },
   { id: 'tunnels', label: 'Maint. Tunnels' },
   { id: 'reactor', label: 'Reactor Complex' },
+  { id: 'exterior', label: 'Exterior Grounds' },
+  { id: 'security_annex', label: 'Security Annex' },
+  { id: 'warehouse', label: 'Industrial Warehouse' },
+  { id: 'aux_research', label: 'Aux Research Bldg' },
+  { id: 'service_tunnel', label: 'Service Tunnel' },
   { id: 'overclock', label: 'Overclock Station' },
   { id: 'locker', label: 'Ordnance Locker' },
 ];
@@ -799,6 +809,11 @@ export class DevModeController {
             <option value="containment" ${this.zombieLocation === 'containment' ? 'selected' : ''}>Containment Wing</option>
             <option value="tunnels" ${this.zombieLocation === 'tunnels' ? 'selected' : ''}>Maint. Tunnels</option>
             <option value="reactor" ${this.zombieLocation === 'reactor' ? 'selected' : ''}>Reactor Complex</option>
+            <option value="exterior" ${this.zombieLocation === 'exterior' ? 'selected' : ''}>Exterior Grounds</option>
+            <option value="security_annex" ${this.zombieLocation === 'security_annex' ? 'selected' : ''}>Security Annex</option>
+            <option value="warehouse" ${this.zombieLocation === 'warehouse' ? 'selected' : ''}>Industrial Warehouse</option>
+            <option value="aux_research" ${this.zombieLocation === 'aux_research' ? 'selected' : ''}>Aux Research Bldg</option>
+            <option value="service_tunnel" ${this.zombieLocation === 'service_tunnel' ? 'selected' : ''}>Service Tunnel</option>
             <option value="hound_spawn" ${this.zombieLocation === 'hound_spawn' ? 'selected' : ''}>Valid Hound Spawn</option>
           </select>
         </label>

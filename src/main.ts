@@ -64,8 +64,10 @@ import {
   cloneDefaultSettings,
   formatBindingCode,
   hadSavedGraphicsSettings,
+  isForbiddenWeaponSwitchBinding,
   loadPlayerSettingsAsync,
   loadPlayerSettingsSync,
+  sanitizeKeybinds,
   savePlayerSettings,
 } from './settings';
 import {
@@ -1051,14 +1053,17 @@ class ProjectAftermathGame {
     if (this.matchesAction(code, 'inspectWeapon')) {
       this.tryStartInspectWeapon();
     }
-    if (!this.lastStandActive) {
+    const isPrimaryMouseOrFireAds =
+      code === 'Mouse0' ||
+      code === 'Mouse2' ||
+      this.matchesAction(code, 'shoot') ||
+      this.matchesAction(code, 'ads');
+    if (!this.lastStandActive && !isPrimaryMouseOrFireAds) {
       if (this.matchesAction(code, 'weapon1')) {
         this.switchWeapon(0);
-      }
-      if (this.matchesAction(code, 'weapon2') && this.loadout.length > 1) {
+      } else if (this.matchesAction(code, 'weapon2') && this.loadout.length > 1) {
         this.switchWeapon(1);
-      }
-      if (this.matchesAction(code, 'weapon3') && this.loadout.length > 2) {
+      } else if (this.matchesAction(code, 'weapon3') && this.loadout.length > 2) {
         this.switchWeapon(2);
       }
     }
@@ -1361,8 +1366,23 @@ class ProjectAftermathGame {
       }
 
       if (this.settingsOpen && this.rebindingAction) {
+        const targetEl = e.target as HTMLElement | null;
+        const clickedUiControl = Boolean(targetEl?.closest('button, input, select, a'));
+        // Never allow accidental UI button clicks (e.g. Back/Apply/Reset/other keybind buttons) to bind Mouse0
+        if (e.button === 0 && clickedUiControl && this.rebindingAction !== 'shoot') {
+          this.rebindingAction = null;
+          this.renderSettingsUI();
+          return;
+        }
         e.preventDefault();
+        if (isForbiddenWeaponSwitchBinding(this.rebindingAction, mCode)) {
+          this.rebindingAction = null;
+          this.renderSettingsUI();
+          this.showToast('LMB / RMB CANNOT BE BOUND TO WEAPON SWITCHING');
+          return;
+        }
         this.settings.keybinds[this.rebindingAction] = mCode;
+        this.settings.keybinds = sanitizeKeybinds(this.settings.keybinds);
         this.rebindingAction = null;
         savePlayerSettings(this.settings);
         this.renderSettingsUI();
@@ -1377,9 +1397,10 @@ class ProjectAftermathGame {
       }
       if (!this.activeInputs.has(mCode)) {
         this.activeInputs.add(mCode);
-        // Universal Dual-Wield Input Isolation: LMB fires Left Hand, RMB fires Right Hand, no unintended actions
+        // Universal Dual-Wield Input Isolation: LMB fires Left Hand, RMB fires Right Hand, no ADS or unintended actions
         if (this.isDualWieldActive() && (e.button === 0 || e.button === 2)) {
           e.preventDefault();
+          this.fireTriggerConsumed = true;
           if (e.button === 0) {
             this.dualLeftTriggerConsumed = false;
             this.fireDualWieldHand('left');
@@ -1431,6 +1452,7 @@ class ProjectAftermathGame {
         e.preventDefault();
         if (code !== 'Escape') {
           this.settings.keybinds[this.rebindingAction] = code;
+          this.settings.keybinds = sanitizeKeybinds(this.settings.keybinds);
           savePlayerSettings(this.settings);
         }
         this.rebindingAction = null;
@@ -6018,50 +6040,67 @@ class ProjectAftermathGame {
     const ab = this.specialAtmoBlend;
 
     // Fog & backdrop shift: cold industrial darkness <-> smoky dark ember-crimson haze
-    const baseFogDensity = gfx.viewDistance === 'far' ? 0.040 : gfx.viewDistance === 'medium' ? 0.046 : 0.054;
-    const specialFogDensity = gfx.viewDistance === 'near' ? 0.064 : 0.068;
+    // Ease fog density when outside in Exterior Security Grounds so distant buildings & checkpoint remain clearly readable
+    const curZone = this.facility.getZoneAt(this.camera.position.x, this.camera.position.z);
+    const isExterior = curZone === 'exterior';
+    const indoorFog = gfx.viewDistance === 'far' ? 0.038 : gfx.viewDistance === 'medium' ? 0.045 : 0.052;
+    const exteriorFog = gfx.viewDistance === 'far' ? 0.017 : gfx.viewDistance === 'medium' ? 0.022 : 0.028;
+    const baseFogDensity = isExterior ? exteriorFog : indoorFog;
+    const specialFogDensity = isExterior ? 0.036 : gfx.viewDistance === 'near' ? 0.064 : 0.068;
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.copy(this.atmoNormalFogCol).lerp(this.atmoSpecialFogCol, ab);
+      this.atmoTmpCol.setHex(isExterior ? 0x0d1522 : 0x090c10);
+      this.scene.fog.color.copy(this.atmoTmpCol).lerp(this.atmoSpecialFogCol, ab);
       this.scene.fog.density = THREE.MathUtils.lerp(baseFogDensity, specialFogDensity, ab);
     }
     if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.setHex(0x090b0f).lerp(this.atmoSpecialBgCol, ab);
+      this.scene.background.setHex(isExterior ? 0x0d1626 : 0x090b0f).lerp(this.atmoSpecialBgCol, ab);
     }
 
-    // Hemisphere & directional tint (boosted on Potato/Low lighting so silhouettes & interactables stay 100% readable)
+    // Hemisphere & directional tint (boosted on Potato/Low & outdoors so silhouettes & interactables stay 100% readable)
     const potatoFillBoost = isPotato ? 0.58 : gfx.lightingQuality === 'low' ? 0.24 : 0;
-    const baseHemiIntensity = (this.powerOn ? 1.25 : 0.95) + potatoFillBoost;
+    const extFillBoost = isExterior ? 0.35 : 0;
+    const baseHemiIntensity = (this.powerOn ? 1.25 : 0.95) + potatoFillBoost + extFillBoost;
     this.facility.hemiLight.intensity = THREE.MathUtils.lerp(baseHemiIntensity, 0.96 + potatoFillBoost * 0.7, ab);
-    this.facility.hemiLight.color.setHex(0x5a7088).lerp(this.atmoSpecialHemiCol, ab);
-    this.facility.hemiLight.groundColor.setHex(0x1c2026).lerp(this.atmoSpecialHemiGnd, ab);
-    this.facility.dirLight.color.setHex(0xc2d8ee).lerp(this.atmoSpecialDirCol, ab);
-    this.facility.dirLight.intensity = THREE.MathUtils.lerp(1.15 + potatoFillBoost * 0.65, 0.88 + potatoFillBoost * 0.5, ab);
+    this.facility.hemiLight.color.setHex(isExterior ? 0x7392b8 : 0x5a7088).lerp(this.atmoSpecialHemiCol, ab);
+    this.facility.hemiLight.groundColor.setHex(isExterior ? 0x222832 : 0x1c2026).lerp(this.atmoSpecialHemiGnd, ab);
+    this.facility.dirLight.color.setHex(isExterior ? 0xd2e4ff : 0xc2d8ee).lerp(this.atmoSpecialDirCol, ab);
+    this.facility.dirLight.intensity = THREE.MathUtils.lerp(1.15 + potatoFillBoost * 0.65 + extFillBoost * 0.8, 0.88 + potatoFillBoost * 0.5, ab);
 
-    // Distance-based culling & flickering for facility ceiling lights
+    // Distance-based culling + strict nearest-N active PointLight budget (prevents WebGL2 shader uniform overflow)
     const refX = this.camera.position.x;
     const refZ = this.camera.position.z;
     const maxLightDistSq =
-      isPotato ? 0 : gfx.lightingQuality === 'high' ? 1e9 : gfx.lightingQuality === 'medium' ? 26 * 26 : 18 * 18;
+      isPotato ? 0 : gfx.lightingQuality === 'high' ? 42 * 42 : gfx.lightingQuality === 'medium' ? 28 * 28 : 20 * 20;
+    const maxActiveCeiling = isPotato ? 0 : gfx.lightingQuality === 'high' ? 12 : gfx.lightingQuality === 'medium' ? 8 : 5;
+    const maxActiveProp = isPotato ? 0 : gfx.lightingQuality === 'high' ? 6 : gfx.lightingQuality === 'medium' ? 4 : 2;
     const doFlicker = !isPotato && gfx.lightingQuality !== 'low';
 
+    const ceilingCandidates: Array<{ idx: number; distSq: number }> = [];
     for (let i = 0; i < this.facility.lights.length; i++) {
       const fl = this.facility.lights[i];
       const baseHex = this.powerOn ? fl.postPowerColor : fl.prePowerColor;
       this.atmoTmpCol.setHex(baseHex).lerp(this.atmoEmberTint, ab * 0.78);
-
-      if (isPotato) {
-        fl.light.visible = false;
-        fl.fixtureMat.color.copy(this.atmoTmpCol);
-        fl.fixtureMat.emissive.copy(this.atmoTmpCol);
-        continue;
-      }
+      fl.fixtureMat.color.copy(this.atmoTmpCol);
+      fl.fixtureMat.emissive.copy(this.atmoTmpCol);
+      fl.light.visible = false;
+      if (isPotato) continue;
 
       const dx = fl.light.position.x - refX;
       const dz = fl.light.position.z - refZ;
-      const inRange = dx * dx + dz * dz <= maxLightDistSq;
-      fl.light.visible = inRange;
-      if (!inRange) continue;
-
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= maxLightDistSq) {
+        ceilingCandidates.push({ idx: i, distSq: dSq });
+      }
+    }
+    if (ceilingCandidates.length > maxActiveCeiling) {
+      ceilingCandidates.sort((a, b) => a.distSq - b.distSq);
+    }
+    const ceilingLim = Math.min(maxActiveCeiling, ceilingCandidates.length);
+    for (let k = 0; k < ceilingLim; k++) {
+      const fl = this.facility.lights[ceilingCandidates[k].idx];
+      fl.light.visible = true;
+      const baseHex = this.powerOn ? fl.postPowerColor : fl.prePowerColor;
+      this.atmoTmpCol.setHex(baseHex).lerp(this.atmoEmberTint, ab * 0.78);
       const targetBase = this.powerOn ? fl.baseIntensity : fl.prePowerIntensity;
       let dip = 1.0;
       if (doFlicker) {
@@ -6071,8 +6110,33 @@ class ProjectAftermathGame {
       }
       fl.light.intensity = targetBase * THREE.MathUtils.lerp(1.0, 0.68, ab) * dip;
       fl.light.color.copy(this.atmoTmpCol);
-      fl.fixtureMat.color.copy(this.atmoTmpCol);
-      fl.fixtureMat.emissive.copy(this.atmoTmpCol);
+    }
+
+    // Strict nearest-N culling for secondary prop/interactable PointLights
+    const propLights = this.facility.propLights;
+    if (propLights && propLights.length > 0) {
+      const propDistSq = isPotato ? 0 : gfx.lightingQuality === 'high' ? 20 * 20 : 15 * 15;
+      const propCandidates: Array<{ light: THREE.PointLight; distSq: number }> = [];
+      const wp = new THREE.Vector3();
+      for (let i = 0; i < propLights.length; i++) {
+        const pl = propLights[i];
+        pl.visible = false;
+        if (isPotato || pl.intensity <= 0.05) continue;
+        pl.getWorldPosition(wp);
+        const dx = wp.x - refX;
+        const dz = wp.z - refZ;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= propDistSq) {
+          propCandidates.push({ light: pl, distSq: dSq });
+        }
+      }
+      if (propCandidates.length > maxActiveProp) {
+        propCandidates.sort((a, b) => a.distSq - b.distSq);
+      }
+      const propLim = Math.min(maxActiveProp, propCandidates.length);
+      for (let k = 0; k < propLim; k++) {
+        propCandidates[k].light.visible = true;
+      }
     }
 
     // Rotate reactor core, data cores & unlocked quest collectibles (skip distant decorative motion on Low/Potato)
@@ -6423,7 +6487,12 @@ class ProjectAftermathGame {
 
     const activeInst = this.loadout[this.activeSlot] ?? null;
     const activeStats = activeInst ? this.getStatsFor(activeInst) : null;
-    const isAds = (this.adsOverride || this.isActionHeld('ads')) && activeInst !== null && !this.cookingFrag && !this.diving;
+    const isAds =
+      !this.isDualWieldActive() &&
+      (this.adsOverride || this.isActionHeld('ads')) &&
+      activeInst !== null &&
+      !this.cookingFrag &&
+      !this.diving;
 
     // Developer Mode Flight & Noclip movement (strictly disabled outside Developer Mode)
     if (this.devModeActive && (this.devFlightMode || this.devNoclipMode)) {
@@ -6750,7 +6819,7 @@ class ProjectAftermathGame {
       ? '0.28'
       : String(Math.max(0.12, 1 - this.adsBlend * 0.88));
 
-    if (activeStats && !this.diving && this.isActionHeld('shoot')) {
+    if (activeStats && !this.diving && !this.isDualWieldActive() && this.isActionHeld('shoot')) {
       if (activeStats.automatic || !this.fireTriggerConsumed) {
         this.fireCurrentWeapon();
         this.fireTriggerConsumed = true;
@@ -7998,12 +8067,17 @@ class ProjectAftermathGame {
           power: [-17.0, -22.5, Math.PI / 2],
           research: [17.0, -21.0, -Math.PI / 2],
           testing: [0, -23.5, 0],
-          loading: [-21.0, -1.0, Math.PI / 2],
-          ops: [-24.0, -14.0, Math.PI / 2],
-          archives: [23.0, -10.0, -Math.PI / 2],
-          containment: [30.0, -25.0, -Math.PI / 2],
-          tunnels: [-27.0, -37.0, 0],
-          reactor: [4.0, -45.0, 0],
+          loading: [-14.5, -2.5, Math.PI / 2],
+          ops: [12.5, -3.0, -Math.PI / 2],
+          archives: [32.0, -22.0, -Math.PI / 2],
+          containment: [22.0, -39.0, 0],
+          tunnels: [-18.0, -39.0, 0],
+          reactor: [0.0, -46.5, 0],
+          exterior: [0.0, 15.0, Math.PI],
+          security_annex: [-32.5, 22.0, 0],
+          warehouse: [33.0, 12.0, Math.PI],
+          aux_research: [0.0, 48.0, Math.PI],
+          service_tunnel: [-30.5, -12.0, Math.PI],
         };
         const [x, z, yaw] = coords[zone];
         this.playerX = x;
@@ -8290,7 +8364,7 @@ class ProjectAftermathGame {
         if (typeof partial.invertY === 'boolean') this.settings.invertY = partial.invertY;
         if (typeof partial.fov === 'number') this.settings.fov = partial.fov;
         if (partial.keybinds) {
-          this.settings.keybinds = { ...this.settings.keybinds, ...partial.keybinds };
+          this.settings.keybinds = sanitizeKeybinds({ ...this.settings.keybinds, ...partial.keybinds });
         }
         savePlayerSettings(this.settings);
         this.applySettings();
@@ -8929,6 +9003,7 @@ class ProjectAftermathGame {
     this.unlockedZones = new Set<ZoneId>([
       'lab', 'barracks', 'power', 'research', 'testing',
       'loading', 'ops', 'archives', 'containment', 'tunnels', 'reactor',
+      'exterior', 'security_annex', 'warehouse', 'aux_research', 'service_tunnel',
     ]);
     this.navGrid.setColliders(this.facility.colliders, this.openDoors);
   }
@@ -8967,6 +9042,11 @@ class ProjectAftermathGame {
       containment: [22.0, -39.0, 0, 'containment'],
       tunnels: [-18.0, -39.0, 0, 'tunnels'],
       reactor: [0.0, -46.5, 0, 'reactor'],
+      exterior: [0.0, 15.0, Math.PI, 'exterior'],
+      security_annex: [-32.5, 22.0, 0, 'security_annex'],
+      warehouse: [33.0, 12.0, Math.PI, 'warehouse'],
+      aux_research: [0.0, 48.0, Math.PI, 'aux_research'],
+      service_tunnel: [-30.5, -12.0, Math.PI, 'service_tunnel'],
       overclock: [oc.x, oc.z + 2.2, 0, 'testing'],
       locker: [ol.x - Math.sin(ol.facing) * 1.8, ol.z + Math.cos(ol.facing) * 1.8, ol.facing + Math.PI, this.facility.getZoneAt(ol.x, ol.z)],
     };
@@ -9193,12 +9273,17 @@ class ProjectAftermathGame {
       power: [-17, -22],
       research: [17, -22],
       testing: [0, -28],
-      loading: [-21, -1],
-      ops: [-24, -14],
-      archives: [23, -10],
-      containment: [30, -25],
-      tunnels: [-27, -37],
-      reactor: [4, -45],
+      loading: [-14.5, -3.0],
+      ops: [12.5, -3.0],
+      archives: [32.0, -22.0],
+      containment: [22.0, -39.0],
+      tunnels: [-18.0, -39.0],
+      reactor: [0.0, -46.5],
+      exterior: [0.0, 15.0],
+      security_annex: [-32.5, 22.0],
+      warehouse: [33.0, 12.0],
+      aux_research: [0.0, 48.0],
+      service_tunnel: [-30.5, -12.0],
     };
 
     for (let i = 0; i < count; i++) {

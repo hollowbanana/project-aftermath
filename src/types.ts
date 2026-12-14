@@ -13,7 +13,12 @@ export type ZoneId =
   | 'tunnels'
   | 'ops'
   | 'reactor'
-  | 'loading';
+  | 'loading'
+  | 'exterior'
+  | 'security_annex'
+  | 'warehouse'
+  | 'aux_research'
+  | 'service_tunnel';
 
 export type DualHand = 'left' | 'right';
 
