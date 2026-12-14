@@ -197,12 +197,64 @@ export type KeybindAction =
 
 export type KeybindConfig = Record<KeybindAction, string>;
 
+export type GraphicsPresetId = 'ultra' | 'medium' | 'low' | 'potato' | 'custom';
+export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
+export type LightingQuality = 'low' | 'medium' | 'high';
+export type ParticleQuality = 'minimal' | 'low' | 'medium' | 'high';
+export type EffectsQuality = 'off' | 'low' | 'medium' | 'high';
+export type ViewDistanceQuality = 'near' | 'medium' | 'far';
+export type FpsLimitOption = 0 | 30 | 60 | 120;
+
+export interface GraphicsSettings {
+  preset: GraphicsPresetId;
+  renderScale: number;
+  shadowQuality: ShadowQuality;
+  lightingQuality: LightingQuality;
+  particleQuality: ParticleQuality;
+  effectsQuality: EffectsQuality;
+  antiAliasing: boolean;
+  viewDistance: ViewDistanceQuality;
+  fpsLimit: FpsLimitOption;
+  showFpsCounter: boolean;
+  autoDetectDone: boolean;
+}
+
+export interface HardwareDetectionResult {
+  recommendedPreset: Exclude<GraphicsPresetId, 'custom'>;
+  gpuName: string;
+  cores: number;
+  memoryGb: number | null;
+  isChromebook: boolean;
+  isSoftwareRenderer: boolean;
+  score: number;
+  reason: string;
+  measuredMs?: number;
+}
+
+export interface GameplayIntegrityReport {
+  ok: boolean;
+  preset: GraphicsPresetId;
+  collidersCount: number;
+  doorsCount: number;
+  bioStimsCount: number;
+  trapsCount: number;
+  workbenchesCount: number;
+  windowsCount: number;
+  houndSpawnsCount: number;
+  ordnanceLockerValid: boolean;
+  overclockStationValid: boolean;
+  powerSwitchValid: boolean;
+  playerWalkable: boolean;
+  notes: string[];
+}
+
 export interface PlayerSettings {
   sensitivity: number;
   adsSensitivity: number;
   invertY: boolean;
   fov: number;
   keybinds: KeybindConfig;
+  graphics: GraphicsSettings;
 }
 
 export interface AABB {
@@ -674,6 +726,8 @@ export interface GameHandle {
     deployableCharges: number;
     deployedCount: number;
     specialAttackCooldown: number;
+    graphicsPreset: GraphicsPresetId;
+    fps: number;
     player: { x: number; y: number; z: number; yaw: number };
   };
   sim(seconds: number): void;
@@ -872,6 +926,11 @@ export interface GameHandle {
   };
   deployBuildable?(): boolean;
   inspectInteractables?(): InteractableInspectionEntry[];
+  getGraphicsSettings?(): GraphicsSettings;
+  setGraphicsPreset?(preset: Exclude<GraphicsPresetId, 'custom'>): GraphicsSettings;
+  updateGraphicsSettings?(partial: Partial<GraphicsSettings>): GraphicsSettings;
+  autoDetectGraphics?(): HardwareDetectionResult;
+  verifyGameplayIntegrity?(): GameplayIntegrityReport;
 }
 
 declare global {

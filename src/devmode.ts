@@ -1,6 +1,10 @@
 import {
   BuildableId,
   DiagnosticEntry,
+  GameplayIntegrityReport,
+  GraphicsPresetId,
+  GraphicsSettings,
+  HardwareDetectionResult,
   LastShotTelemetry,
   MeleeWeaponId,
   PowerUpType,
@@ -14,6 +18,7 @@ import { ALL_WEAPON_IDS, MELEE_WEAPON_DEFS, WEAPON_DEFS } from './weapons';
 import { isPrototypeWeapon, QuestRuntimeState } from './prototypes';
 import { ALL_POWERUP_TYPES, POWERUP_META } from './powerups';
 import { formatBindingCode } from './settings';
+import { CORE_PRESET_ORDER, CoreGraphicsPresetId, GRAPHICS_PRESET_PROFILES } from './graphics';
 import {
   createDefaultManualChecklist,
   ManualChecklistItem,
@@ -21,7 +26,7 @@ import {
   MapValidationReport,
 } from './mapDebug';
 
-export type DevTabId = 'weapons' | 'zombies' | 'rounds' | 'player' | 'map' | 'mapdebug' | 'quests' | 'diagnostics' | 'presets' | string;
+export type DevTabId = 'weapons' | 'zombies' | 'rounds' | 'player' | 'map' | 'mapdebug' | 'quests' | 'graphics' | 'diagnostics' | 'presets' | string;
 
 export type DevWeaponFilter =
   | 'all'
@@ -264,6 +269,25 @@ export interface DevBridge {
     z: number;
   }>;
 
+  // Graphics & Performance Testing (Dev Mode)
+  getGraphicsSettings(): GraphicsSettings;
+  setGraphicsPreset(preset: CoreGraphicsPresetId): void;
+  updateGraphicsSettings(partial: Partial<GraphicsSettings>): void;
+  autoDetectGraphics(): HardwareDetectionResult;
+  triggerParticleStressTest(): void;
+  verifyGameplayIntegrity(): GameplayIntegrityReport;
+  getGraphicsMetrics(): {
+    fps: number;
+    frameMs: number;
+    drawCalls: number;
+    triangles: number;
+    activeLights: number;
+    totalLights: number;
+    activeParticles: number;
+    pixelRatio: number;
+    postFxActive: boolean;
+  };
+
   // Presets
   runPreset(presetId: string, selectedWeaponId: WeaponId, hordeCount: number): void;
 }
@@ -403,6 +427,8 @@ export class DevModeController {
       this.liveRefreshTimer = 0;
       if (this.activeTab === 'diagnostics') {
         this.refreshLiveDiagnostics();
+      } else if (this.activeTab === 'graphics') {
+        this.refreshLiveGraphicsMetrics();
       } else if (this.activeTab === 'weapons') {
         this.refreshWeaponQuickSummary();
       }
@@ -464,6 +490,7 @@ export class DevModeController {
       { id: 'map', label: 'MAP & TRAPS' },
       { id: 'mapdebug', label: 'MAP DEBUG' },
       { id: 'quests', label: 'QUESTS' },
+      { id: 'graphics', label: 'GRAPHICS' },
       { id: 'diagnostics', label: 'DIAGNOSTICS' },
       { id: 'presets', label: 'PRESETS' },
     ];
@@ -505,6 +532,9 @@ export class DevModeController {
         break;
       case 'quests':
         this.renderQuestsTab();
+        break;
+      case 'graphics':
+        this.renderGraphicsTab();
         break;
       case 'diagnostics':
         this.renderDiagnosticsTab();
@@ -1653,7 +1683,222 @@ export class DevModeController {
   }
 
   // =========================================================================
-  // TAB 7: DIAGNOSTICS
+  // TAB 7: GRAPHICS & PERFORMANCE TESTING
+  // =========================================================================
+  private lastIntegrityReport: GameplayIntegrityReport | null = null;
+  private lastDevDetect: HardwareDetectionResult | null = null;
+
+  private renderGraphicsTab(): void {
+    const g = this.bridge.getGraphicsSettings();
+    const wrap = document.createElement('div');
+    wrap.className = 'dev-section-stack';
+
+    // Preset switcher card
+    const presetCard = document.createElement('div');
+    presetCard.className = 'dev-card';
+    presetCard.innerHTML = `
+      <div class="dev-card-title">INSTANT GRAPHICS PRESET SWITCHER (ACTIVE: ${g.preset.toUpperCase()})</div>
+      <div class="dev-row-wrap">
+        ${CORE_PRESET_ORDER.map(
+          (pid) =>
+            `<button class="dev-btn ${g.preset === pid ? 'on' : ''}" data-dg-preset="${pid}">${GRAPHICS_PRESET_PROFILES[pid].shortLabel}</button>`
+        ).join('')}
+        <button class="dev-btn accent" id="dg-autodetect">RUN AUTO-DETECT</button>
+        <button class="dev-btn ${g.showFpsCounter ? 'on' : ''}" id="dg-toggle-fps">PLAYER FPS HUD: ${g.showFpsCounter ? 'ON' : 'OFF'}</button>
+      </div>
+      ${
+        this.lastDevDetect
+          ? `<div class="dev-empty" style="margin-top:6px;">Detected: ${this.lastDevDetect.gpuName} • ${this.lastDevDetect.cores} cores • Score ${this.lastDevDetect.score}/100 → Recommended: <b>${this.lastDevDetect.recommendedPreset.toUpperCase()}</b></div>`
+          : ''
+      }
+    `;
+    wrap.appendChild(presetCard);
+
+    // Live metrics card
+    const metricsCard = document.createElement('div');
+    metricsCard.className = 'dev-card';
+    metricsCard.innerHTML = `
+      <div class="dev-card-title">LIVE RENDERING &amp; PERFORMANCE METRICS</div>
+      <div class="dev-diag-grid" id="dg-metrics-grid"></div>
+    `;
+    wrap.appendChild(metricsCard);
+
+    // Individual setting quick controls
+    const indCard = document.createElement('div');
+    indCard.className = 'dev-card';
+    indCard.innerHTML = `
+      <div class="dev-card-title">INDIVIDUAL GRAPHICS OVERRIDES</div>
+      <div class="dev-grid-2">
+        <label class="dev-inline-field">RENDER SCALE (${Math.round(g.renderScale * 100)}%)
+          <input type="range" id="dg-scale" min="0.50" max="1.00" step="0.05" value="${g.renderScale.toFixed(2)}">
+        </label>
+        <label class="dev-inline-field">SHADOWS
+          <select id="dg-shadows" class="dev-select">
+            <option value="off" ${g.shadowQuality === 'off' ? 'selected' : ''}>OFF</option>
+            <option value="low" ${g.shadowQuality === 'low' ? 'selected' : ''}>LOW (512)</option>
+            <option value="medium" ${g.shadowQuality === 'medium' ? 'selected' : ''}>MEDIUM (1024)</option>
+            <option value="high" ${g.shadowQuality === 'high' ? 'selected' : ''}>HIGH (2048)</option>
+          </select>
+        </label>
+        <label class="dev-inline-field">LIGHTING
+          <select id="dg-lighting" class="dev-select">
+            <option value="low" ${g.lightingQuality === 'low' ? 'selected' : ''}>LOW</option>
+            <option value="medium" ${g.lightingQuality === 'medium' ? 'selected' : ''}>MEDIUM</option>
+            <option value="high" ${g.lightingQuality === 'high' ? 'selected' : ''}>HIGH</option>
+          </select>
+        </label>
+        <label class="dev-inline-field">PARTICLES
+          <select id="dg-particles" class="dev-select">
+            <option value="minimal" ${g.particleQuality === 'minimal' ? 'selected' : ''}>MINIMAL</option>
+            <option value="low" ${g.particleQuality === 'low' ? 'selected' : ''}>LOW</option>
+            <option value="medium" ${g.particleQuality === 'medium' ? 'selected' : ''}>MEDIUM</option>
+            <option value="high" ${g.particleQuality === 'high' ? 'selected' : ''}>HIGH</option>
+          </select>
+        </label>
+        <label class="dev-inline-field">EFFECTS / POST-FX
+          <select id="dg-effects" class="dev-select">
+            <option value="off" ${g.effectsQuality === 'off' ? 'selected' : ''}>OFF</option>
+            <option value="low" ${g.effectsQuality === 'low' ? 'selected' : ''}>LOW</option>
+            <option value="medium" ${g.effectsQuality === 'medium' ? 'selected' : ''}>MEDIUM</option>
+            <option value="high" ${g.effectsQuality === 'high' ? 'selected' : ''}>HIGH (BLOOM)</option>
+          </select>
+        </label>
+        <label class="dev-inline-field">VIEW DISTANCE
+          <select id="dg-viewdist" class="dev-select">
+            <option value="near" ${g.viewDistance === 'near' ? 'selected' : ''}>NEAR</option>
+            <option value="medium" ${g.viewDistance === 'medium' ? 'selected' : ''}>MEDIUM</option>
+            <option value="far" ${g.viewDistance === 'far' ? 'selected' : ''}>FAR</option>
+          </select>
+        </label>
+        <label class="dev-inline-field">FPS LIMIT
+          <select id="dg-fpslimit" class="dev-select">
+            <option value="0" ${g.fpsLimit === 0 ? 'selected' : ''}>UNLIMITED</option>
+            <option value="30" ${g.fpsLimit === 30 ? 'selected' : ''}>30 FPS</option>
+            <option value="60" ${g.fpsLimit === 60 ? 'selected' : ''}>60 FPS</option>
+            <option value="120" ${g.fpsLimit === 120 ? 'selected' : ''}>120 FPS</option>
+          </select>
+        </label>
+        <label class="dev-inline-field">ANTI-ALIASING
+          <button class="dev-btn sm ${g.antiAliasing ? 'on' : ''}" id="dg-aa">${g.antiAliasing ? 'ON' : 'OFF'}</button>
+        </label>
+      </div>
+    `;
+    wrap.appendChild(indCard);
+
+    // Stress tests & Integrity verification
+    const stressCard = document.createElement('div');
+    stressCard.className = 'dev-card';
+    stressCard.innerHTML = `
+      <div class="dev-card-title">STRESS TESTING &amp; GAMEPLAY INTEGRITY VERIFICATION</div>
+      <div class="dev-row-wrap">
+        <button class="dev-btn accent" id="dg-stress-zombies">STRESS: +24 ZOMBIES</button>
+        <button class="dev-btn accent" id="dg-stress-particles">STRESS: PARTICLE BURST</button>
+        <button class="dev-btn" id="dg-verify-integrity">VERIFY COLLISION &amp; INTERACTABLES</button>
+        <button class="dev-btn danger" id="dg-stress-clear">CLEAR ENEMIES</button>
+      </div>
+      <div id="dg-integrity-out" class="dev-empty" style="margin-top:8px;">${
+        this.lastIntegrityReport
+          ? `${this.lastIntegrityReport.ok ? 'PASS' : 'FAIL'} [${this.lastIntegrityReport.preset.toUpperCase()}] • Colliders:${this.lastIntegrityReport.collidersCount} • Doors:${this.lastIntegrityReport.doorsCount} • Stims:${this.lastIntegrityReport.bioStimsCount} • Traps:${this.lastIntegrityReport.trapsCount} • Workbenches:${this.lastIntegrityReport.workbenchesCount} • Windows:${this.lastIntegrityReport.windowsCount} • HoundSpawns:${this.lastIntegrityReport.houndSpawnsCount}`
+          : 'Run verification after switching presets to confirm collision, doors, machines, and navgrid remain 100% intact.'
+      }</div>
+    `;
+    wrap.appendChild(stressCard);
+
+    this.bodyEl.appendChild(wrap);
+
+    // Bind events
+    wrap.querySelectorAll('[data-dg-preset]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const pid = (el as HTMLElement).dataset.dgPreset as CoreGraphicsPresetId;
+        this.bridge.setGraphicsPreset(pid);
+        this.log('info', 'GRAPHICS', `Switched graphics preset to ${pid.toUpperCase()}`);
+        this.renderActiveTab();
+      });
+    });
+    document.getElementById('dg-autodetect')?.addEventListener('click', () => {
+      this.lastDevDetect = this.bridge.autoDetectGraphics();
+      this.log('info', 'GRAPHICS', `Auto-detect: ${this.lastDevDetect.recommendedPreset.toUpperCase()} (${this.lastDevDetect.reason})`);
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-toggle-fps')?.addEventListener('click', () => {
+      this.bridge.updateGraphicsSettings({ showFpsCounter: !g.showFpsCounter });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-scale')?.addEventListener('input', (ev) => {
+      const v = parseFloat((ev.target as HTMLInputElement).value);
+      this.bridge.updateGraphicsSettings({ renderScale: v });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-shadows')?.addEventListener('change', (ev) => {
+      this.bridge.updateGraphicsSettings({ shadowQuality: (ev.target as HTMLSelectElement).value as GraphicsSettings['shadowQuality'] });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-lighting')?.addEventListener('change', (ev) => {
+      this.bridge.updateGraphicsSettings({ lightingQuality: (ev.target as HTMLSelectElement).value as GraphicsSettings['lightingQuality'] });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-particles')?.addEventListener('change', (ev) => {
+      this.bridge.updateGraphicsSettings({ particleQuality: (ev.target as HTMLSelectElement).value as GraphicsSettings['particleQuality'] });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-effects')?.addEventListener('change', (ev) => {
+      this.bridge.updateGraphicsSettings({ effectsQuality: (ev.target as HTMLSelectElement).value as GraphicsSettings['effectsQuality'] });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-viewdist')?.addEventListener('change', (ev) => {
+      this.bridge.updateGraphicsSettings({ viewDistance: (ev.target as HTMLSelectElement).value as GraphicsSettings['viewDistance'] });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-fpslimit')?.addEventListener('change', (ev) => {
+      this.bridge.updateGraphicsSettings({ fpsLimit: Number((ev.target as HTMLSelectElement).value) as GraphicsSettings['fpsLimit'] });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-aa')?.addEventListener('click', () => {
+      this.bridge.updateGraphicsSettings({ antiAliasing: !g.antiAliasing });
+      this.renderActiveTab();
+    });
+    document.getElementById('dg-stress-zombies')?.addEventListener('click', () => {
+      const spawned = this.bridge.spawnDevEnemies('standard', 18, 'window') + this.bridge.spawnDevEnemies('sprinter', 6, 'front');
+      this.log('info', 'STRESS', `Spawned ${spawned} stress-test zombies.`);
+      this.refreshLiveGraphicsMetrics();
+    });
+    document.getElementById('dg-stress-particles')?.addEventListener('click', () => {
+      this.bridge.triggerParticleStressTest();
+      this.log('info', 'STRESS', 'Triggered particle-heavy burst stress test.');
+      this.refreshLiveGraphicsMetrics();
+    });
+    document.getElementById('dg-stress-clear')?.addEventListener('click', () => {
+      this.bridge.clearAllEnemies();
+      this.refreshLiveGraphicsMetrics();
+    });
+    document.getElementById('dg-verify-integrity')?.addEventListener('click', () => {
+      this.lastIntegrityReport = this.bridge.verifyGameplayIntegrity();
+      this.log(
+        this.lastIntegrityReport.ok ? 'info' : 'error',
+        'INTEGRITY',
+        `Integrity check [${this.lastIntegrityReport.preset.toUpperCase()}]: ${this.lastIntegrityReport.ok ? 'ALL SYSTEMS INTACT' : this.lastIntegrityReport.notes.join('; ')}`
+      );
+      this.renderActiveTab();
+    });
+
+    this.refreshLiveGraphicsMetrics();
+  }
+
+  private refreshLiveGraphicsMetrics(): void {
+    const gridEl = document.getElementById('dg-metrics-grid');
+    if (!gridEl) return;
+    const m = this.bridge.getGraphicsMetrics();
+    const g = this.bridge.getGraphicsSettings();
+    gridEl.innerHTML = `
+      <div class="dd-cell"><b>FPS &amp; FRAME TIME</b><span>${m.fps} FPS (${m.frameMs.toFixed(1)} ms) • Cap: ${g.fpsLimit === 0 ? 'UNLIMITED' : g.fpsLimit + ' FPS'}</span></div>
+      <div class="dd-cell"><b>RENDER PIPELINE</b><span>Preset: ${g.preset.toUpperCase()} • DPR: ${m.pixelRatio.toFixed(2)} • Post-FX: ${m.postFxActive ? 'BLOOM+FXAA' : 'DIRECT'}</span></div>
+      <div class="dd-cell"><b>GPU DRAW CALLS</b><span>Calls: ${m.drawCalls} • Triangles: ${m.triangles.toLocaleString()}</span></div>
+      <div class="dd-cell"><b>LIGHTS &amp; PARTICLES</b><span>Active Lights: ${m.activeLights}/${m.totalLights} • Dynamic VFX: ${m.activeParticles} • Zombies: ${this.bridge.getAliveEnemyCount()}</span></div>
+    `;
+  }
+
+  // =========================================================================
+  // TAB 8: DIAGNOSTICS
   // =========================================================================
   private renderDiagnosticsTab(): void {
     const vis = this.bridge.getDebugVisFlags();

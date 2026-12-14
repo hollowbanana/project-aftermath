@@ -119,6 +119,10 @@ export class ZombieManager {
   private downedAvoidX = 0;
   private downedAvoidZ = 0;
   private houndGlobalHitCooldown = 0;
+  private animFrameCounter = 0;
+  public particleQuality: 'minimal' | 'low' | 'medium' | 'high' = 'medium';
+  public lightingQuality: 'low' | 'medium' | 'high' = 'medium';
+  public simplifiedEffects = false;
 
   // Shared invisible hitbox geometries & material (switched to wireframe when debugHitboxes is enabled)
   private hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
@@ -2509,6 +2513,12 @@ export class ZombieManager {
     // ------------------------------------------------------------
     // ARTICULATED LIMB ANIMATION PASS (NORMAL / SPRINTER / CRAWLER / SPECIALS)
     // ------------------------------------------------------------
+    this.animFrameCounter = (this.animFrameCounter + 1) & 0x7fffffff;
+    const nowSec = performance.now() * 0.001;
+    const allowHoundLights = this.lightingQuality !== 'low';
+    const flameBudget =
+      this.particleQuality === 'minimal' ? 0 : this.particleQuality === 'low' ? 2 : this.particleQuality === 'medium' ? 4 : 99;
+
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
       if (z.aiState === 'DEAD') continue;
@@ -2518,6 +2528,21 @@ export class ZombieManager {
         getSurfaceHeightAt && z.entryPhase === 'in_map'
           ? getSurfaceHeightAt(z.root.position.x, z.root.position.z)
           : 0;
+
+      // Distance-based LOD throttling for decorative limb animations only (movement, hitboxes, AI stay 100% full-rate)
+      const dxP = z.root.position.x - playerX;
+      const dzP = z.root.position.z - playerZ;
+      const distSqToPlayer = dxP * dxP + dzP * dzP;
+      const lodDistSq = this.simplifiedEffects ? 14 * 14 : 24 * 24;
+      if (distSqToPlayer > lodDistSq && z.attackAnim <= 0 && z.lungeTimer <= 0 && ((this.animFrameCounter + z.id) & 1) !== 0) {
+        if (z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') {
+          z.root.position.y = baseFloorY;
+        }
+        if (z.houndLight) {
+          z.houndLight.visible = false;
+        }
+        continue;
+      }
 
       const stride = Math.sin(z.walkPhase);
       const flinch = z.meleeFlinchTimer > 0 ? Math.sin((z.meleeFlinchTimer / 0.38) * Math.PI) : 0;
@@ -2554,12 +2579,18 @@ export class ZombieManager {
           z.tail.rotation.x = isLunging ? -0.35 : Math.cos(z.walkPhase) * 0.18;
         }
 
-        const nowSec = performance.now() * 0.001;
         if (z.houndLight) {
-          z.houndLight.intensity = 3.8 + Math.sin(nowSec * 19 + z.id * 3.1) * 1.1 + (isLunging ? 2.2 : 0);
+          const lightVisible = allowHoundLights && distSqToPlayer < 22 * 22;
+          z.houndLight.visible = lightVisible;
+          if (lightVisible) {
+            z.houndLight.intensity = 3.8 + Math.sin(nowSec * 19 + z.id * 3.1) * 1.1 + (isLunging ? 2.2 : 0);
+          }
         }
         for (let f = 0; f < z.flameParticles.length; f++) {
           const fp = z.flameParticles[f];
+          const showFlame = f < flameBudget && distSqToPlayer < 24 * 24;
+          fp.mesh.visible = showFlame;
+          if (!showFlame) continue;
           const cycle = (nowSec * fp.speed + fp.phase) % 1.0;
           fp.mesh.position.set(
             fp.baseX + Math.sin(nowSec * 9 + fp.phase) * 0.045,

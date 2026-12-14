@@ -3,6 +3,10 @@ import { PointerLockControls } from 'three/addons/controls/PointerLockControls.j
 import {
   BuildableId,
   DualHand,
+  GameplayIntegrityReport,
+  GraphicsPresetId,
+  GraphicsSettings,
+  HardwareDetectionResult,
   InteractableInspectionEntry,
   KeybindAction,
   LastShotTelemetry,
@@ -59,10 +63,21 @@ import {
   SPECIAL_GRENADE_DEFS,
   cloneDefaultSettings,
   formatBindingCode,
+  hadSavedGraphicsSettings,
   loadPlayerSettingsAsync,
   loadPlayerSettingsSync,
   savePlayerSettings,
 } from './settings';
+import {
+  CoreGraphicsPresetId,
+  GRAPHICS_PRESET_PROFILES,
+  GraphicsPipelineController,
+  createPresetGraphicsSettings,
+  detectHardwareRecommendation,
+  getPresetLabel,
+  matchGraphicsPreset,
+  sanitizeGraphicsSettings,
+} from './graphics';
 import {
   DevBridge,
   DevDebugVisFlags,
@@ -560,6 +575,51 @@ class ProjectAftermathGame {
   private elOptFov = document.getElementById('opt-fov') as HTMLInputElement;
   private elValFov = document.getElementById('val-fov')!;
   private elOptInvertY = document.getElementById('opt-invert-y')!;
+  private elTabBtnControls = document.getElementById('tab-btn-controls')!;
+  private elTabBtnGraphics = document.getElementById('tab-btn-graphics')!;
+  private elPanelControls = document.getElementById('settings-panel-controls')!;
+  private elPanelGraphics = document.getElementById('settings-panel-graphics')!;
+  private elSettingsFpsPreview = document.getElementById('settings-fps-preview')!;
+  private elGfxPresetDesc = document.getElementById('gfx-preset-desc')!;
+  private elGfxHwInfo = document.getElementById('gfx-hw-info')!;
+  private elOptGfxScale = document.getElementById('opt-gfx-scale') as HTMLInputElement;
+  private elValGfxScale = document.getElementById('val-gfx-scale')!;
+  private elOptGfxShadows = document.getElementById('opt-gfx-shadows') as HTMLSelectElement;
+  private elOptGfxLighting = document.getElementById('opt-gfx-lighting') as HTMLSelectElement;
+  private elOptGfxParticles = document.getElementById('opt-gfx-particles') as HTMLSelectElement;
+  private elOptGfxEffects = document.getElementById('opt-gfx-effects') as HTMLSelectElement;
+  private elOptGfxAa = document.getElementById('opt-gfx-aa')!;
+  private elOptGfxViewDist = document.getElementById('opt-gfx-viewdist') as HTMLSelectElement;
+  private elOptGfxFpsLimit = document.getElementById('opt-gfx-fpslimit') as HTMLSelectElement;
+  private elOptGfxFpsHud = document.getElementById('opt-gfx-fpshud')!;
+  private elAutoDetectBanner = document.getElementById('autodetect-banner')!;
+  private elAutoDetectBadge = document.getElementById('autodetect-preset-badge')!;
+  private elAutoDetectReason = document.getElementById('autodetect-reason')!;
+  private elFpsHud = document.getElementById('fps-hud')!;
+  private elFpsHudText = document.getElementById('fps-hud-text')!;
+  private elFpsHudWarn = document.getElementById('fps-hud-warn')!;
+
+  private graphicsPipeline!: GraphicsPipelineController;
+  private settingsTab: 'controls' | 'graphics' = 'controls';
+  private hardwareDetection: HardwareDetectionResult | null = null;
+  private autoDetectSampleFrames = 0;
+  private autoDetectSampleMsSum = 0;
+  private lowFpsTimer = 0;
+  private lastRenderTimestamp = 0;
+  private fpsHudUpdateTimer = 0;
+
+  // Reusable object pools & scratch colors to eliminate per-frame GC spikes
+  private tracerPool: THREE.Line[] = [];
+  private sparkPool: THREE.Mesh[] = [];
+  private atmoNormalFogCol = new THREE.Color(0x090c10);
+  private atmoSpecialFogCol = new THREE.Color(0x1f0b06);
+  private atmoSpecialBgCol = new THREE.Color(0x180805);
+  private atmoSpecialHemiCol = new THREE.Color(0xc2552b);
+  private atmoSpecialHemiGnd = new THREE.Color(0x2a1008);
+  private atmoSpecialDirCol = new THREE.Color(0xff8e55);
+  private atmoEmberTint = new THREE.Color(0xd94818);
+  private atmoSpecialDustCol = new THREE.Color(0xff7d29);
+  private atmoTmpCol = new THREE.Color();
 
   private ready = false;
   private resizeHandler = () => this.onResize();
@@ -580,6 +640,8 @@ class ProjectAftermathGame {
 
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.08, 90);
     this.scene.add(this.camera);
+
+    this.graphicsPipeline = new GraphicsPipelineController(this.renderer, this.scene, this.camera);
 
     // Viewmodel fill light so weapons stay clearly legible in dark corridors
     const vmLight = new THREE.PointLight(0xe4f2ff, 2.6, 3.6, 1.3);
@@ -649,8 +711,6 @@ class ProjectAftermathGame {
   private async initAsync(): Promise<void> {
     this.settings = await loadPlayerSettingsAsync();
     this.applySettings();
-    this.renderSettingsUI();
-    this.refreshKeybindLabels();
 
     this.facility = await buildFacilityMap(this.scene);
     this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
@@ -675,6 +735,27 @@ class ProjectAftermathGame {
     this.mapDebugVis = new MapDebugVisualizer(this.scene);
     this.rebuildDebugSpawnMarkers();
     this.rebuildViewmodel();
+
+    // Cache static facility materials for reversible Low/Potato simplification, then apply graphics settings
+    this.graphicsPipeline.cacheSceneMaterials();
+    this.hardwareDetection = detectHardwareRecommendation(this.renderer);
+    if (!hadSavedGraphicsSettings() && !this.settings.graphics.autoDetectDone) {
+      // Never force Ultra on weak hardware on initial launch; start at recommended if weaker than Medium
+      if (this.hardwareDetection.recommendedPreset === 'potato' || this.hardwareDetection.recommendedPreset === 'low') {
+        this.settings.graphics = createPresetGraphicsSettings(
+          this.hardwareDetection.recommendedPreset,
+          this.settings.graphics.showFpsCounter,
+          false
+        );
+      }
+      this.refreshAutoDetectBanner();
+      this.autoDetectSampleFrames = 1;
+      this.autoDetectSampleMsSum = 0;
+    }
+
+    this.applyGraphicsSettings();
+    this.renderSettingsUI();
+    this.refreshKeybindLabels();
     this.ready = true;
     this.updateHUD();
     this.loop(performance.now());
@@ -685,7 +766,11 @@ class ProjectAftermathGame {
     const h = window.innerHeight;
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h, false);
+    if (this.graphicsPipeline) {
+      this.graphicsPipeline.onResize(w, h, this.settings.graphics);
+    } else {
+      this.renderer.setSize(w, h, false);
+    }
   }
 
   private applySettings(): void {
@@ -695,6 +780,167 @@ class ProjectAftermathGame {
       this.camera.fov = this.settings.fov;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  private applyGraphicsSettings(): void {
+    const g = this.settings.graphics;
+    if (this.graphicsPipeline) {
+      this.graphicsPipeline.applySettings(
+        g,
+        this.facility ? this.facility.dirLight : null,
+        this.facility ? this.facility.dustPoints : null,
+        window.innerWidth,
+        window.innerHeight
+      );
+    }
+    if (this.zombieMgr) {
+      this.zombieMgr.particleQuality = g.particleQuality;
+      this.zombieMgr.lightingQuality = g.lightingQuality;
+      this.zombieMgr.simplifiedEffects = g.effectsQuality === 'off' || g.effectsQuality === 'low';
+    }
+    this.elFpsHud.classList.toggle('visible', g.showFpsCounter);
+    this.fpsHudUpdateTimer = 1;
+    if (g.showFpsCounter) {
+      this.elFpsHudText.textContent = `${Math.round(this.fpsEma)} FPS • ${this.frameMsEma.toFixed(1)}ms • ${getPresetLabel(g.preset)}`;
+    }
+    if (window.game?.state) {
+      window.game.state.graphicsPreset = g.preset;
+    }
+  }
+
+  private setGraphicsPreset(preset: CoreGraphicsPresetId): GraphicsSettings {
+    const keepFps = this.settings.graphics.showFpsCounter;
+    this.settings.graphics = createPresetGraphicsSettings(preset, keepFps, true);
+    this.applyGraphicsSettings();
+    savePlayerSettings(this.settings);
+    this.renderSettingsUI();
+    return { ...this.settings.graphics };
+  }
+
+  private updateGraphicsSettings(partial: Partial<GraphicsSettings>): GraphicsSettings {
+    const merged = sanitizeGraphicsSettings({
+      ...this.settings.graphics,
+      ...partial,
+      autoDetectDone: true,
+    });
+    merged.preset = matchGraphicsPreset(merged);
+    this.settings.graphics = merged;
+    this.applyGraphicsSettings();
+    savePlayerSettings(this.settings);
+    this.renderSettingsUI();
+    return { ...this.settings.graphics };
+  }
+
+  private runAutoDetect(applyImmediately: boolean): HardwareDetectionResult {
+    const res = detectHardwareRecommendation(this.renderer, this.frameMsEma);
+    this.hardwareDetection = res;
+    if (applyImmediately) {
+      this.setGraphicsPreset(res.recommendedPreset);
+    } else {
+      this.renderSettingsUI();
+    }
+    return res;
+  }
+
+  private refreshAutoDetectBanner(measuredMs?: number): void {
+    if (this.settings.graphics.autoDetectDone) return;
+    this.hardwareDetection = detectHardwareRecommendation(this.renderer, measuredMs);
+    this.elAutoDetectBadge.textContent = GRAPHICS_PRESET_PROFILES[this.hardwareDetection.recommendedPreset].label;
+    this.elAutoDetectReason.textContent = this.hardwareDetection.reason;
+    if (this.screen === 'title' && !this.settingsOpen) {
+      this.elAutoDetectBanner.classList.add('visible');
+    }
+  }
+
+  private updateFpsMonitoring(dt: number): void {
+    const fps = Math.round(this.fpsEma);
+    const ms = this.frameMsEma;
+    if (fps < 28 && this.screen === 'playing') {
+      this.lowFpsTimer = Math.min(5, this.lowFpsTimer + dt);
+    } else {
+      this.lowFpsTimer = Math.max(0, this.lowFpsTimer - dt * 2);
+    }
+
+    this.fpsHudUpdateTimer += dt;
+    if (this.fpsHudUpdateTimer < 0.2) return;
+    this.fpsHudUpdateTimer = 0;
+
+    const presetLbl = getPresetLabel(this.settings.graphics.preset);
+    if (this.settings.graphics.showFpsCounter) {
+      this.elFpsHud.classList.add('visible');
+      this.elFpsHudText.textContent = `${fps} FPS • ${ms.toFixed(1)}ms • ${presetLbl}`;
+      const isCrit = fps < 24;
+      const isWarn = !isCrit && fps < 38;
+      this.elFpsHud.classList.toggle('crit', isCrit);
+      this.elFpsHud.classList.toggle('warn', isWarn);
+      this.elFpsHudWarn.classList.toggle('visible', this.lowFpsTimer >= 2.0);
+    } else {
+      this.elFpsHud.classList.remove('visible');
+    }
+
+    if (this.settingsOpen) {
+      this.elSettingsFpsPreview.textContent = `LIVE: ${fps} FPS (${ms.toFixed(1)}ms) • ${presetLbl}`;
+    }
+  }
+
+  private triggerParticleStressTest(): void {
+    const fwd = new THREE.Vector3();
+    this.camera.getWorldDirection(fwd);
+    fwd.y = 0;
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    const base = new THREE.Vector3(
+      this.playerX + fwd.x * 4.5,
+      Math.max(0.8, this.playerY - 0.3),
+      this.playerZ + fwd.z * 4.5
+    );
+    const colors = [0xffa038, 0x38d6f0, 0xd980ff, 0xff4422];
+    for (let i = 0; i < 6; i++) {
+      const p = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3.5, (Math.random() - 0.3) * 1.4, (Math.random() - 0.5) * 3.5));
+      this.spawnImpactSparks(p, colors[i % colors.length], 16);
+      this.spawnTracer(base, p, colors[(i + 1) % colors.length]);
+    }
+  }
+
+  private verifyGameplayIntegrity(): GameplayIntegrityReport {
+    const notes: string[] = [];
+    const collidersCount = this.facility ? this.facility.colliders.length : 0;
+    const doorsCount = this.facility ? this.facility.doors.length : 0;
+    const bioStimsCount = this.facility ? this.facility.bioStims.length : 0;
+    const trapsCount = this.facility ? this.facility.traps.length : 0;
+    const workbenchesCount = this.facility ? this.facility.workbenches.length : 0;
+    const windowsCount = this.facility ? this.facility.windows.length : 0;
+    const houndSpawnsCount = this.facility ? this.facility.houndSpawns.length : 0;
+    const ordnanceLockerValid = Boolean(this.facility?.ordnanceLocker && this.facility.ordnanceLocker.collider);
+    const overclockStationValid = Boolean(this.facility?.overclockStation && this.facility.overclockStation.collider);
+    const powerSwitchValid = Boolean(this.facility?.powerSwitch);
+    const playerWalkable = this.navGrid.isPointWalkable(this.playerX, this.playerZ, 0.25);
+
+    if (collidersCount < 50) notes.push('Unexpectedly low collider count');
+    if (doorsCount < 5) notes.push('Missing doors');
+    if (bioStimsCount < 4) notes.push('Missing Bio-Stim Dispensers');
+    if (!ordnanceLockerValid) notes.push('Ordnance Locker missing');
+    if (!overclockStationValid) notes.push('Overclock Station missing');
+    if (!powerSwitchValid) notes.push('Power Switch missing');
+    if (windowsCount < 6) notes.push('Missing window spawners');
+    if (houndSpawnsCount < 8) notes.push('Missing Ember Hound spawns');
+
+    return {
+      ok: notes.length === 0,
+      preset: this.settings.graphics.preset,
+      collidersCount,
+      doorsCount,
+      bioStimsCount,
+      trapsCount,
+      workbenchesCount,
+      windowsCount,
+      houndSpawnsCount,
+      ordnanceLockerValid,
+      overclockStationValid,
+      powerSwitchValid,
+      playerWalkable,
+      notes,
+    };
   }
 
   private isActionHeld(action: KeybindAction): boolean {
@@ -851,13 +1097,22 @@ class ProjectAftermathGame {
     }
   }
 
-  private openSettings(returnTo: 'title' | 'paused'): void {
+  private setSettingsTab(tab: 'controls' | 'graphics'): void {
+    this.settingsTab = tab;
+    this.elTabBtnControls.classList.toggle('active', tab === 'controls');
+    this.elTabBtnGraphics.classList.toggle('active', tab === 'graphics');
+    this.elPanelControls.classList.toggle('active', tab === 'controls');
+    this.elPanelGraphics.classList.toggle('active', tab === 'graphics');
+  }
+
+  private openSettings(returnTo: 'title' | 'paused', initialTab: 'controls' | 'graphics' = 'controls'): void {
     this.settingsOpen = true;
     this.settingsReturnScreen = returnTo;
     this.rebindingAction = null;
     this.elTitle.classList.remove('visible');
     this.elPause.classList.remove('visible');
     this.elSettings.classList.add('visible');
+    this.setSettingsTab(initialTab);
     this.renderSettingsUI();
   }
 
@@ -866,6 +1121,7 @@ class ProjectAftermathGame {
     this.rebindingAction = null;
     savePlayerSettings(this.settings);
     this.applySettings();
+    this.applyGraphicsSettings();
     this.refreshKeybindLabels();
     this.elSettings.classList.remove('visible');
     if (this.settingsReturnScreen === 'title' && this.screen === 'title') {
@@ -884,6 +1140,34 @@ class ProjectAftermathGame {
     this.elValFov.textContent = `${this.settings.fov}°`;
     this.elOptInvertY.textContent = this.settings.invertY ? 'ON' : 'OFF';
     this.elOptInvertY.classList.toggle('listening', this.settings.invertY);
+
+    // Graphics controls sync
+    const g = this.settings.graphics;
+    document.querySelectorAll<HTMLButtonElement>('[data-gfx-preset]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.gfxPreset === g.preset);
+    });
+    if (g.preset === 'custom') {
+      this.elGfxPresetDesc.textContent = 'Custom graphics configuration tailored to your preferences.';
+    } else {
+      this.elGfxPresetDesc.textContent = GRAPHICS_PRESET_PROFILES[g.preset].description;
+    }
+    this.elOptGfxScale.value = g.renderScale.toFixed(2);
+    this.elValGfxScale.textContent = `${Math.round(g.renderScale * 100)}%`;
+    this.elOptGfxShadows.value = g.shadowQuality;
+    this.elOptGfxLighting.value = g.lightingQuality;
+    this.elOptGfxParticles.value = g.particleQuality;
+    this.elOptGfxEffects.value = g.effectsQuality;
+    this.elOptGfxAa.textContent = g.antiAliasing ? 'ON' : 'OFF';
+    this.elOptGfxAa.classList.toggle('listening', g.antiAliasing);
+    this.elOptGfxViewDist.value = g.viewDistance;
+    this.elOptGfxFpsLimit.value = String(g.fpsLimit);
+    this.elOptGfxFpsHud.textContent = g.showFpsCounter ? 'ON' : 'OFF';
+    this.elOptGfxFpsHud.classList.toggle('listening', g.showFpsCounter);
+
+    if (this.hardwareDetection) {
+      const h = this.hardwareDetection;
+      this.elGfxHwInfo.textContent = `Detected: ${h.gpuName} (${h.cores} cores${h.memoryGb ? `, ${h.memoryGb}GB RAM` : ''}) • Recommended: ${h.recommendedPreset.toUpperCase()} • Settings apply live & save between sessions.`;
+    }
 
     this.elKeybindList.innerHTML = '';
     for (const item of KEYBIND_ACTION_LIST) {
@@ -918,6 +1202,7 @@ class ProjectAftermathGame {
     const pauseSettingsBtn = document.getElementById('btn-pause-settings')!;
     const pauseDevModeBtn = document.getElementById('btn-pause-devmode')!;
     const settingsBackBtn = document.getElementById('btn-settings-back')!;
+    const settingsApplyBtn = document.getElementById('btn-settings-apply')!;
     const settingsResetBtn = document.getElementById('btn-settings-reset')!;
 
     startBtn.addEventListener('click', () => {
@@ -937,20 +1222,96 @@ class ProjectAftermathGame {
       this.sound.unlock();
       this.startNewGame();
     });
-    titleSettingsBtn.addEventListener('click', () => this.openSettings('title'));
-    pauseSettingsBtn.addEventListener('click', () => this.openSettings('paused'));
+    titleSettingsBtn.addEventListener('click', () => this.openSettings('title', 'controls'));
+    pauseSettingsBtn.addEventListener('click', () => this.openSettings('paused', 'controls'));
     pauseDevModeBtn.addEventListener('click', () => {
       this.sound.unlock();
       this.enableDeveloperMode(true);
     });
     settingsBackBtn.addEventListener('click', () => this.closeSettings());
+    settingsApplyBtn.addEventListener('click', () => {
+      this.applySettings();
+      this.applyGraphicsSettings();
+      savePlayerSettings(this.settings);
+      this.showToast(`SETTINGS APPLIED (${getPresetLabel(this.settings.graphics.preset)})`);
+    });
     settingsResetBtn.addEventListener('click', () => {
       this.settings = cloneDefaultSettings();
+      this.settings.graphics.autoDetectDone = true;
       this.rebindingAction = null;
       savePlayerSettings(this.settings);
       this.applySettings();
+      this.applyGraphicsSettings();
       this.renderSettingsUI();
       this.refreshKeybindLabels();
+    });
+
+    // Settings tab switches
+    this.elTabBtnControls.addEventListener('click', () => this.setSettingsTab('controls'));
+    this.elTabBtnGraphics.addEventListener('click', () => this.setSettingsTab('graphics'));
+
+    // Auto-detect banner actions on Title Screen
+    document.getElementById('btn-autodetect-accept')?.addEventListener('click', () => {
+      if (this.hardwareDetection) {
+        this.setGraphicsPreset(this.hardwareDetection.recommendedPreset);
+      }
+      this.settings.graphics.autoDetectDone = true;
+      savePlayerSettings(this.settings);
+      this.elAutoDetectBanner.classList.remove('visible');
+    });
+    document.getElementById('btn-autodetect-custom')?.addEventListener('click', () => {
+      this.settings.graphics.autoDetectDone = true;
+      savePlayerSettings(this.settings);
+      this.elAutoDetectBanner.classList.remove('visible');
+      this.openSettings('title', 'graphics');
+    });
+    document.getElementById('btn-autodetect-dismiss')?.addEventListener('click', () => {
+      this.settings.graphics.autoDetectDone = true;
+      savePlayerSettings(this.settings);
+      this.elAutoDetectBanner.classList.remove('visible');
+    });
+
+    // Graphics preset buttons & Auto-Detect inside Settings
+    document.querySelectorAll<HTMLButtonElement>('[data-gfx-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = btn.dataset.gfxPreset as GraphicsPresetId;
+        if (pid && pid !== 'custom') {
+          this.setGraphicsPreset(pid);
+        }
+      });
+    });
+    document.getElementById('btn-gfx-autodetect')?.addEventListener('click', () => {
+      const res = this.runAutoDetect(true);
+      this.showToast(`AUTO-DETECTED: ${res.recommendedPreset.toUpperCase()}`);
+    });
+
+    // Individual Graphics Controls (live preview + auto-switches preset to Custom)
+    this.elOptGfxScale.addEventListener('input', () => {
+      this.updateGraphicsSettings({ renderScale: parseFloat(this.elOptGfxScale.value) });
+    });
+    this.elOptGfxShadows.addEventListener('change', () => {
+      this.updateGraphicsSettings({ shadowQuality: this.elOptGfxShadows.value as GraphicsSettings['shadowQuality'] });
+    });
+    this.elOptGfxLighting.addEventListener('change', () => {
+      this.updateGraphicsSettings({ lightingQuality: this.elOptGfxLighting.value as GraphicsSettings['lightingQuality'] });
+    });
+    this.elOptGfxParticles.addEventListener('change', () => {
+      this.updateGraphicsSettings({ particleQuality: this.elOptGfxParticles.value as GraphicsSettings['particleQuality'] });
+    });
+    this.elOptGfxEffects.addEventListener('change', () => {
+      this.updateGraphicsSettings({ effectsQuality: this.elOptGfxEffects.value as GraphicsSettings['effectsQuality'] });
+    });
+    this.elOptGfxAa.addEventListener('click', () => {
+      this.updateGraphicsSettings({ antiAliasing: !this.settings.graphics.antiAliasing });
+    });
+    this.elOptGfxViewDist.addEventListener('change', () => {
+      this.updateGraphicsSettings({ viewDistance: this.elOptGfxViewDist.value as GraphicsSettings['viewDistance'] });
+    });
+    this.elOptGfxFpsLimit.addEventListener('change', () => {
+      this.updateGraphicsSettings({ fpsLimit: Number(this.elOptGfxFpsLimit.value) as GraphicsSettings['fpsLimit'] });
+    });
+    this.elOptGfxFpsHud.addEventListener('click', () => {
+      this.updateGraphicsSettings({ showFpsCounter: !this.settings.graphics.showFpsCounter });
     });
 
     this.elOptSens.addEventListener('input', () => {
@@ -3780,23 +4141,50 @@ class ProjectAftermathGame {
   }
 
   private spawnTracer(start: THREE.Vector3, end: THREE.Vector3, colorHex: number): void {
-    const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
-    const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.78 });
-    const line = new THREE.Line(geo, mat);
-    this.scene.add(line);
+    let line = this.tracerPool.pop();
+    if (!line) {
+      const posArr = new Float32Array(6);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+      const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.78 });
+      line = new THREE.Line(geo, mat);
+      line.frustumCulled = false;
+      this.scene.add(line);
+    }
+    const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+    posAttr.setXYZ(0, start.x, start.y, start.z);
+    posAttr.setXYZ(1, end.x, end.y, end.z);
+    posAttr.needsUpdate = true;
+    const mat = line.material as THREE.LineBasicMaterial;
+    mat.color.setHex(colorHex);
+    mat.opacity = 0.78;
+    line.visible = true;
     this.tracers.push({ line, life: 0.06, maxLife: 0.06 });
   }
 
   private spawnImpactSparks(pos: THREE.Vector3, colorHex: number, count: number): void {
+    const pq = this.settings.graphics.particleQuality;
+    const scale = pq === 'high' ? 1.0 : pq === 'medium' ? 0.7 : pq === 'low' ? 0.4 : 0.2;
+    const maxActive = pq === 'high' ? 160 : pq === 'medium' ? 100 : pq === 'low' ? 50 : 20;
+    const spawnCount = Math.max(1, Math.round(count * scale));
+    if (this.sparks.length >= maxActive) return;
+
     let mat = this.sparkMats.get(colorHex);
     if (!mat) {
       mat = new THREE.MeshBasicMaterial({ color: colorHex });
       this.sparkMats.set(colorHex, mat);
     }
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(this.sparkGeo, mat);
+    const allowed = Math.min(spawnCount, maxActive - this.sparks.length);
+    for (let i = 0; i < allowed; i++) {
+      let m = this.sparkPool.pop();
+      if (!m) {
+        m = new THREE.Mesh(this.sparkGeo, mat);
+        this.scene.add(m);
+      } else {
+        m.material = mat;
+        m.visible = true;
+      }
       m.position.copy(pos);
-      this.scene.add(m);
       this.sparks.push({
         mesh: m,
         vel: new THREE.Vector3((Math.random() - 0.5) * 4, Math.random() * 3 + 0.5, (Math.random() - 0.5) * 4),
@@ -5616,6 +6004,8 @@ class ProjectAftermathGame {
 
   private updateAtmosphere(dt: number): void {
     const t = performance.now() * 0.001;
+    const gfx = this.settings.graphics;
+    const isPotato = gfx.preset === 'potato' || (gfx.lightingQuality === 'low' && gfx.effectsQuality === 'off');
 
     // Smooth atmospheric transition for Ember Hound special rounds (0 = normal, 1 = fiery fog/lighting)
     const targetAtmo = this.screen === 'playing' && this.isSpecialRound ? 1 : 0;
@@ -5628,64 +6018,103 @@ class ProjectAftermathGame {
     const ab = this.specialAtmoBlend;
 
     // Fog & backdrop shift: cold industrial darkness <-> smoky dark ember-crimson haze
-    const normalFogCol = new THREE.Color(0x090c10);
-    const specialFogCol = new THREE.Color(0x1f0b06);
+    const baseFogDensity = gfx.viewDistance === 'far' ? 0.040 : gfx.viewDistance === 'medium' ? 0.046 : 0.054;
+    const specialFogDensity = gfx.viewDistance === 'near' ? 0.064 : 0.068;
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.copy(normalFogCol).lerp(specialFogCol, ab);
-      this.scene.fog.density = THREE.MathUtils.lerp(0.042, 0.068, ab);
+      this.scene.fog.color.copy(this.atmoNormalFogCol).lerp(this.atmoSpecialFogCol, ab);
+      this.scene.fog.density = THREE.MathUtils.lerp(baseFogDensity, specialFogDensity, ab);
     }
     if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.setHex(0x090b0f).lerp(new THREE.Color(0x180805), ab);
+      this.scene.background.setHex(0x090b0f).lerp(this.atmoSpecialBgCol, ab);
     }
 
-    // Hemisphere & directional tint (keep floor & silhouettes clearly readable!)
-    const baseHemiIntensity = this.powerOn ? 1.25 : 0.95;
-    this.facility.hemiLight.intensity = THREE.MathUtils.lerp(baseHemiIntensity, 0.92, ab);
-    this.facility.hemiLight.color.setHex(0x5a7088).lerp(new THREE.Color(0xc2552b), ab);
-    this.facility.hemiLight.groundColor.setHex(0x1c2026).lerp(new THREE.Color(0x2a1008), ab);
-    this.facility.dirLight.color.setHex(0xc2d8ee).lerp(new THREE.Color(0xff8e55), ab);
-    this.facility.dirLight.intensity = THREE.MathUtils.lerp(1.15, 0.85, ab);
+    // Hemisphere & directional tint (boosted on Potato/Low lighting so silhouettes & interactables stay 100% readable)
+    const potatoFillBoost = isPotato ? 0.58 : gfx.lightingQuality === 'low' ? 0.24 : 0;
+    const baseHemiIntensity = (this.powerOn ? 1.25 : 0.95) + potatoFillBoost;
+    this.facility.hemiLight.intensity = THREE.MathUtils.lerp(baseHemiIntensity, 0.96 + potatoFillBoost * 0.7, ab);
+    this.facility.hemiLight.color.setHex(0x5a7088).lerp(this.atmoSpecialHemiCol, ab);
+    this.facility.hemiLight.groundColor.setHex(0x1c2026).lerp(this.atmoSpecialHemiGnd, ab);
+    this.facility.dirLight.color.setHex(0xc2d8ee).lerp(this.atmoSpecialDirCol, ab);
+    this.facility.dirLight.intensity = THREE.MathUtils.lerp(1.15 + potatoFillBoost * 0.65, 0.88 + potatoFillBoost * 0.5, ab);
 
-    // Flickering fluorescent lights tinted toward ominous ember-amber during hound rounds
-    const emberTint = new THREE.Color(0xd94818);
-    const tmpCol = new THREE.Color();
-    for (const fl of this.facility.lights) {
-      const targetBase = this.powerOn ? fl.baseIntensity : fl.prePowerIntensity;
-      const noise = Math.sin(t * 17 + fl.flickerPhase) * Math.sin(t * 43 + fl.flickerPhase * 1.7);
-      const flickerBoost = fl.flickerStrength + ab * 0.25;
-      const dip = noise > (0.86 - ab * 0.14) ? 1 - Math.min(0.85, flickerBoost) : 1.0;
-      fl.light.intensity = targetBase * THREE.MathUtils.lerp(1.0, 0.68, ab) * dip;
+    // Distance-based culling & flickering for facility ceiling lights
+    const refX = this.camera.position.x;
+    const refZ = this.camera.position.z;
+    const maxLightDistSq =
+      isPotato ? 0 : gfx.lightingQuality === 'high' ? 1e9 : gfx.lightingQuality === 'medium' ? 26 * 26 : 18 * 18;
+    const doFlicker = !isPotato && gfx.lightingQuality !== 'low';
 
+    for (let i = 0; i < this.facility.lights.length; i++) {
+      const fl = this.facility.lights[i];
       const baseHex = this.powerOn ? fl.postPowerColor : fl.prePowerColor;
-      tmpCol.setHex(baseHex).lerp(emberTint, ab * 0.78);
-      fl.light.color.copy(tmpCol);
-      fl.fixtureMat.color.copy(tmpCol);
-      fl.fixtureMat.emissive.copy(tmpCol);
+      this.atmoTmpCol.setHex(baseHex).lerp(this.atmoEmberTint, ab * 0.78);
+
+      if (isPotato) {
+        fl.light.visible = false;
+        fl.fixtureMat.color.copy(this.atmoTmpCol);
+        fl.fixtureMat.emissive.copy(this.atmoTmpCol);
+        continue;
+      }
+
+      const dx = fl.light.position.x - refX;
+      const dz = fl.light.position.z - refZ;
+      const inRange = dx * dx + dz * dz <= maxLightDistSq;
+      fl.light.visible = inRange;
+      if (!inRange) continue;
+
+      const targetBase = this.powerOn ? fl.baseIntensity : fl.prePowerIntensity;
+      let dip = 1.0;
+      if (doFlicker) {
+        const noise = Math.sin(t * 17 + fl.flickerPhase) * Math.sin(t * 43 + fl.flickerPhase * 1.7);
+        const flickerBoost = fl.flickerStrength + ab * 0.25;
+        dip = noise > 0.86 - ab * 0.14 ? 1 - Math.min(0.85, flickerBoost) : 1.0;
+      }
+      fl.light.intensity = targetBase * THREE.MathUtils.lerp(1.0, 0.68, ab) * dip;
+      fl.light.color.copy(this.atmoTmpCol);
+      fl.fixtureMat.color.copy(this.atmoTmpCol);
+      fl.fixtureMat.emissive.copy(this.atmoTmpCol);
     }
 
-    // Rotate reactor core, data cores & unlocked quest collectibles
-    this.facility.reactorRing.rotation.y += dt * (this.powerOn ? 1.4 : 0.35);
-    this.facility.reactorRing.rotation.x = Math.sin(t * 0.9) * 0.25;
-    for (const core of this.facility.dataCores) {
+    // Rotate reactor core, data cores & unlocked quest collectibles (skip distant decorative motion on Low/Potato)
+    const decoDistSq = isPotato ? 16 * 16 : gfx.effectsQuality === 'low' ? 22 * 22 : 1e9;
+    const rDx = this.facility.reactorRing.position.x - refX;
+    const rDz = this.facility.reactorRing.position.z - refZ;
+    if (rDx * rDx + rDz * rDz <= decoDistSq) {
+      this.facility.reactorRing.rotation.y += dt * (this.powerOn ? 1.4 : 0.35);
+      this.facility.reactorRing.rotation.x = Math.sin(t * 0.9) * 0.25;
+    }
+    for (let i = 0; i < this.facility.dataCores.length; i++) {
+      const core = this.facility.dataCores[i];
       if (!core.activated) {
-        core.mesh.rotation.y += dt * 1.8;
-        core.mesh.position.y = core.y + Math.sin(t * 2.6 + core.x) * 0.08;
+        const dx = core.x - refX;
+        const dz = core.z - refZ;
+        if (dx * dx + dz * dz <= decoDistSq) {
+          core.mesh.rotation.y += dt * 1.8;
+          core.mesh.position.y = core.y + Math.sin(t * 2.6 + core.x) * 0.08;
+        }
       }
     }
-    for (const col of this.facility.questCollectibles) {
+    for (let i = 0; i < this.facility.questCollectibles.length; i++) {
+      const col = this.facility.questCollectibles[i];
       if (col.unlocked && !col.collected) {
-        col.mesh.rotation.y += dt * 2.2;
-        col.mesh.rotation.x = Math.sin(t * 2.2 + col.z) * 0.3;
-        col.mesh.position.y = col.y + Math.sin(t * 3.0 + col.x) * 0.09;
+        const dx = col.x - refX;
+        const dz = col.z - refZ;
+        if (dx * dx + dz * dz <= decoDistSq) {
+          col.mesh.rotation.y += dt * 2.2;
+          col.mesh.rotation.x = Math.sin(t * 2.2 + col.z) * 0.3;
+          col.mesh.position.y = col.y + Math.sin(t * 3.0 + col.x) * 0.09;
+        }
       }
     }
 
     // Gentle floating dust drift -> glowing drifting embers during Ember Hound rounds
-    this.facility.dustPoints.rotation.y += dt * (0.012 + ab * 0.028);
-    const dustMat = this.facility.dustPoints.material as THREE.PointsMaterial;
-    dustMat.color.setHex(0xaabcc8).lerp(new THREE.Color(0xff7d29), ab);
-    dustMat.size = THREE.MathUtils.lerp(0.055, 0.078, ab);
-    dustMat.opacity = THREE.MathUtils.lerp(0.42, 0.72, ab);
+    if (this.facility.dustPoints.visible) {
+      this.facility.dustPoints.rotation.y += dt * (0.012 + ab * 0.028);
+      const dustMat = this.facility.dustPoints.material as THREE.PointsMaterial;
+      dustMat.color.setHex(0xaabcc8).lerp(this.atmoSpecialDustCol, ab);
+      dustMat.size = THREE.MathUtils.lerp(0.055, 0.078, ab);
+      dustMat.opacity = THREE.MathUtils.lerp(0.42, 0.72, ab);
+    }
   }
 
   private updateDoorsAndMachines(dt: number): void {
@@ -6710,26 +7139,27 @@ class ProjectAftermathGame {
       }
     }
 
-    // Update tracers
+    // Update pooled tracers
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i];
       tr.life -= dt;
       (tr.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, tr.life / tr.maxLife);
       if (tr.life <= 0) {
-        this.scene.remove(tr.line);
-        tr.line.geometry.dispose();
+        tr.line.visible = false;
+        this.tracerPool.push(tr.line);
         this.tracers.splice(i, 1);
       }
     }
 
-    // Update impact sparks
+    // Update pooled impact sparks
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const sp = this.sparks[i];
       sp.life -= dt;
       sp.vel.y -= 9.8 * dt;
       sp.mesh.position.addScaledVector(sp.vel, dt);
       if (sp.life <= 0) {
-        this.scene.remove(sp.mesh);
+        sp.mesh.visible = false;
+        this.sparkPool.push(sp.mesh);
         this.sparks.splice(i, 1);
       }
     }
@@ -7463,6 +7893,8 @@ class ProjectAftermathGame {
       deployableCharges: this.buildableMgr ? this.buildableMgr.deployableCharges : 0,
       deployedCount: this.buildableMgr ? this.buildableMgr.deployedDevices.length : 0,
       specialAttackCooldown: Number(this.specialAttackCooldown.toFixed(2)),
+      graphicsPreset: this.settings.graphics.preset,
+      fps: Math.round(this.fpsEma),
       player: {
         x: Number(this.playerX.toFixed(2)),
         y: Number(this.playerY.toFixed(2)),
@@ -7546,6 +7978,8 @@ class ProjectAftermathGame {
         deployableCharges: 0,
         deployedCount: 0,
         specialAttackCooldown: 0,
+        graphicsPreset: this.settings.graphics.preset,
+        fps: 60,
         player: { x: 0, y: 1.65, z: 3.6, yaw: 0 },
       },
       sim: (seconds: number) => {
@@ -8217,6 +8651,11 @@ class ProjectAftermathGame {
         return ok;
       },
       inspectInteractables: () => this.inspectInteractables(),
+      getGraphicsSettings: () => ({ ...this.settings.graphics }),
+      setGraphicsPreset: (preset) => this.setGraphicsPreset(preset),
+      updateGraphicsSettings: (partial) => this.updateGraphicsSettings(partial),
+      autoDetectGraphics: () => this.runAutoDetect(false),
+      verifyGameplayIntegrity: () => this.verifyGameplayIntegrity(),
     };
   }
 
@@ -9736,23 +10175,79 @@ class ProjectAftermathGame {
         zone: this.facility.getZoneAt(this.playerX, this.playerZ),
       }),
       inspectNearbyInteractables: () => this.inspectInteractables(),
+      getGraphicsSettings: () => ({ ...this.settings.graphics }),
+      setGraphicsPreset: (preset) => {
+        this.setGraphicsPreset(preset);
+      },
+      updateGraphicsSettings: (partial) => {
+        this.updateGraphicsSettings(partial);
+      },
+      autoDetectGraphics: () => this.runAutoDetect(true),
+      triggerParticleStressTest: () => this.triggerParticleStressTest(),
+      verifyGameplayIntegrity: () => this.verifyGameplayIntegrity(),
+      getGraphicsMetrics: () => {
+        let activeLights = 0;
+        const totalLights = this.facility ? this.facility.lights.length : 0;
+        if (this.facility) {
+          for (let i = 0; i < this.facility.lights.length; i++) {
+            if (this.facility.lights[i].light.visible) activeLights++;
+          }
+        }
+        return {
+          fps: Math.round(this.fpsEma),
+          frameMs: this.frameMsEma,
+          drawCalls: this.renderer.info.render.calls,
+          triangles: this.renderer.info.render.triangles,
+          activeLights,
+          totalLights,
+          activeParticles: this.sparks.length + this.tracers.length + this.explosions.length + this.shockwaves.length,
+          pixelRatio: this.renderer.getPixelRatio(),
+          postFxActive: this.graphicsPipeline ? this.graphicsPipeline.isPostProcessingActive() : false,
+        };
+      },
       runPreset: (presetId, selectedWeaponId, hordeCount) => this.runDevPreset(presetId, selectedWeaponId, hordeCount),
     };
   }
 
   private loop = (time: number): void => {
     requestAnimationFrame(this.loop);
+
+    // Optional frame-rate limit (30 / 60 / 120 FPS; 0 = Unlimited)
+    const cap = this.settings.graphics.fpsLimit;
+    if (cap > 0 && this.lastRenderTimestamp > 0) {
+      const minIntervalMs = 1000 / cap - 0.6;
+      if (time - this.lastRenderTimestamp < minIntervalMs) {
+        return;
+      }
+    }
+    this.lastRenderTimestamp = time;
+
     this.timer.update(time);
     const rawDt = this.timer.getDelta();
     if (rawDt > 0.0005 && rawDt < 0.5) {
       const ms = rawDt * 1000;
       this.frameMsEma = this.frameMsEma * 0.9 + ms * 0.1;
       this.fpsEma = 1000 / Math.max(1, this.frameMsEma);
+
+      // Brief initial performance sample to refine hardware auto-detect recommendation on first launch
+      if (this.autoDetectSampleFrames > 0 && this.autoDetectSampleFrames <= 18) {
+        this.autoDetectSampleMsSum += ms;
+        this.autoDetectSampleFrames++;
+        if (this.autoDetectSampleFrames > 18) {
+          const avgMs = this.autoDetectSampleMsSum / 18;
+          this.refreshAutoDetectBanner(avgMs);
+        }
+      }
     }
     const dt = Math.min(0.05, rawDt);
     this.stepSimulation(dt);
+    this.updateFpsMonitoring(dt);
     this.devController?.tick(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.graphicsPipeline) {
+      this.graphicsPipeline.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   };
 }
 

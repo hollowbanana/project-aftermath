@@ -1196,7 +1196,187 @@
       justify-content: space-between;
       align-items: center;
       gap: 12px;
+      flex-wrap: wrap;
     }
+    .settings-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      border-bottom: 1px solid var(--border-steel);
+      padding-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .settings-tab-group {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .settings-tab-btn {
+      pointer-events: auto;
+      cursor: pointer;
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      background: rgba(18, 24, 32, 0.85);
+      border: 1px solid var(--border-steel);
+      padding: 7px 16px;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .settings-tab-btn:hover {
+      color: var(--text-main);
+      border-color: var(--accent-cyan);
+    }
+    .settings-tab-btn.active {
+      color: #0b0d10;
+      background: var(--accent-cyan);
+      border-color: #8eeeff;
+    }
+    .settings-fps-pill {
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      color: #8eeeff;
+      background: rgba(12, 22, 30, 0.9);
+      border: 1px solid rgba(56, 214, 240, 0.45);
+      padding: 5px 10px;
+    }
+    .settings-tab-panel { display: none; }
+    .settings-tab-panel.active { display: block; }
+    .preset-btn-row {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .preset-btn {
+      pointer-events: auto;
+      cursor: pointer;
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-main);
+      background: rgba(18, 24, 32, 0.9);
+      border: 1px solid var(--border-steel);
+      padding: 8px 6px;
+      text-align: center;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .preset-btn:hover { border-color: var(--accent-amber); color: var(--accent-amber); }
+    .preset-btn.active {
+      background: rgba(230, 168, 50, 0.24);
+      border-color: var(--accent-amber);
+      color: #ffd57a;
+      box-shadow: inset 0 -2px 0 var(--accent-amber);
+    }
+    .preset-desc-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: rgba(13, 18, 24, 0.85);
+      border: 1px solid rgba(154, 168, 178, 0.24);
+      padding: 8px 12px;
+      margin-bottom: 12px;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+    .setting-select {
+      pointer-events: auto;
+      cursor: pointer;
+      font-family: 'SpaceMono', monospace;
+      font-size: 12px;
+      color: var(--text-main);
+      background: rgba(24, 31, 40, 0.96);
+      border: 1px solid rgba(154, 168, 178, 0.42);
+      padding: 4px 8px;
+      min-width: 112px;
+    }
+    .setting-select:focus { border-color: var(--accent-cyan); outline: none; }
+    .gfx-note {
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 8px;
+      line-height: 1.4;
+    }
+
+    /* Non-intrusive Auto-Detect Graphics Recommendation Banner on Title Screen */
+    #autodetect-banner {
+      display: none;
+      margin-top: 16px;
+      padding: 10px 14px;
+      background: rgba(12, 22, 32, 0.92);
+      border: 1px solid rgba(56, 214, 240, 0.55);
+      border-left: 3px solid var(--accent-cyan);
+      text-align: left;
+    }
+    #autodetect-banner.visible { display: block; }
+    .autodetect-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: var(--accent-cyan);
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    .autodetect-reason {
+      font-size: 12px;
+      color: var(--text-main);
+      margin-bottom: 8px;
+    }
+    .autodetect-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Optional Player FPS & Performance Counter HUD */
+    #fps-hud {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      background: rgba(9, 12, 16, 0.86);
+      border: 1px solid rgba(69, 209, 120, 0.45);
+      border-right: 3px solid #45d178;
+      padding: 4px 10px;
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      color: #d9f7e4;
+      white-space: nowrap;
+    }
+    #fps-hud.visible { display: inline-flex; }
+    #fps-hud.warn {
+      border-color: rgba(230, 168, 50, 0.72);
+      border-right-color: var(--accent-amber);
+      color: #ffe094;
+    }
+    #fps-hud.crit {
+      border-color: rgba(255, 75, 62, 0.85);
+      border-right-color: #ff4b3e;
+      color: #ffb0a8;
+    }
+    #fps-hud-warn {
+      display: none;
+      background: rgba(217, 56, 41, 0.32);
+      border: 1px solid #ff5b4d;
+      color: #ff9c94;
+      padding: 1px 5px;
+      font-size: 10px;
+    }
+    #fps-hud-warn.visible { display: inline-block; }
 
     /* Prototype Special Attack HUD Pill */
     #hud-proto-special {
@@ -1329,24 +1509,24 @@
     #dev-reset-confirm.visible { display: flex; }
     #dev-panel-tabs {
       display: flex;
+      flex-wrap: wrap;
       gap: 4px;
       padding: 8px 14px 0;
       background: rgba(13, 16, 22, 0.95);
       border-bottom: 1px solid var(--border-steel);
-      overflow-x: auto;
     }
     .dev-tab {
       cursor: pointer;
       font-family: 'ChakraPetch', sans-serif;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--text-dim);
       background: rgba(22, 27, 35, 0.72);
       border: 1px solid var(--border-steel);
       border-bottom: none;
-      padding: 7px 13px;
+      padding: 6px 10px;
       white-space: nowrap;
     }
     .dev-tab:hover { color: var(--text-main); }
@@ -1626,6 +1806,7 @@
 
     <div class="hud-top-right">
       <div class="telemetry-tag" id="hud-controls-tag">1/2 SWAP • R RELOAD • V MELEE • G/MMB FRAG • 4 SPECIAL • C/CTRL STANCE • TAB STATS</div>
+      <div id="fps-hud"><span id="fps-hud-text">60 FPS • 16.7ms • MEDIUM</span><span id="fps-hud-warn">LOW FPS</span></div>
       <div id="dev-perf-bar">FPS: 60 • ZOMBIES: 0 • PROJ: 0</div>
     </div>
 
@@ -1761,7 +1942,19 @@
       </div>
       <div style="display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;">
         <button id="btn-start" class="cta-btn">START DEPLOYMENT</button>
-        <button id="btn-title-settings" class="cta-btn secondary" style="margin-left:0;">CONTROLS &amp; SETTINGS</button>
+        <button id="btn-title-settings" class="cta-btn secondary" style="margin-left:0;">SETTINGS</button>
+      </div>
+      <div id="autodetect-banner">
+        <div class="autodetect-head">
+          <span>RECOMMENDED GRAPHICS PRESET</span>
+          <span id="autodetect-preset-badge">MEDIUM</span>
+        </div>
+        <div class="autodetect-reason" id="autodetect-reason">Detecting graphics capabilities...</div>
+        <div class="autodetect-actions">
+          <button id="btn-autodetect-accept" class="dev-btn sm accent">ACCEPT RECOMMENDED</button>
+          <button id="btn-autodetect-custom" class="dev-btn sm">CUSTOMIZE GRAPHICS</button>
+          <button id="btn-autodetect-dismiss" class="dev-btn sm">KEEP CURRENT</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1773,7 +1966,7 @@
       <h2 class="game-title" style="font-size: 38px;">PAUSED</h2>
       <div style="margin-top: 22px; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;">
         <button id="btn-resume" class="cta-btn">RESUME</button>
-        <button id="btn-pause-settings" class="cta-btn secondary" style="margin-left: 0;">CONTROLS &amp; SETTINGS</button>
+        <button id="btn-pause-settings" class="cta-btn secondary" style="margin-left: 0;">SETTINGS</button>
         <button id="btn-pause-devmode" class="cta-btn secondary" style="margin-left: 0; border-color: rgba(230, 168, 50, 0.7); color: #ffd57a;">DEVELOPER MODE</button>
         <button id="btn-pause-restart" class="cta-btn secondary" style="margin-left: 0;">RESTART</button>
       </div>
@@ -1807,48 +2000,165 @@
     </div>
   </div>
 
-  <!-- CONTROLS & SETTINGS SCREEN -->
+  <!-- CONTROLS & GRAPHICS SETTINGS SCREEN -->
   <div id="settings-screen" class="overlay-screen">
     <div class="settings-frame">
-      <div class="classified-tag" style="text-align:left;">PC KEYBOARD &amp; MOUSE CONFIGURATION</div>
-      <h2 class="game-title" style="font-size: 30px; text-align:left;">CONTROLS &amp; SETTINGS</h2>
-      <div class="settings-scroll">
-        <div class="settings-section-title">MOUSE &amp; CAMERA</div>
-        <div class="slider-grid">
-          <div class="setting-row">
-            <label for="opt-sens">Mouse Sensitivity</label>
-            <div class="setting-ctrl">
-              <input id="opt-sens" type="range" min="0.2" max="3.0" step="0.05" value="1.0">
-              <span class="setting-val" id="val-sens">1.00</span>
-            </div>
-          </div>
-          <div class="setting-row">
-            <label for="opt-ads-sens">ADS Sensitivity</label>
-            <div class="setting-ctrl">
-              <input id="opt-ads-sens" type="range" min="0.2" max="1.5" step="0.05" value="0.65">
-              <span class="setting-val" id="val-ads-sens">0.65</span>
-            </div>
-          </div>
-          <div class="setting-row">
-            <label for="opt-fov">Field of View (FOV)</label>
-            <div class="setting-ctrl">
-              <input id="opt-fov" type="range" min="60" max="105" step="1" value="74">
-              <span class="setting-val" id="val-fov">74°</span>
-            </div>
-          </div>
-          <div class="setting-row">
-            <label for="opt-invert-y">Invert Mouse Y</label>
-            <div class="setting-ctrl">
-              <button id="opt-invert-y" class="kb-btn">OFF</button>
-            </div>
-          </div>
+      <div class="classified-tag" style="text-align:left;">FACILITY SYSTEM CONFIGURATION</div>
+      <h2 class="game-title" style="font-size: 30px; text-align:left;">SETTINGS</h2>
+      <div class="settings-tabs">
+        <div class="settings-tab-group">
+          <button id="tab-btn-controls" class="settings-tab-btn active">CONTROLS &amp; KEYBINDS</button>
+          <button id="tab-btn-graphics" class="settings-tab-btn">GRAPHICS &amp; PERFORMANCE</button>
         </div>
-        <div class="settings-section-title">KEYBINDS (CLICK TO REBIND KEY OR MOUSE BUTTON • ESC CANCELS)</div>
-        <div class="keybind-grid" id="keybind-list"></div>
+        <div class="settings-fps-pill" id="settings-fps-preview">LIVE: 60 FPS (16.7ms)</div>
+      </div>
+      <div class="settings-scroll">
+        <!-- TAB 1: CONTROLS -->
+        <div id="settings-panel-controls" class="settings-tab-panel active">
+          <div class="settings-section-title">MOUSE &amp; CAMERA</div>
+          <div class="slider-grid">
+            <div class="setting-row">
+              <label for="opt-sens">Mouse Sensitivity</label>
+              <div class="setting-ctrl">
+                <input id="opt-sens" type="range" min="0.2" max="3.0" step="0.05" value="1.0">
+                <span class="setting-val" id="val-sens">1.00</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-ads-sens">ADS Sensitivity</label>
+              <div class="setting-ctrl">
+                <input id="opt-ads-sens" type="range" min="0.2" max="1.5" step="0.05" value="0.65">
+                <span class="setting-val" id="val-ads-sens">0.65</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-fov">Field of View (FOV)</label>
+              <div class="setting-ctrl">
+                <input id="opt-fov" type="range" min="60" max="105" step="1" value="74">
+                <span class="setting-val" id="val-fov">74°</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-invert-y">Invert Mouse Y</label>
+              <div class="setting-ctrl">
+                <button id="opt-invert-y" class="kb-btn">OFF</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-section-title">KEYBINDS (CLICK TO REBIND KEY OR MOUSE BUTTON • ESC CANCELS)</div>
+          <div class="keybind-grid" id="keybind-list"></div>
+        </div>
+
+        <!-- TAB 2: GRAPHICS & PERFORMANCE -->
+        <div id="settings-panel-graphics" class="settings-tab-panel">
+          <div class="settings-section-title">GRAPHICS PRESET (LIVE PREVIEW)</div>
+          <div class="preset-btn-row">
+            <button class="preset-btn" data-gfx-preset="ultra">ULTRA</button>
+            <button class="preset-btn" data-gfx-preset="medium">MEDIUM</button>
+            <button class="preset-btn" data-gfx-preset="low">LOW</button>
+            <button class="preset-btn" data-gfx-preset="potato">POTATO</button>
+            <button class="preset-btn" data-gfx-preset="custom" disabled style="cursor:default;opacity:0.85;">CUSTOM</button>
+          </div>
+          <div class="preset-desc-bar">
+            <span id="gfx-preset-desc">Balanced 90% render scale, 1024px shadows &amp; moderate particles.</span>
+            <button id="btn-gfx-autodetect" class="dev-btn sm accent">AUTO-DETECT RECOMMENDED</button>
+          </div>
+
+          <div class="settings-section-title">INDIVIDUAL GRAPHICS &amp; PERFORMANCE SETTINGS</div>
+          <div class="slider-grid">
+            <div class="setting-row">
+              <label for="opt-gfx-scale">Render Resolution</label>
+              <div class="setting-ctrl">
+                <input id="opt-gfx-scale" type="range" min="0.50" max="1.00" step="0.05" value="0.90">
+                <span class="setting-val" id="val-gfx-scale">90%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-gfx-shadows">Shadow Quality</label>
+              <div class="setting-ctrl">
+                <select id="opt-gfx-shadows" class="setting-select">
+                  <option value="off">OFF</option>
+                  <option value="low">LOW (512)</option>
+                  <option value="medium">MEDIUM (1024)</option>
+                  <option value="high">HIGH (2048)</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-gfx-lighting">Lighting Quality</label>
+              <div class="setting-ctrl">
+                <select id="opt-gfx-lighting" class="setting-select">
+                  <option value="low">LOW</option>
+                  <option value="medium">MEDIUM</option>
+                  <option value="high">HIGH</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-gfx-particles">Particle Quality</label>
+              <div class="setting-ctrl">
+                <select id="opt-gfx-particles" class="setting-select">
+                  <option value="minimal">MINIMAL</option>
+                  <option value="low">LOW</option>
+                  <option value="medium">MEDIUM</option>
+                  <option value="high">HIGH</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-gfx-effects">Effects &amp; Post-FX</label>
+              <div class="setting-ctrl">
+                <select id="opt-gfx-effects" class="setting-select">
+                  <option value="off">OFF</option>
+                  <option value="low">LOW</option>
+                  <option value="medium">MEDIUM</option>
+                  <option value="high">HIGH (BLOOM)</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-gfx-aa">Anti-Aliasing</label>
+              <div class="setting-ctrl">
+                <button id="opt-gfx-aa" class="kb-btn">ON</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-gfx-viewdist">View Distance</label>
+              <div class="setting-ctrl">
+                <select id="opt-gfx-viewdist" class="setting-select">
+                  <option value="near">NEAR</option>
+                  <option value="medium">MEDIUM</option>
+                  <option value="far">FAR</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-gfx-fpslimit">Frame-Rate Limit</label>
+              <div class="setting-ctrl">
+                <select id="opt-gfx-fpslimit" class="setting-select">
+                  <option value="0">UNLIMITED</option>
+                  <option value="30">30 FPS</option>
+                  <option value="60">60 FPS</option>
+                  <option value="120">120 FPS</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-gfx-fpshud">Show FPS Counter</label>
+              <div class="setting-ctrl">
+                <button id="opt-gfx-fpshud" class="kb-btn">OFF</button>
+              </div>
+            </div>
+          </div>
+          <div class="gfx-note" id="gfx-hw-info">Hardware detection ready. Changes apply immediately and are saved between sessions.</div>
+        </div>
       </div>
       <div class="settings-footer">
         <button id="btn-settings-reset" class="cta-btn secondary" style="margin-left:0; padding: 9px 18px; font-size: 13px;">RESET DEFAULTS</button>
-        <button id="btn-settings-back" class="cta-btn" style="padding: 9px 26px; font-size: 15px;">SAVE &amp; BACK</button>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <button id="btn-settings-apply" class="cta-btn secondary" style="margin-left:0; padding: 9px 20px; font-size: 14px; border-color: var(--accent-cyan); color: var(--accent-cyan);">APPLY</button>
+          <button id="btn-settings-back" class="cta-btn" style="padding: 9px 26px; font-size: 15px;">SAVE &amp; BACK</button>
+        </div>
       </div>
     </div>
   </div>

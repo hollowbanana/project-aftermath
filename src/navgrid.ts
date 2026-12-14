@@ -17,6 +17,9 @@ export class NavGrid {
   private cellHeight: Float32Array;
   private dist: Int16Array;
   private componentId: Int16Array;
+  private astarGScore: Float32Array;
+  private astarParent: Int32Array;
+  private astarClosed: Uint8Array;
   private componentCells: Map<number, number[]> = new Map();
   private lastGoalIdx = -1;
   private colliders: AABB[] = [];
@@ -27,10 +30,14 @@ export class NavGrid {
   constructor() {
     this.cols = Math.ceil((this.maxX - this.minX) / this.cellSize);
     this.rows = Math.ceil((this.maxZ - this.minZ) / this.cellSize);
-    this.blocked = new Uint8Array(this.cols * this.rows);
-    this.cellHeight = new Float32Array(this.cols * this.rows);
-    this.dist = new Int16Array(this.cols * this.rows);
-    this.componentId = new Int16Array(this.cols * this.rows);
+    const total = this.cols * this.rows;
+    this.blocked = new Uint8Array(total);
+    this.cellHeight = new Float32Array(total);
+    this.dist = new Int16Array(total);
+    this.componentId = new Int16Array(total);
+    this.astarGScore = new Float32Array(total);
+    this.astarParent = new Int32Array(total);
+    this.astarClosed = new Uint8Array(total);
   }
 
   public getBlockedGrid(): { cols: number; rows: number; minX: number; minZ: number; cellSize: number; blocked: Uint8Array } {
@@ -273,13 +280,13 @@ export class NavGrid {
 
     const goalC = goalIdx % this.cols;
     const goalR = (goalIdx - goalC) / this.cols;
-    const total = this.cols * this.rows;
 
-    const gScore = new Float32Array(total);
+    const gScore = this.astarGScore;
     gScore.fill(1e9);
-    const parent = new Int32Array(total);
+    const parent = this.astarParent;
     parent.fill(-1);
-    const closed = new Uint8Array(total);
+    const closed = this.astarClosed;
+    closed.fill(0);
 
     gScore[startIdx] = 0;
     // Simple binary min-heap arrays for fast A*

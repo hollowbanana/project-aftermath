@@ -1,5 +1,6 @@
-import { KeybindAction, KeybindConfig, PlayerSettings, SpecialGrenadeDef, SpecialGrenadeId } from './types';
+import { GraphicsSettings, KeybindAction, KeybindConfig, PlayerSettings, SpecialGrenadeDef, SpecialGrenadeId } from './types';
 import { loadSettingsJsonAsync, loadSettingsJsonSync, saveSettingsJson } from './platform';
+import { cloneDefaultGraphicsSettings, sanitizeGraphicsSettings } from './graphics';
 
 export const DEFAULT_KEYBINDS: KeybindConfig = {
   moveForward: 'KeyW',
@@ -34,6 +35,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   invertY: false,
   fov: 74,
   keybinds: { ...DEFAULT_KEYBINDS },
+  graphics: cloneDefaultGraphicsSettings(),
 };
 
 export const KEYBIND_ACTION_LIST: Array<{ action: KeybindAction; label: string }> = [
@@ -109,14 +111,24 @@ export function cloneDefaultSettings(): PlayerSettings {
   return {
     ...DEFAULT_SETTINGS,
     keybinds: { ...DEFAULT_KEYBINDS },
+    graphics: cloneDefaultGraphicsSettings(),
   };
+}
+
+let lastLoadedHadGraphics = false;
+
+export function hadSavedGraphicsSettings(): boolean {
+  return lastLoadedHadGraphics;
 }
 
 function mergeParsedSettings(raw: string | null): PlayerSettings {
   const base = cloneDefaultSettings();
-  if (!raw) return base;
+  if (!raw) {
+    lastLoadedHadGraphics = false;
+    return base;
+  }
   try {
-    const parsed = JSON.parse(raw) as Partial<PlayerSettings>;
+    const parsed = JSON.parse(raw) as Partial<PlayerSettings> & { graphics?: Partial<GraphicsSettings> };
     if (typeof parsed.sensitivity === 'number' && Number.isFinite(parsed.sensitivity)) {
       base.sensitivity = Math.max(0.2, Math.min(3.0, parsed.sensitivity));
     }
@@ -137,8 +149,14 @@ function mergeParsedSettings(raw: string | null): PlayerSettings {
         }
       }
     }
+    if (parsed.graphics && typeof parsed.graphics === 'object') {
+      lastLoadedHadGraphics = true;
+      base.graphics = sanitizeGraphicsSettings(parsed.graphics);
+    } else {
+      lastLoadedHadGraphics = false;
+    }
   } catch {
-    // Ignore malformed JSON
+    lastLoadedHadGraphics = false;
   }
   return base;
 }
