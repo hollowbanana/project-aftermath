@@ -1,0 +1,156 @@
+import { KeybindAction, KeybindConfig, PlayerSettings, SpecialGrenadeDef, SpecialGrenadeId } from './types';
+import { loadSettingsJsonAsync, loadSettingsJsonSync, saveSettingsJson } from './platform';
+
+export const DEFAULT_KEYBINDS: KeybindConfig = {
+  moveForward: 'KeyW',
+  moveBack: 'KeyS',
+  moveLeft: 'KeyA',
+  moveRight: 'KeyD',
+  shoot: 'Mouse0',
+  ads: 'Mouse2',
+  jump: 'Space',
+  crouch: 'KeyC',
+  prone: 'ControlLeft',
+  sprint: 'ShiftLeft',
+  tacticalDive: 'AltLeft',
+  melee: 'KeyV',
+  weapon1: 'Digit1',
+  weapon2: 'Digit2',
+  weapon3: 'Digit3',
+  reload: 'KeyR',
+  interact: 'KeyF',
+  frag: 'KeyG',
+  fragAlt: 'Mouse1',
+  specialGrenade: 'Digit4',
+  specialAttack: 'KeyQ',
+  inspectWeapon: 'KeyI',
+  devPanel: 'F9',
+  scoreboard: 'Tab',
+};
+
+export const DEFAULT_SETTINGS: PlayerSettings = {
+  sensitivity: 1.0,
+  adsSensitivity: 0.65,
+  invertY: false,
+  fov: 74,
+  keybinds: { ...DEFAULT_KEYBINDS },
+};
+
+export const KEYBIND_ACTION_LIST: Array<{ action: KeybindAction; label: string }> = [
+  { action: 'moveForward', label: 'Move Forward' },
+  { action: 'moveBack', label: 'Move Backward' },
+  { action: 'moveLeft', label: 'Move Left' },
+  { action: 'moveRight', label: 'Move Right' },
+  { action: 'shoot', label: 'Fire Weapon' },
+  { action: 'ads', label: 'Aim Down Sights' },
+  { action: 'jump', label: 'Jump / Stand Up' },
+  { action: 'crouch', label: 'Toggle Crouch' },
+  { action: 'prone', label: 'Toggle Prone' },
+  { action: 'sprint', label: 'Sprint' },
+  { action: 'tacticalDive', label: 'Tactical Dive' },
+  { action: 'melee', label: 'Melee / Knife' },
+  { action: 'weapon1', label: 'Primary Weapon' },
+  { action: 'weapon2', label: 'Secondary Weapon' },
+  { action: 'weapon3', label: 'Third Weapon (Holster)' },
+  { action: 'reload', label: 'Reload' },
+  { action: 'interact', label: 'Interact / Buy / Revive' },
+  { action: 'frag', label: 'Frag Grenade' },
+  { action: 'fragAlt', label: 'Frag Grenade (Alt)' },
+  { action: 'specialGrenade', label: 'Special Grenade' },
+  { action: 'specialAttack', label: 'Prototype Special Attack' },
+  { action: 'inspectWeapon', label: 'Inspect Weapon' },
+  { action: 'devPanel', label: 'Developer Panel (When Enabled)' },
+  { action: 'scoreboard', label: 'Scoreboard' },
+];
+
+export const SPECIAL_GRENADE_DEFS: Record<SpecialGrenadeId, SpecialGrenadeDef> = {
+  pulse_lure: {
+    id: 'pulse_lure',
+    name: 'Pulse Lure Beacon',
+    shortName: 'PULSE LURE',
+    fuseTime: 5.2,
+    lureRadius: 18.0,
+    blastRadius: 5.5,
+    maxDamage: 320,
+    color: 0x38d6f0,
+  },
+  cryo_burst: {
+    id: 'cryo_burst',
+    name: 'Cryo Burst Charge',
+    shortName: 'CRYO BURST',
+    fuseTime: 1.8,
+    lureRadius: 0,
+    blastRadius: 5.2,
+    maxDamage: 220,
+    color: 0x70e4ff,
+  },
+};
+
+export function formatBindingCode(code: string): string {
+  if (!code) return '---';
+  if (code === 'Mouse0') return 'LMB';
+  if (code === 'Mouse1') return 'MMB';
+  if (code === 'Mouse2') return 'RMB';
+  if (code.startsWith('Mouse')) return `MB${Number(code.slice(5)) + 1}`;
+  if (code === 'Space') return 'SPACE';
+  if (code === 'ControlLeft') return 'L-CTRL';
+  if (code === 'ControlRight') return 'R-CTRL';
+  if (code === 'ShiftLeft') return 'L-SHIFT';
+  if (code === 'ShiftRight') return 'R-SHIFT';
+  if (code === 'AltLeft') return 'L-ALT';
+  if (code === 'AltRight') return 'R-ALT';
+  if (code === 'Tab') return 'TAB';
+  if (code.startsWith('Key')) return code.slice(3).toUpperCase();
+  if (code.startsWith('Digit')) return code.slice(5);
+  return code.toUpperCase();
+}
+
+export function cloneDefaultSettings(): PlayerSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    keybinds: { ...DEFAULT_KEYBINDS },
+  };
+}
+
+function mergeParsedSettings(raw: string | null): PlayerSettings {
+  const base = cloneDefaultSettings();
+  if (!raw) return base;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PlayerSettings>;
+    if (typeof parsed.sensitivity === 'number' && Number.isFinite(parsed.sensitivity)) {
+      base.sensitivity = Math.max(0.2, Math.min(3.0, parsed.sensitivity));
+    }
+    if (typeof parsed.adsSensitivity === 'number' && Number.isFinite(parsed.adsSensitivity)) {
+      base.adsSensitivity = Math.max(0.2, Math.min(1.5, parsed.adsSensitivity));
+    }
+    if (typeof parsed.invertY === 'boolean') {
+      base.invertY = parsed.invertY;
+    }
+    if (typeof parsed.fov === 'number' && Number.isFinite(parsed.fov)) {
+      base.fov = Math.max(60, Math.min(105, Math.round(parsed.fov)));
+    }
+    if (parsed.keybinds && typeof parsed.keybinds === 'object') {
+      for (const { action } of KEYBIND_ACTION_LIST) {
+        const val = (parsed.keybinds as Record<string, unknown>)[action];
+        if (typeof val === 'string' && val.length > 0) {
+          base.keybinds[action] = val;
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed JSON
+  }
+  return base;
+}
+
+export function loadPlayerSettingsSync(): PlayerSettings {
+  return mergeParsedSettings(loadSettingsJsonSync());
+}
+
+export async function loadPlayerSettingsAsync(): Promise<PlayerSettings> {
+  return mergeParsedSettings(await loadSettingsJsonAsync());
+}
+
+export function savePlayerSettings(settings: PlayerSettings): void {
+  saveSettingsJson(JSON.stringify(settings));
+}
