@@ -5244,7 +5244,7 @@ class ProjectAftermathGame {
       }
     }
 
-    // 7b. Ordered Sequence Switches (Cryo Conduits I->II->III & Singularity Alpha->Omega->Sigma)
+    // 7b. Ordered Sequence Switches (Medium Easter Egg: Cryo Conduits I->II->III)
     for (const sw of this.facility.questSwitches) {
       if (Math.hypot(px - sw.x, pz - sw.z) < 2.4) {
         if (sw.activated) {
@@ -5258,39 +5258,20 @@ class ProjectAftermathGame {
           promptHtml: `<span class="key-cap">F</span> ACTIVATE ${sw.label} [${sw.symbol}]`,
           canTrigger: true,
           onTrigger: () => {
-            const isCryo = sw.questId === 'quest_cryo_override';
-            const expectedOrder = isCryo ? this.cryoSequenceStep : this.singSequenceStep;
-            if (sw.orderIndex === expectedOrder) {
+            if (sw.questId !== 'quest_cryo_override') return;
+            if (sw.orderIndex === this.cryoSequenceStep) {
               sw.activated = true;
               sw.indicatorMat.color.setHex(0x45d178);
               sw.indicatorMat.emissive.setHex(0x22dd66);
               sw.light.color.setHex(0x45d178);
               this.sound.playQuestStep();
               this.addPoints(250);
-              if (isCryo) {
-                this.cryoSequenceStep += 1;
-                if (this.cryoSequenceStep >= 3) {
-                  this.cryoSequenceComplete = true;
-                  this.triggerQuestEncounter('quest_cryo_override');
-                } else {
-                  this.showToast(`THERMAL CONDUIT ${sw.symbol} ALIGNED (${this.cryoSequenceStep}/3)`);
-                }
+              this.cryoSequenceStep += 1;
+              if (this.cryoSequenceStep >= 3) {
+                this.cryoSequenceComplete = true;
+                this.triggerQuestEncounter('quest_cryo_override');
               } else {
-                this.singSequenceStep += 1;
-                if (this.singSequenceStep >= 3) {
-                  this.singSequenceComplete = true;
-                  for (const col of this.facility.questCollectibles) {
-                    if (col.questId === 'quest_singularity_protocol' && !col.collected) {
-                      col.unlocked = true;
-                      col.mesh.visible = true;
-                      col.light.visible = true;
-                    }
-                  }
-                  this.sound.playQuestComplete();
-                  this.showToast('OVERRIDE SEQUENCE ACCEPTED — 3 STABILIZER COILS MATERIALIZED!');
-                } else {
-                  this.showToast(`OVERRIDE RELAY [${sw.symbol}] ACCEPTED (${this.singSequenceStep}/3)`);
-                }
+                this.showToast(`THERMAL CONDUIT ${sw.symbol} ALIGNED (${this.cryoSequenceStep}/3)`);
               }
             } else {
               this.sound.playError();
@@ -5301,16 +5282,15 @@ class ProjectAftermathGame {
                   other.indicatorMat.emissive.setHex(0xff8811);
                 }
               }
-              if (isCryo) this.cryoSequenceStep = 0;
-              else this.singSequenceStep = 0;
-              this.showToast('INCORRECT SEQUENCE — RELAYS RESET! CHECK ENVIRONMENTAL CLUES.');
+              this.cryoSequenceStep = 0;
+              this.showToast('INCORRECT SEQUENCE — CONDUITS RESET! ALIGN I → II → III.');
             }
           },
         };
       }
     }
 
-    // 7c. Secret Data / Resonance Nodes (Easy Quest: Project Vortex Recovery)
+    // 7c. Secret Data / Resonance Nodes (Easy Easter Egg: Project Vortex Recovery)
     for (const core of this.facility.dataCores) {
       if (core.activated) continue;
       if (Math.hypot(px - core.x, pz - core.z) < 2.3) {
@@ -5337,7 +5317,7 @@ class ProjectAftermathGame {
       }
     }
 
-    // 7d. Quest Terminals (Barracks Vortex Terminal & Research Wing Rift Terminal)
+    // 7d. Quest Terminals (Easy Easter Egg: Barracks Vortex Terminal)
     for (const term of this.facility.questTerminals) {
       if (Math.hypot(px - term.x, pz - term.z) < 2.5) {
         if (term.activated) {
@@ -5369,31 +5349,10 @@ class ProjectAftermathGame {
             },
           };
         }
-        if (!this.powerOn) {
-          return {
-            promptHtml: `${term.label} OFFLINE <span class="cost-tag cant-afford">[REQUIRES POWER]</span>`,
-            canTrigger: false,
-            onTrigger: () => this.sound.playError(),
-          };
-        }
-        return {
-          promptHtml: `<span class="key-cap">F</span> DECODE ${term.label}`,
-          canTrigger: true,
-          onTrigger: () => {
-            term.activated = true;
-            term.screenMat.color.setHex(0x45d178);
-            term.screenMat.emissive.setHex(0x28b860);
-            term.light.color.setHex(0x45d178);
-            term.light.intensity = 3.2;
-            this.addPoints(300);
-            this.sound.playQuestStep();
-            this.showToast('RIFT TERMINAL DECODED — SCAN 3 CIPHER PLATES (LAB / BARRACKS / POWER)');
-          },
-        };
       }
     }
 
-    // 7e. Quest Collectibles (3 Rift Stabilizer Coils)
+    // 7e. Future Quest Collectibles hook (preserved for future Main Story Quest)
     for (const col of this.facility.questCollectibles) {
       if (!col.unlocked || col.collected) continue;
       if (Math.hypot(px - col.x, pz - col.z) < 2.4) {
@@ -5406,13 +5365,7 @@ class ProjectAftermathGame {
             col.light.visible = false;
             this.addPoints(350);
             this.sound.playQuestStep();
-            const allCoils = this.facility.questCollectibles.filter((c) => c.questId === col.questId);
-            const foundCount = allCoils.filter((c) => c.collected).length;
-            if (foundCount >= allCoils.length) {
-              this.showToast('ALL 3 STABILIZER COILS RECOVERED — ELIMINATE 8 HOSTILES NEAR TESTING REACTOR!');
-            } else {
-              this.showToast(`${col.label} RECOVERED (${foundCount}/${allCoils.length})`);
-            }
+            this.showToast(`${col.label} RECOVERED`);
           },
         };
       }
@@ -5504,37 +5457,6 @@ class ProjectAftermathGame {
               this.sound.playPrototypeRoll();
               this.spawnImpactSparks(new THREE.Vector3(ped.x, 1.5, ped.z), 0xffd84d, 16);
               this.showToast(`CLAIMED EXPERIMENTAL PROTOTYPE: ${rewardDef.name.toUpperCase()}!`);
-            },
-          };
-        }
-
-        if (ped.questId === 'quest_singularity_protocol') {
-          const allCoils = this.facility.questCollectibles.filter((c) => c.questId === ped.questId);
-          const collected = allCoils.filter((c) => c.collected).length;
-          if (!this.powerOn) {
-            return {
-              promptHtml: `${ped.label} OFFLINE <span class="cost-tag cant-afford">[REQUIRES POWER]</span>`,
-              canTrigger: false,
-              onTrigger: () => this.sound.playError(),
-            };
-          }
-          if (collected < allCoils.length || this.singChargeKills < this.singChargeTarget) {
-            return {
-              promptHtml: `${ped.label} LOCKED <span class="cost-tag cant-afford">[COILS ${collected}/${allCoils.length} • CHARGE ${this.singChargeKills}/${this.singChargeTarget}]</span>`,
-              canTrigger: false,
-              onTrigger: () => this.sound.playError(),
-            };
-          }
-          return {
-            promptHtml: `<span class="key-cap">F</span> CALIBRATE ${ped.label} <span class="cost-tag">[INITIATE BREACH]</span>`,
-            canTrigger: true,
-            onTrigger: () => {
-              ped.state = 'calibrating';
-              ped.timer = 4.0;
-              ped.beamMesh.visible = true;
-              ped.light.intensity = 9.0;
-              this.sound.playOverclockStart();
-              this.triggerQuestEncounter('quest_singularity_protocol');
             },
           };
         }
@@ -5745,35 +5667,11 @@ class ProjectAftermathGame {
       this.zombieMgr.spawnHeavySubjectAt(17.5, -21.5, 0, Math.max(3, this.round), 'quest_cryo_override');
       this.sound.playHeavyGroan();
       this.showToast('CRYO WARD BREACH — NEUTRALIZE THE HEAVY CONTAINMENT SUBJECT!');
-    } else if (questId === 'quest_singularity_protocol') {
-      this.singBossTriggered = true;
-      this.singBossCleared = false;
-      this.zombieMgr.spawnHeavySubjectAt(0.0, -30.5, 0, Math.max(5, this.round), 'quest_singularity_protocol');
-      this.zombieMgr.spawnStalkerAt(-4.5, -27.5, 0, Math.max(5, this.round), 'quest_singularity_protocol');
-      this.zombieMgr.spawnStalkerAt(4.5, -27.5, 0, Math.max(5, this.round), 'quest_singularity_protocol');
-      this.sound.playHeavyGroan();
-      this.showToast('FINAL CONTAINMENT BREACH — DEFEAT THE GUARDIANS TO CLAIM SINGULARITY RIFT!');
     }
   }
 
-  private onQuestEnemyEliminated(pos: THREE.Vector3): void {
-    // 1. Check Testing Chamber Reactor soul-charge (Hard Quest Stage 9: 8 kills within 9m of Reactor (0, -28))
-    const coils = this.facility.questCollectibles.filter((c) => c.questId === 'quest_singularity_protocol');
-    if (coils.every((c) => c.collected) && this.singChargeKills < this.singChargeTarget) {
-      if (Math.hypot(pos.x - 0, pos.z - -28.0) <= 9.5) {
-        this.singChargeKills = Math.min(this.singChargeTarget, this.singChargeKills + 1);
-        this.spawnTracer(new THREE.Vector3(pos.x, pos.y + 1.0, pos.z), new THREE.Vector3(0, 2.2, -28.0), 0xc05cff);
-        this.spawnImpactSparks(new THREE.Vector3(0, 2.2, -28.0), 0xc05cff, 8);
-        if (this.singChargeKills >= this.singChargeTarget) {
-          this.sound.playQuestComplete();
-          this.showToast('TESTING REACTOR CHARGED (8/8) — CALIBRATE RIFT FABRICATOR!');
-        } else {
-          this.showToast(`RIFT REACTOR CHARGE: ${this.singChargeKills}/${this.singChargeTarget}`);
-        }
-      }
-    }
-
-    // 2. Check if any active Quest Ambush / Boss encounter has been cleared
+  private onQuestEnemyEliminated(_pos: THREE.Vector3): void {
+    // Check if any active Easy/Medium Quest Ambush / Guardian encounter has been cleared
     if (this.vortexAmbushTriggered && !this.vortexAmbushCleared) {
       const rem = this.zombieMgr.zombies.filter((z) => z.aiState !== 'DEAD' && z.questTag === 'quest_vortex_pulse').length;
       if (rem === 0) {
@@ -5790,15 +5688,6 @@ class ProjectAftermathGame {
         const ped = this.facility.prototypePedestals.find((p) => p.questId === 'quest_cryo_override');
         if (ped && ped.state === 'locked') this.unlockPrototypePedestal(ped);
         this.showToast('HEAVY SUBJECT NEUTRALIZED — CLAIM CRYO-VORTEX PROJECTOR IN RESEARCH WING!');
-      }
-    }
-    if (this.singBossTriggered && !this.singBossCleared) {
-      const rem = this.zombieMgr.zombies.filter((z) => z.aiState !== 'DEAD' && z.questTag === 'quest_singularity_protocol').length;
-      if (rem === 0) {
-        this.singBossCleared = true;
-        const ped = this.facility.prototypePedestals.find((p) => p.questId === 'quest_singularity_protocol');
-        if (ped && ped.state !== 'claimed') this.unlockPrototypePedestal(ped);
-        this.showToast('BREACH GUARDIANS DEFEATED — CLAIM SINGULARITY RIFT LAUNCHER!');
       }
     }
   }
@@ -5824,7 +5713,7 @@ class ProjectAftermathGame {
 
     const states: QuestRuntimeState[] = [];
 
-    // 1. EASY QUEST (5 stages) — Project Vortex Recovery -> Vortex Pulse Pistol
+    // 1. EASY EASTER EGG (5 stages) — Project Vortex Recovery -> Vortex Pulse Pistol
     const vDef = PROTOTYPE_QUEST_DEFS.quest_vortex_pulse;
     const vDossier = this.facility.questDossiers.find((d) => d.id === 'dossier_vortex')?.collected ?? false;
     const vNodesDone = this.dataCoresFound >= this.facility.dataCores.length;
@@ -5848,7 +5737,7 @@ class ProjectAftermathGame {
       stages: vRes.stages,
     });
 
-    // 2. MEDIUM QUEST (8 stages) — Thermal Purge Protocol -> Cryo-Vortex Projector
+    // 2. MEDIUM EASTER EGG (8 stages) — Thermal Purge Protocol -> Cryo-Vortex Projector
     const cDef = PROTOTYPE_QUEST_DEFS.quest_cryo_override;
     const cSchem = this.facility.questDossiers.find((d) => d.id === 'dossier_cryo')?.collected ?? false;
     const vAlpha = this.facility.questValves.find((v) => v.id === 'valve_power')?.purged ?? false;
@@ -5882,49 +5771,7 @@ class ProjectAftermathGame {
       stages: cRes.stages,
     });
 
-    // 3. HARD QUEST (12 stages) — Singularity Containment Protocol -> Singularity Rift Launcher
-    const sDef = PROTOTYPE_QUEST_DEFS.quest_singularity_protocol;
-    const sDir = this.facility.questDossiers.find((d) => d.id === 'dossier_singularity')?.collected ?? false;
-    const sTerm = this.facility.questTerminals.find((t) => t.questId === sDef.id)?.activated ?? false;
-    const sCiphers = this.facility.questDossiers.filter((d) => d.stageId === 'sing_ciphers').every((d) => d.collected);
-    const c1 = this.facility.questCollectibles.find((c) => c.id === 'coil_barracks')?.collected ?? false;
-    const c2 = this.facility.questCollectibles.find((c) => c.id === 'coil_power')?.collected ?? false;
-    const c3 = this.facility.questCollectibles.find((c) => c.id === 'coil_research')?.collected ?? false;
-    const sCharged = this.singChargeKills >= this.singChargeTarget;
-    const sPed = this.facility.prototypePedestals.find((p) => p.questId === sDef.id);
-    const sCalibrated = Boolean(sPed && (sPed.state === 'calibrating' || sPed.state === 'ready' || sPed.state === 'claimed')) || this.singBossTriggered;
-    const sClaimed = this.claimedQuestRewards.has(sDef.id);
-    const sFlags = [
-      this.powerOn,
-      sDir,
-      sTerm,
-      sCiphers,
-      this.singSequenceComplete || sClaimed,
-      c1,
-      c2,
-      c3,
-      sCharged || sClaimed,
-      sCalibrated || sClaimed,
-      this.singBossCleared || sClaimed,
-      sClaimed,
-    ];
-    const sRes = buildStageStatuses(sDef.id, sFlags);
-    states.push({
-      id: sDef.id,
-      title: sDef.title,
-      difficulty: sDef.difficulty,
-      rewardWeaponId: sDef.rewardWeaponId,
-      discovered: sDir || sTerm || sClaimed,
-      stepIndex: sRes.stepIndex,
-      totalSteps: sDef.steps.length,
-      progressCount: sRes.stepIndex,
-      progressTarget: sDef.steps.length,
-      statusLabel: sRes.activeLabel,
-      completed: this.singBossCleared || sClaimed,
-      rewardClaimed: sClaimed,
-      stages: sRes.stages,
-    });
-
+    // NOTE: Hard Main Story Easter Egg is intentionally reserved for a future development stage.
     return states;
   }
 
@@ -6042,18 +5889,37 @@ class ProjectAftermathGame {
     // Fog & backdrop shift: cold industrial darkness <-> smoky dark ember-crimson haze
     // Ease fog density when outside in Exterior Security Grounds so distant buildings & checkpoint remain clearly readable
     const curZone = this.facility.getZoneAt(this.camera.position.x, this.camera.position.z);
+    this.sound.updateZoneAmbience(curZone, this.powerOn, dt);
     const isExterior = curZone === 'exterior';
+    const isWarmIndustrial =
+      curZone === 'power' || curZone === 'reactor' || curZone === 'tunnels' || curZone === 'service_tunnel' || curZone === 'warehouse';
+    const isClinicalResearch =
+      curZone === 'research' || curZone === 'containment' || curZone === 'archives' || curZone === 'testing' || curZone === 'aux_research';
     const indoorFog = gfx.viewDistance === 'far' ? 0.038 : gfx.viewDistance === 'medium' ? 0.045 : 0.052;
     const exteriorFog = gfx.viewDistance === 'far' ? 0.017 : gfx.viewDistance === 'medium' ? 0.022 : 0.028;
     const baseFogDensity = isExterior ? exteriorFog : indoorFog;
     const specialFogDensity = isExterior ? 0.036 : gfx.viewDistance === 'near' ? 0.064 : 0.068;
+    const zoneFogHex = isExterior
+      ? 0x0d1522
+      : isWarmIndustrial
+      ? 0x100c09
+      : isClinicalResearch
+      ? 0x080e12
+      : 0x090c10;
+    const zoneHemiHex = isExterior
+      ? 0x7392b8
+      : isWarmIndustrial
+      ? 0x726456
+      : isClinicalResearch
+      ? 0x5c7888
+      : 0x5a7088;
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.atmoTmpCol.setHex(isExterior ? 0x0d1522 : 0x090c10);
+      this.atmoTmpCol.setHex(zoneFogHex);
       this.scene.fog.color.copy(this.atmoTmpCol).lerp(this.atmoSpecialFogCol, ab);
       this.scene.fog.density = THREE.MathUtils.lerp(baseFogDensity, specialFogDensity, ab);
     }
     if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.setHex(isExterior ? 0x0d1626 : 0x090b0f).lerp(this.atmoSpecialBgCol, ab);
+      this.scene.background.setHex(isExterior ? 0x0d1626 : zoneFogHex).lerp(this.atmoSpecialBgCol, ab);
     }
 
     // Hemisphere & directional tint (boosted on Potato/Low & outdoors so silhouettes & interactables stay 100% readable)
@@ -6061,7 +5927,7 @@ class ProjectAftermathGame {
     const extFillBoost = isExterior ? 0.35 : 0;
     const baseHemiIntensity = (this.powerOn ? 1.25 : 0.95) + potatoFillBoost + extFillBoost;
     this.facility.hemiLight.intensity = THREE.MathUtils.lerp(baseHemiIntensity, 0.96 + potatoFillBoost * 0.7, ab);
-    this.facility.hemiLight.color.setHex(isExterior ? 0x7392b8 : 0x5a7088).lerp(this.atmoSpecialHemiCol, ab);
+    this.facility.hemiLight.color.setHex(zoneHemiHex).lerp(this.atmoSpecialHemiCol, ab);
     this.facility.hemiLight.groundColor.setHex(isExterior ? 0x222832 : 0x1c2026).lerp(this.atmoSpecialHemiGnd, ab);
     this.facility.dirLight.color.setHex(isExterior ? 0xd2e4ff : 0xc2d8ee).lerp(this.atmoSpecialDirCol, ab);
     this.facility.dirLight.intensity = THREE.MathUtils.lerp(1.15 + potatoFillBoost * 0.65 + extFillBoost * 0.8, 0.88 + potatoFillBoost * 0.5, ab);
@@ -7838,10 +7704,10 @@ class ProjectAftermathGame {
       this.elDevPerfBar.classList.remove('visible');
     }
 
-    // Optional subtle HUD quest tracker (press J to toggle; shows only discovered quests)
+    // Optional subtle HUD quest tracker (press J to toggle; shows only discovered Easy/Medium Easter Eggs)
     const questStates = this.getQuestStates();
     const activeQuest =
-      questStates.find((q) => q.discovered && !q.rewardClaimed && q.id === 'quest_singularity_protocol') ??
+      questStates.find((q) => q.discovered && !q.rewardClaimed && q.id === 'quest_cryo_override') ??
       questStates.find((q) => q.discovered && !q.rewardClaimed);
     if (activeQuest && this.questTrackerVisible) {
       this.elQuestTracker.classList.add('visible');
@@ -8957,7 +8823,6 @@ class ProjectAftermathGame {
     }
     this.resetQuestById('quest_vortex_pulse');
     this.resetQuestById('quest_cryo_override');
-    this.resetQuestById('quest_singularity_protocol');
     this.trapMgr?.resetAll();
     this.buildableMgr?.resetAll();
     const loc0 = this.facility.ordnanceLocations[0];
@@ -9057,44 +8922,58 @@ class ProjectAftermathGame {
 
   private completeQuestStageById(questId: string, stageId: string): void {
     if (questId === 'quest_vortex_pulse') {
-      if (stageId === 'v_dossier') {
-        const d = this.facility.questDossiers.find((x) => x.id === 'dossier_vortex_1');
+      if (stageId === 'vortex_dossier' || stageId === 'v_dossier') {
+        const d = this.facility.questDossiers.find((x) => x.id === 'dossier_vortex');
         if (d) { d.collected = true; d.mesh.visible = false; d.light.visible = false; }
-      } else if (stageId === 'v_cores') {
+      } else if (stageId === 'vortex_relays' || stageId === 'v_cores') {
         for (const c of this.facility.dataCores) {
           c.activated = true; c.mesh.visible = false; c.light.visible = false;
         }
         this.dataCoresFound = this.facility.dataCores.length;
-      } else if (stageId === 'v_terminal') {
+      } else if (stageId === 'vortex_terminal' || stageId === 'v_terminal') {
         const t = this.facility.questTerminals.find((x) => x.questId === 'quest_vortex_pulse');
         if (t) { t.activated = true; t.screenMat.color.setHex(0x45d178); t.screenMat.emissive.setHex(0x28b860); }
-      } else if (stageId === 'v_ambush') {
+      } else if (stageId === 'vortex_ambush' || stageId === 'v_ambush') {
         this.vortexAmbushTriggered = true;
         this.vortexAmbushCleared = true;
         const ped = this.facility.prototypePedestals.find((p) => p.questId === 'quest_vortex_pulse');
         if (ped && ped.state === 'locked') this.unlockPrototypePedestal(ped);
-      } else if (stageId === 'v_claim') {
+      } else if (stageId === 'vortex_claim' || stageId === 'v_claim') {
         const ped = this.facility.prototypePedestals.find((p) => p.questId === 'quest_vortex_pulse');
         this.claimedQuestRewards.add(questId);
         if (ped) { ped.state = 'claimed'; ped.previewGroup.clear(); ped.beamMesh.visible = false; }
         this.giveWeapon('vortex_pulse_pistol');
       }
     } else if (questId === 'quest_cryo_override') {
-      if (stageId === 'c_power') {
+      if (stageId === 'cryo_power' || stageId === 'c_power') {
         this.powerOn = true; this.facility.setPowerState(true);
-      } else if (stageId === 'c_dossier') {
-        const d = this.facility.questDossiers.find((x) => x.id === 'dossier_cryo_1');
+      } else if (stageId === 'cryo_schematic' || stageId === 'c_dossier') {
+        const d = this.facility.questDossiers.find((x) => x.id === 'dossier_cryo');
         if (d) { d.collected = true; d.mesh.visible = false; d.light.visible = false; }
-      } else if (stageId === 'c_valve_1' || stageId === 'c_valve_2' || stageId === 'c_valve_3') {
-        const idx = stageId === 'c_valve_1' ? 0 : stageId === 'c_valve_2' ? 1 : 2;
-        const valves = this.facility.questValves.filter((v) => v.questId === questId);
-        if (valves[idx]) {
-          valves[idx].purged = true;
-          valves[idx].wheel.rotation.z = Math.PI * 1.5;
-          valves[idx].indicatorMat.color.setHex(0x6beeff);
-          valves[idx].indicatorMat.emissive.setHex(0x3ad6f5);
+      } else if (
+        stageId === 'cryo_valve_alpha' ||
+        stageId === 'cryo_valve_beta' ||
+        stageId === 'cryo_valve_gamma' ||
+        stageId === 'c_valve_1' ||
+        stageId === 'c_valve_2' ||
+        stageId === 'c_valve_3'
+      ) {
+        const valveIdMap: Record<string, string> = {
+          cryo_valve_alpha: 'valve_power',
+          c_valve_1: 'valve_power',
+          cryo_valve_beta: 'valve_research',
+          c_valve_2: 'valve_research',
+          cryo_valve_gamma: 'valve_barracks',
+          c_valve_3: 'valve_barracks',
+        };
+        const v = this.facility.questValves.find((x) => x.id === valveIdMap[stageId]);
+        if (v) {
+          v.purged = true;
+          v.wheel.rotation.z = Math.PI * 1.5;
+          v.indicatorMat.color.setHex(0x6beeff);
+          v.indicatorMat.emissive.setHex(0x3ad6f5);
         }
-      } else if (stageId === 'c_sequence') {
+      } else if (stageId === 'cryo_sequence' || stageId === 'c_sequence') {
         const sws = this.facility.questSwitches.filter((s) => s.questId === questId);
         for (const s of sws) {
           s.activated = true;
@@ -9103,62 +8982,16 @@ class ProjectAftermathGame {
         }
         this.cryoSequenceStep = sws.length;
         this.cryoSequenceComplete = true;
-      } else if (stageId === 'c_guardian') {
+      } else if (stageId === 'cryo_boss' || stageId === 'c_guardian') {
         this.cryoBossTriggered = true;
         this.cryoBossCleared = true;
         const ped = this.facility.prototypePedestals.find((p) => p.questId === questId);
         if (ped && ped.state === 'locked') this.unlockPrototypePedestal(ped);
-      } else if (stageId === 'c_claim') {
+      } else if (stageId === 'cryo_claim' || stageId === 'c_claim') {
         const ped = this.facility.prototypePedestals.find((p) => p.questId === questId);
         this.claimedQuestRewards.add(questId);
         if (ped) { ped.state = 'claimed'; ped.previewGroup.clear(); ped.beamMesh.visible = false; }
         this.giveWeapon('cryo_vortex');
-      }
-    } else if (questId === 'quest_singularity_protocol') {
-      if (stageId === 's_power') {
-        this.powerOn = true; this.facility.setPowerState(true);
-      } else if (stageId === 's_dossier_1' || stageId === 's_dossier_2' || stageId === 's_dossier_3') {
-        const idMap: Record<string, string> = {
-          s_dossier_1: 'dossier_sing_1',
-          s_dossier_2: 'dossier_sing_2',
-          s_dossier_3: 'dossier_sing_3',
-        };
-        const d = this.facility.questDossiers.find((x) => x.id === idMap[stageId]);
-        if (d) { d.collected = true; d.mesh.visible = false; d.light.visible = false; }
-      } else if (stageId === 's_terminal') {
-        const term = this.facility.questTerminals.find((t) => t.questId === questId);
-        if (term) { term.activated = true; term.screenMat.color.setHex(0x45d178); term.screenMat.emissive.setHex(0x28b860); }
-        for (const c of this.facility.questCollectibles.filter((x) => x.questId === questId)) {
-          c.unlocked = true;
-          if (!c.collected) { c.mesh.visible = true; c.light.visible = true; }
-        }
-      } else if (stageId === 's_coil_1' || stageId === 's_coil_2' || stageId === 's_coil_3') {
-        const idx = stageId === 's_coil_1' ? 0 : stageId === 's_coil_2' ? 1 : 2;
-        const coils = this.facility.questCollectibles.filter((c) => c.questId === questId);
-        if (coils[idx]) {
-          coils[idx].unlocked = true;
-          coils[idx].collected = true;
-          coils[idx].mesh.visible = false;
-          coils[idx].light.visible = false;
-        }
-      } else if (stageId === 's_charge') {
-        this.singChargeKills = this.singChargeTarget;
-      } else if (stageId === 's_calibrate') {
-        const ped = this.facility.prototypePedestals.find((p) => p.questId === questId);
-        if (ped && ped.state === 'locked') {
-          ped.state = 'calibrating';
-          ped.timer = 1.0;
-        }
-      } else if (stageId === 's_boss') {
-        this.singBossTriggered = true;
-        this.singBossCleared = true;
-        const ped = this.facility.prototypePedestals.find((p) => p.questId === questId);
-        if (ped && (ped.state === 'locked' || ped.state === 'calibrating')) this.unlockPrototypePedestal(ped);
-      } else if (stageId === 's_claim') {
-        const ped = this.facility.prototypePedestals.find((p) => p.questId === questId);
-        this.claimedQuestRewards.add(questId);
-        if (ped) { ped.state = 'claimed'; ped.previewGroup.clear(); ped.beamMesh.visible = false; }
-        this.giveWeapon('singularity_rift');
       }
     }
     this.updateHUD();
@@ -9223,25 +9056,6 @@ class ProjectAftermathGame {
         v.wheel.rotation.z = 0;
         v.indicatorMat.color.setHex(0xffaa22);
         v.indicatorMat.emissive.setHex(0xff8811);
-      }
-    } else if (questId === 'quest_singularity_protocol') {
-      this.singSequenceStep = 0;
-      this.singSequenceComplete = false;
-      this.singChargeKills = 0;
-      this.singBossTriggered = false;
-      this.singBossCleared = false;
-      for (const t of this.facility.questTerminals) {
-        if (t.questId !== questId) continue;
-        t.activated = false;
-        t.screenMat.color.setHex(0xc05cff);
-        t.screenMat.emissive.setHex(0x9933dd);
-      }
-      for (const c of this.facility.questCollectibles) {
-        if (c.questId !== questId) continue;
-        c.unlocked = false;
-        c.collected = false;
-        c.mesh.visible = false;
-        c.light.visible = false;
       }
     }
     const ped = this.facility.prototypePedestals.find((p) => p.questId === questId);
@@ -9500,9 +9314,9 @@ class ProjectAftermathGame {
       case 'quest_easy_test': {
         this.unlockAllFacilityDoors();
         this.resetQuestById('quest_vortex_pulse');
-        this.completeQuestStageById('quest_vortex_pulse', 'v_dossier');
-        this.completeQuestStageById('quest_vortex_pulse', 'v_cores');
-        this.completeQuestStageById('quest_vortex_pulse', 'v_terminal');
+        this.completeQuestStageById('quest_vortex_pulse', 'vortex_dossier');
+        this.completeQuestStageById('quest_vortex_pulse', 'vortex_relays');
+        this.completeQuestStageById('quest_vortex_pulse', 'vortex_terminal');
         this.teleportToKeyLocation('barracks');
         this.showToast('PRESET: EASY QUEST READY AT BARRACKS AMBUSH');
         break;
@@ -9512,32 +9326,14 @@ class ProjectAftermathGame {
         this.facility.setPowerState(true);
         this.unlockAllFacilityDoors();
         this.resetQuestById('quest_cryo_override');
-        this.completeQuestStageById('quest_cryo_override', 'c_power');
-        this.completeQuestStageById('quest_cryo_override', 'c_dossier');
-        this.completeQuestStageById('quest_cryo_override', 'c_valve_1');
-        this.completeQuestStageById('quest_cryo_override', 'c_valve_2');
-        this.completeQuestStageById('quest_cryo_override', 'c_valve_3');
-        this.completeQuestStageById('quest_cryo_override', 'c_sequence');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_power');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_schematic');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_valve_alpha');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_valve_beta');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_valve_gamma');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_sequence');
         this.teleportToKeyLocation('research');
         this.showToast('PRESET: MEDIUM QUEST READY FOR CRYO GUARDIAN ENCOUNTER');
-        break;
-      }
-      case 'quest_hard_test': {
-        this.powerOn = true;
-        this.facility.setPowerState(true);
-        this.unlockAllFacilityDoors();
-        this.resetQuestById('quest_singularity_protocol');
-        this.completeQuestStageById('quest_singularity_protocol', 's_power');
-        this.completeQuestStageById('quest_singularity_protocol', 's_dossier_1');
-        this.completeQuestStageById('quest_singularity_protocol', 's_dossier_2');
-        this.completeQuestStageById('quest_singularity_protocol', 's_dossier_3');
-        this.completeQuestStageById('quest_singularity_protocol', 's_terminal');
-        this.completeQuestStageById('quest_singularity_protocol', 's_coil_1');
-        this.completeQuestStageById('quest_singularity_protocol', 's_coil_2');
-        this.completeQuestStageById('quest_singularity_protocol', 's_coil_3');
-        this.completeQuestStageById('quest_singularity_protocol', 's_charge');
-        this.teleportToKeyLocation('testing');
-        this.showToast('PRESET: HARD QUEST READY AT TESTING CHAMBER CALIBRATION');
         break;
       }
       case 'traps_buildables_test': {
@@ -9556,16 +9352,16 @@ class ProjectAftermathGame {
         this.powerOn = true;
         this.facility.setPowerState(true);
         this.unlockAllFacilityDoors();
-        this.completeQuestStageById('quest_vortex_pulse', 'v_dossier');
-        this.completeQuestStageById('quest_vortex_pulse', 'v_cores');
-        this.completeQuestStageById('quest_vortex_pulse', 'v_terminal');
-        this.completeQuestStageById('quest_cryo_override', 'c_power');
-        this.completeQuestStageById('quest_cryo_override', 'c_dossier');
-        this.completeQuestStageById('quest_cryo_override', 'c_valve_1');
-        this.completeQuestStageById('quest_cryo_override', 'c_valve_2');
-        this.completeQuestStageById('quest_cryo_override', 'c_valve_3');
-        this.completeQuestStageById('quest_cryo_override', 'c_sequence');
-        this.showToast('PRESET: FACILITY QUESTS ADVANCED TO FINAL OBJECTIVES');
+        this.completeQuestStageById('quest_vortex_pulse', 'vortex_dossier');
+        this.completeQuestStageById('quest_vortex_pulse', 'vortex_relays');
+        this.completeQuestStageById('quest_vortex_pulse', 'vortex_terminal');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_power');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_schematic');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_valve_alpha');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_valve_beta');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_valve_gamma');
+        this.completeQuestStageById('quest_cryo_override', 'cryo_sequence');
+        this.showToast('PRESET: EASY & MEDIUM QUESTS ADVANCED TO FINAL OBJECTIVES');
         break;
       }
     }

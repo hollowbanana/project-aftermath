@@ -1813,71 +1813,10 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     });
   };
 
-  addQuestTerminal('term_rift', 'quest_singularity_protocol', 'RIFT TERMINAL', 'research', 12.8, -13.85, Math.PI);
-
-  const addQuestCollectible = (
-    id: string,
-    questId: string,
-    label: string,
-    zone: ZoneId,
-    x: number,
-    y: number,
-    z: number,
-    addCrateUnder = false
-  ) => {
-    if (addCrateUnder) {
-      addSupportCrate(`crate_${id}`, x, z, 0, Math.max(0.55, y - 0.25), 0.72, 0.72, true);
-    }
-    const g = new THREE.Group();
-    g.position.set(x, y, z);
-
-    const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.18, 0),
-      new THREE.MeshStandardMaterial({
-        color: 0xd980ff,
-        emissive: 0xa838ff,
-        emissiveIntensity: 2.6,
-        roughness: 0.18,
-        metalness: 0.65,
-      })
-    );
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.27, 0.03, 8, 18),
-      new THREE.MeshStandardMaterial({
-        color: 0xffd266,
-        emissive: 0xe6a832,
-        emissiveIntensity: 1.4,
-        roughness: 0.3,
-        metalness: 0.8,
-      })
-    );
-    g.add(core, ring);
-    g.visible = false;
-    scene.add(g);
-
-    const light = new THREE.PointLight(0xc05cff, 3.0, 5.5, 1.8);
-    light.position.set(x, y, z);
-    light.visible = false;
-    scene.add(light);
-
-    questCollectibles.push({
-      id,
-      questId,
-      label,
-      zone,
-      x,
-      y,
-      z,
-      unlocked: false,
-      collected: false,
-      mesh: g,
-      light,
-    });
-  };
-
-  addQuestCollectible('coil_barracks', 'quest_singularity_protocol', 'STABILIZER COIL ALPHA', 'barracks', 8.6, 1.05, -8.2, true);
-  addQuestCollectible('coil_power', 'quest_singularity_protocol', 'STABILIZER COIL BETA', 'power', -17.0, 2.45, -25.0, false);
-  addQuestCollectible('coil_research', 'quest_singularity_protocol', 'STABILIZER COIL GAMMA', 'research', 22.6, 1.05, -29.4, true);
+  // NOTE: Hard Main Story Easter Egg terminal/coils/pedestal/ciphers/switches are
+  // intentionally unplaced in this development stage (reserved for future development).
+  // The addQuestTerminal, addQuestDossier, addQuestSwitch, and addPrototypePedestal
+  // builders remain intact for Easy & Medium Easter Eggs and future expansion.
 
   // Helper to build Prototype Containment / Fabrication Pedestals
   const addPrototypePedestal = (
@@ -1990,7 +1929,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     });
   };
 
-  // Relocated Cryo Containment Pedestal away from Ops->Research doorway into clear east-north Research bay
+  // Medium Easter Egg Reward Pedestal (Research Wing)
   addPrototypePedestal(
     'pedestal_cryo',
     'quest_cryo_override',
@@ -2004,19 +1943,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     -25.8,
     -Math.PI / 2
   );
-  addPrototypePedestal(
-    'pedestal_singularity',
-    'quest_singularity_protocol',
-    'singularity_rift',
-    'RIFT FABRICATOR',
-    'SINGULARITY PROTOCOL',
-    '#c05cff',
-    0xc05cff,
-    'testing',
-    4.6,
-    -28.0,
-    -Math.PI / 2
-  );
+  // Easy Easter Egg Reward Pedestal (Military Barracks)
   addPrototypePedestal(
     'pedestal_vortex',
     'quest_vortex_pulse',
@@ -2031,7 +1958,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     -Math.PI / 2
   );
 
-  // Additional 3-tier Quest Objects (3rd Cryo Valve relocated clear of Power Station door; Barracks Terminal flush with west wall)
+  // Easy & Medium Easter Egg interactables (3rd Cryo Valve & Barracks Vortex Terminal)
   addQuestValve('valve_barracks', 'quest_cryo_override', 'CRYO VALVE GAMMA', 'barracks', -2.8, 1.45, -20.52, 0);
   addQuestTerminal('term_vortex', 'quest_vortex_pulse', 'VORTEX LOCKBOX TERMINAL', 'barracks', -9.35, -13.5, Math.PI / 2);
 
@@ -2048,7 +1975,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     z: number,
     accentHex: number
   ) => {
-    // Grounded steel field crate underneath every dossier/cipher so none ever float in midair
+    // Grounded steel field crate underneath every dossier so none ever float in midair
     const crateH = Math.max(0.55, y - 0.04);
     addSupportCrate(`crate_${id}`, x, z, 0, crateH, 0.72, 0.56, true);
 
@@ -2076,7 +2003,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     questDossiers.push({ id, questId, stageId, label, subtitle, clueText, zone, x, y: crateH + 0.04, z, collected: false, mesh: g, light });
   };
 
-  // Easy Quest Dossier (Starting Lab — grounded crate clear of Loading Bay door)
+  // Easy Easter Egg Dossier (Starting Lab — grounded crate clear of Loading Bay door)
   addQuestDossier(
     'dossier_vortex',
     'quest_vortex_pulse',
@@ -2090,7 +2017,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     2.2,
     0x39ff7a
   );
-  // Medium Quest Schematic (Research Wing — grounded crate)
+  // Medium Easter Egg Schematic (Research Wing — grounded crate)
   addQuestDossier(
     'dossier_cryo',
     'quest_cryo_override',
@@ -2104,62 +2031,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     -15.2,
     0x6beeff
   );
-  // Hard Quest Classified Directive (Testing Chamber — grounded crate clear of west door)
-  addQuestDossier(
-    'dossier_singularity',
-    'quest_singularity_protocol',
-    'sing_directive',
-    'CLASSIFIED DIRECTIVE',
-    'SINGULARITY PROTOCOL',
-    'CLUE: DECODE RIFT TERMINAL IN RESEARCH WING TO UNLOCK 3 FACILITY CIPHER PLATES.',
-    'testing',
-    -7.6,
-    0.84,
-    -23.0,
-    0xc05cff
-  );
-  // Hard Quest 3 Environmental Cipher Plates (Lab, Barracks, Power — all grounded & clear of doors/windows)
-  addQuestDossier(
-    'cipher_alpha',
-    'quest_singularity_protocol',
-    'sing_ciphers',
-    'CIPHER PLATE I — [ALPHA]',
-    'OVERRIDE POSITION 1',
-    'CIPHER DECODED: POSITION 1 = ALPHA',
-    'lab',
-    5.4,
-    0.84,
-    2.6,
-    0xd980ff
-  );
-  addQuestDossier(
-    'cipher_omega',
-    'quest_singularity_protocol',
-    'sing_ciphers',
-    'CIPHER PLATE II — [OMEGA]',
-    'OVERRIDE POSITION 2',
-    'CIPHER DECODED: POSITION 2 = OMEGA',
-    'barracks',
-    -6.2,
-    0.84,
-    -8.2,
-    0xd980ff
-  );
-  addQuestDossier(
-    'cipher_sigma',
-    'quest_singularity_protocol',
-    'sing_ciphers',
-    'CIPHER PLATE III — [SIGMA]',
-    'OVERRIDE POSITION 3',
-    'CIPHER DECODED: POSITION 3 = SIGMA (ORDER: ALPHA → OMEGA → SIGMA)',
-    'power',
-    -11.2,
-    0.84,
-    -29.4,
-    0xd980ff
-  );
 
-  // Ordered Sequence Switches for Medium Quest (Cryo Conduits I -> II -> III) & Hard Quest (Alpha -> Omega -> Sigma)
+  // Ordered Sequence Switches for Medium Easter Egg (Cryo Conduits I -> II -> III)
   const addQuestSwitch = (
     id: string,
     questId: string,
@@ -2201,15 +2074,10 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     questSwitches.push({ id, questId, stageId, label, symbol, orderIndex, zone, x, y, z, facing, activated: false, indicatorMat: indMat, light });
   };
 
-  // Medium Quest Sequence Switches (1 -> 2 -> 3, relocated clear of doors & Bio-Stims)
+  // Medium Easter Egg Sequence Switches (1 -> 2 -> 3, clear of doors & Bio-Stims)
   addQuestSwitch('sw_cryo_1', 'quest_cryo_override', 'cryo_sequence', 'CONDUIT I', 'I', 0, 'research', 23.52, 1.45, -28.0, -Math.PI / 2, '#6beeff', 0x6beeff);
   addQuestSwitch('sw_cryo_2', 'quest_cryo_override', 'cryo_sequence', 'CONDUIT II', 'II', 1, 'research', 10.48, 1.45, -29.2, Math.PI / 2, '#6beeff', 0x6beeff);
   addQuestSwitch('sw_cryo_3', 'quest_cryo_override', 'cryo_sequence', 'CONDUIT III', 'III', 2, 'power', -11.2, 1.45, -13.48, Math.PI, '#6beeff', 0x6beeff);
-
-  // Hard Quest Override Relays (ALPHA -> OMEGA -> SIGMA in Central Testing Chamber)
-  addQuestSwitch('sw_sing_alpha', 'quest_singularity_protocol', 'sing_override_seq', 'OVERRIDE RELAY', 'ALPHA', 0, 'testing', -9.52, 1.45, -33.5, Math.PI / 2, '#c05cff', 0xc05cff);
-  addQuestSwitch('sw_sing_omega', 'quest_singularity_protocol', 'sing_override_seq', 'OVERRIDE RELAY', 'OMEGA', 1, 'testing', 0.0, 1.45, -21.48, 0, '#c05cff', 0xc05cff);
-  addQuestSwitch('sw_sing_sigma', 'quest_singularity_protocol', 'sing_override_seq', 'OVERRIDE RELAY', 'SIGMA', 2, 'testing', 9.52, 1.45, -33.5, -Math.PI / 2, '#c05cff', 0xc05cff);
 
   // ============================================================
   // FACILITY TRAPS (ELECTRIC DEFENSE, AUTO TURRETS, ENVIRONMENTAL)
@@ -2767,75 +2635,417 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     scene.add(sign);
   };
 
-  // 1. Starting Lab: monitor rigs on existing side benches + overhead conduit + biohazard wall plaque
+  // ============================================================
+  // ENVIRONMENTAL STORYTELLING PROP BUILDERS (ZERO POINT LIGHTS)
+  // Decorative props never show interact prompts and stay grounded.
+  // ============================================================
+  const addFloorMarking = (x: number, z: number, sx: number, sz: number, colorHex: number, opacity = 0.42) => {
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+    });
+    const border = 0.14;
+    const makeBar = (bx: number, bz: number, w: number, d: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(bx, 0.015, bz);
+      scene.add(m);
+    };
+    makeBar(x, z - sz * 0.5, sx, border);
+    makeBar(x, z + sz * 0.5, sx, border);
+    makeBar(x - sx * 0.5, z, border, sz);
+    makeBar(x + sx * 0.5, z, border, sz);
+  };
+
+  const addLabEquipmentDesk = (id: string, x: number, z: number, facing: number, solid = true) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = facing;
+
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 0.78), propSteelMat);
+    top.position.y = 0.86;
+    top.castShadow = true;
+    top.receiveShadow = true;
+    g.add(top);
+
+    for (const lx of [-0.78, 0.78]) {
+      for (const lz of [-0.32, 0.32]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.84, 0.07), trimMat);
+        leg.position.set(lx, 0.42, lz);
+        g.add(leg);
+      }
+    }
+
+    // Scientific specimen jars & centrifuge/microscope silhouette
+    const jarMat = new THREE.MeshStandardMaterial({
+      color: 0x58d8f0,
+      emissive: 0x104455,
+      emissiveIntensity: 0.45,
+      roughness: 0.2,
+      transparent: true,
+      opacity: 0.72,
+    });
+    for (const jx of [-0.55, -0.35, -0.18]) {
+      const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.22, 8), jarMat);
+      jar.position.set(jx, 1.01, -0.12);
+      g.add(jar);
+    }
+    const scopeBase = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.22), trimMat);
+    scopeBase.position.set(0.38, 0.94, 0.04);
+    const scopeArm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.32, 8), propSteelMat);
+    scopeArm.position.set(0.38, 1.12, 0.0);
+    scopeArm.rotation.x = 0.22;
+    g.add(scopeBase, scopeArm);
+
+    const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.30, 0.06), trimMat);
+    monitor.position.set(0.02, 1.09, -0.22);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.23), screenBlueMat);
+    scr.position.z = 0.034;
+    monitor.add(scr);
+    g.add(monitor);
+
+    scene.add(g);
+    supportSurfaces.push({ id, minX: x - 0.88, maxX: x + 0.88, minZ: z - 0.45, maxZ: z + 0.45, topY: 0.9 });
+    if (solid) {
+      staticSolidMeshes.push(g);
+      const isSide = Math.abs(Math.sin(facing)) > 0.5;
+      const hx = isSide ? 0.44 : 0.92;
+      const hz = isSide ? 0.92 : 0.44;
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 1.25, kind: 'prop', tag: id });
+    }
+  };
+
+  const addMessTable = (id: string, x: number, z: number, facing: number, solid = true) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = facing;
+
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.08, 0.85), woodMat);
+    top.position.y = 0.78;
+    top.castShadow = true;
+    top.receiveShadow = true;
+    g.add(top);
+
+    for (const lx of [-0.78, 0.78]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.76, 0.72), trimMat);
+      leg.position.set(lx, 0.38, 0);
+      g.add(leg);
+    }
+    // Attached mess benches
+    for (const bz of [-0.62, 0.62]) {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.06, 0.26), propSteelMat);
+      bench.position.set(0, 0.44, bz);
+      g.add(bench);
+    }
+    // Abandoned metal ration trays
+    for (const tx of [-0.45, 0.35]) {
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.025, 0.24), propSteelMat);
+      tray.position.set(tx, 0.835, tx > 0 ? 0.14 : -0.12);
+      g.add(tray);
+    }
+    scene.add(g);
+    if (solid) {
+      staticSolidMeshes.push(g);
+      const isSide = Math.abs(Math.sin(facing)) > 0.5;
+      const hx = isSide ? 0.78 : 0.98;
+      const hz = isSide ? 0.98 : 0.78;
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 0.9, kind: 'prop', tag: id });
+    }
+  };
+
+  const addShelvingRack = (id: string, x: number, z: number, facing: number, width = 2.4, height = 2.25, solid = true) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = facing;
+
+    for (const px of [-width * 0.48, width * 0.48]) {
+      for (const pz of [-0.30, 0.30]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, height, 0.07), trimMat);
+        post.position.set(px, height * 0.5, pz);
+        g.add(post);
+      }
+    }
+    const levels = [0.42, 1.08, 1.72, height - 0.06];
+    for (let li = 0; li < levels.length; li++) {
+      const sy = levels[li];
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(width, 0.06, 0.66), propSteelMat);
+      shelf.position.y = sy;
+      shelf.receiveShadow = true;
+      g.add(shelf);
+      if (li < levels.length - 1) {
+        const boxCount = Math.max(2, Math.floor(width / 0.75));
+        for (let bi = 0; bi < boxCount; bi++) {
+          const bx = -width * 0.36 + (bi / Math.max(1, boxCount - 1)) * (width * 0.72);
+          const bh = 0.32 + ((li + bi) % 2) * 0.12;
+          const crate = new THREE.Mesh(
+            new THREE.BoxGeometry(0.46, bh, 0.44),
+            (li + bi) % 2 === 0 ? woodMat : propSteelMat
+          );
+          crate.position.set(bx, sy + 0.03 + bh * 0.5, 0);
+          g.add(crate);
+        }
+      }
+    }
+    scene.add(g);
+    if (solid) {
+      staticSolidMeshes.push(g);
+      const isSide = Math.abs(Math.sin(facing)) > 0.5;
+      const hx = isSide ? 0.38 : width * 0.52;
+      const hz = isSide ? width * 0.52 : 0.38;
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: height, kind: 'prop', tag: id });
+    }
+  };
+
+  const addBarrelCluster = (id: string, x: number, z: number, colorHex = 0x9b3b24, solid = true) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const drumMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.62, metalness: 0.45 });
+    const offsets: Array<[number, number]> = [
+      [-0.32, -0.22],
+      [0.34, -0.18],
+      [0.02, 0.34],
+    ];
+    for (const [ox, oz] of offsets) {
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.92, 10), drumMat);
+      drum.position.set(ox, 0.46, oz);
+      drum.castShadow = true;
+      drum.receiveShadow = true;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.305, 0.305, 0.10, 10), hazardNosingMat);
+      band.position.set(ox, 0.62, oz);
+      g.add(drum, band);
+    }
+    scene.add(g);
+    if (solid) {
+      staticSolidMeshes.push(g);
+      colliders.push({ minX: x - 0.68, maxX: x + 0.68, minZ: z - 0.66, maxZ: z + 0.66, minY: 0, maxY: 0.96, kind: 'prop', tag: id });
+    }
+  };
+
+  const addElectricalCabinet = (id: string, x: number, z: number, facing: number, solid = true) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = facing;
+
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.05, 0.56), trimMat);
+    cab.position.y = 1.025;
+    cab.castShadow = true;
+    cab.receiveShadow = true;
+    g.add(cab);
+
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.72, 0.05), propSteelMat);
+    panel.position.set(0, 1.38, 0.28);
+    g.add(panel);
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.10, 0.04), hazardNosingMat);
+    stripe.position.set(0, 0.82, 0.285);
+    g.add(stripe);
+
+    const ledG = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.06, 0.04), screenGreenMat);
+    ledG.position.set(-0.24, 1.60, 0.31);
+    const ledA = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.06, 0.04), screenAmberMat);
+    ledA.position.set(-0.08, 1.60, 0.31);
+    g.add(ledG, ledA);
+
+    scene.add(g);
+    if (solid) {
+      staticSolidMeshes.push(g);
+      const isSide = Math.abs(Math.sin(facing)) > 0.5;
+      const hx = isSide ? 0.34 : 0.62;
+      const hz = isSide ? 0.62 : 0.34;
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 2.05, kind: 'prop', tag: id });
+    }
+  };
+
+  const addMedicalGurney = (id: string, x: number, z: number, facing: number, solid = true) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = facing;
+
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.08, 0.78), propSteelMat);
+    frame.position.y = 0.78;
+    const pad = new THREE.Mesh(
+      new THREE.BoxGeometry(1.86, 0.11, 0.70),
+      new THREE.MeshStandardMaterial({ color: 0x3a4854, roughness: 0.78, metalness: 0.1 })
+    );
+    pad.position.y = 0.875;
+    g.add(frame, pad);
+    for (const lx of [-0.82, 0.82]) {
+      for (const lz of [-0.30, 0.30]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.76, 0.06), trimMat);
+        leg.position.set(lx, 0.38, lz);
+        g.add(leg);
+      }
+    }
+    scene.add(g);
+    if (solid) {
+      staticSolidMeshes.push(g);
+      const isSide = Math.abs(Math.sin(facing)) > 0.5;
+      const hx = isSide ? 0.44 : 1.02;
+      const hz = isSide ? 1.02 : 0.44;
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 0.96, kind: 'prop', tag: id });
+    }
+  };
+
+  const addCargoPalletStack = (id: string, x: number, z: number, facing = 0, solid = true) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = facing;
+
+    const pallet = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.14, 1.25), woodMat);
+    pallet.position.y = 0.07;
+    const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.68), propSteelMat);
+    c1.position.set(-0.34, 0.50, -0.18);
+    const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.64, 0.66), woodMat);
+    c2.position.set(0.36, 0.46, 0.14);
+    const c3 = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.52, 0.58), propSteelMat);
+    c3.position.set(-0.18, 1.12, -0.08);
+    g.add(pallet, c1, c2, c3);
+    scene.add(g);
+    if (solid) {
+      staticSolidMeshes.push(g);
+      const isSide = Math.abs(Math.sin(facing)) > 0.5;
+      const hx = isSide ? 0.68 : 0.82;
+      const hz = isSide ? 0.82 : 0.68;
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 1.4, kind: 'prop', tag: id });
+    }
+  };
+
+  const addSandbagWall = (id: string, x: number, z: number, facing: number, length = 3.2) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = facing;
+    const bagMat = new THREE.MeshStandardMaterial({ color: 0x6f6753, roughness: 0.94, metalness: 0.04 });
+    const cols = Math.max(3, Math.round(length / 0.65));
+    for (let row = 0; row < 3; row++) {
+      for (let c = 0; c < cols; c++) {
+        const bx = -length * 0.5 + (c + 0.5) * (length / cols) + (row % 2 === 1 ? 0.10 : 0);
+        const bag = new THREE.Mesh(new THREE.BoxGeometry(length / cols - 0.04, 0.24, 0.48), bagMat);
+        bag.position.set(bx, 0.12 + row * 0.23, 0);
+        bag.castShadow = true;
+        bag.receiveShadow = true;
+        g.add(bag);
+      }
+    }
+    scene.add(g);
+    staticSolidMeshes.push(g);
+    const isSide = Math.abs(Math.sin(facing)) > 0.5;
+    const hx = isSide ? 0.30 : length * 0.52;
+    const hz = isSide ? length * 0.52 : 0.30;
+    colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 0.85, kind: 'prop', tag: id });
+  };
+
+  // 1. Starting Lab: monitor rigs, specimen vials on existing benches + bio-monitor cabinet + decontamination floor marking
   const labMon1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.08), trimMat);
   labMon1.position.set(-4.6, 1.18, -4.1);
   const labScr1 = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.28), screenBlueMat);
   labScr1.position.z = 0.045;
   labMon1.add(labScr1);
   scene.add(labMon1);
+  const labMon2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.52), trimMat);
+  labMon2.position.set(4.85, 1.18, -1.7);
+  const labScr2 = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.26), screenGreenMat);
+  labScr2.rotation.y = -Math.PI / 2;
+  labScr2.position.x = -0.045;
+  labMon2.add(labScr2);
+  scene.add(labMon2);
+  addElectricalCabinet('lab_biomonitor_ne', 5.85, -6.35, 0, true);
+  addFloorMarking(0, -1.2, 4.4, 3.2, 0x38c8ff, 0.32);
   addConduitPipe(-6.6, 3.85, -6.5, 6.6, 3.85, -6.5, 0.08);
   addWallSign(-3.6, 2.7, -6.72, 0, 'SECTOR 01 — LAB', 'BIO-CONTAINMENT ENTRY', '#58b8ff');
 
-  // 2. Military Barracks: tactical locker banks along south-east/north corners + ops bulletin board
+  // 2. Military Barracks: tactical lockers, mess table & gear rack (keeping west/east window aisles clear)
   addLockerBank('locker_barracks_nw', -9.35, 0, -19.6, Math.PI / 2, 1.4, 2.05, true);
   addLockerBank('locker_barracks_ne', 9.35, 0, -19.6, -Math.PI / 2, 1.4, 2.05, true);
-  addWallSign(3.2, 2.65, -7.28, Math.PI, 'MILITARY BARRACKS', 'AUTHORIZED PERSONNEL', '#6cb8ff');
+  addMessTable('barracks_mess_se', 7.8, -8.35, Math.PI, true);
+  addLockerBank('locker_barracks_sw', -3.6, 0, -7.55, 0, 1.4, 2.05, true);
+  addFloorMarking(0, -13.5, 5.2, 9.5, 0x6cb8ff, 0.26);
+  addWallSign(3.2, 2.65, -7.28, Math.PI, 'MILITARY BARRACKS', 'QUARTERS & MESS HALL', '#6cb8ff');
 
-  // 3. Underground Loading Bay: heavy cargo crates tucked in south-west corner (keeps center arena wide open!) + overhead crane rail
+  // 3. Underground Loading Bay: freight shelving, cargo pallet stacks, drum cluster & floor bay markings
   addPropBox(-22.2, 0.65, 5.2, 1.9, 1.3, 1.4, propSteelMat, true, 'loading_cargo_sw');
   addPropBox(-20.0, 0.45, 5.4, 1.3, 0.9, 1.2, woodMat, true, 'loading_crate_sw2');
+  addShelvingRack('loading_rack_e', -7.7, -4.2, -Math.PI / 2, 2.8, 2.25, true);
+  addCargoPalletStack('loading_pallet_ne', -11.5, -5.5, 0, true);
+  addBarrelCluster('loading_drums_s', -18.0, 5.4, 0x8f3e24, true);
+  addFloorMarking(-14.5, -2.5, 6.2, 7.8, 0xe6a832, 0.34);
   addConduitPipe(-23.2, 3.75, -12.0, -23.2, 3.75, 6.0, 0.12);
   addConduitPipe(-10.5, 3.75, -12.0, -10.5, 3.75, 6.0, 0.12);
   addWallSign(-23.72, 2.65, 2.2, Math.PI / 2, 'LOADING BAY', 'FREIGHT & LOGISTICS', '#6cb8ff');
 
-  // 4. Military Operations Center: tactical command consoles on upper overlook + wall comm monitors + lockers
+  // 4. Military Operations Center: command consoles, central tactical briefing table & comms rack
   addWorkstation('ops_cmd_console_n', 22.2, 1.35, 1.8, -Math.PI / 2, screenBlueMat, true);
   addWorkstation('ops_cmd_console_s', 22.2, 1.35, 5.2, -Math.PI / 2, screenGreenMat, true);
   addLockerBank('locker_ops_sw', 12.6, 0, -12.35, 0, 1.6, 2.05, true);
+  addWorkstation('ops_tactical_table', 16.5, 0, -7.2, Math.PI, screenAmberMat, true);
+  addElectricalCabinet('ops_comms_sw', 10.2, 6.2, Math.PI, true);
+  addFloorMarking(16.5, -7.2, 3.8, 2.8, 0x6cb8ff, 0.32);
   addWallSign(23.72, 2.85, 3.4, -Math.PI / 2, 'MILITARY OPS', 'TACTICAL COMMAND DECK', '#6cb8ff');
 
-  // 5. Underground Power Station: overhead high-voltage conduits linking generators to ceiling + transformer cabinet
+  // 5. Underground Power Station: high-voltage conduits, transformer, switchgear & coolant drums
   addConduitPipe(-17.0, 2.2, -20.5, -17.0, 4.1, -20.5, 0.14);
   addConduitPipe(-17.0, 2.2, -25.0, -17.0, 4.1, -25.0, 0.14);
   addConduitPipe(-23.4, 3.75, -24.5, -17.0, 3.75, -24.5, 0.10);
   addLockerBank('power_transformer_sw', -23.35, 0, -20.5, Math.PI / 2, 1.3, 2.1, true);
+  addElectricalCabinet('power_switchgear_e', -10.65, -22.2, -Math.PI / 2, true);
+  addBarrelCluster('power_coolant_ne', -11.4, -29.4, 0xc27b1a, true);
+  addFloorMarking(-17.0, -22.75, 4.2, 7.6, 0xffaa2b, 0.38);
   addWallSign(-10.28, 2.75, -22.5, -Math.PI / 2, 'POWER STATION', 'HIGH VOLTAGE TURBINES', '#ffaa38');
 
-  // 6. Research Wing: laboratory monitor station & specimen racks clear of containment tubes and doors
+  // 6. Research Wing: laboratory equipment desk, medical examination gurney & clean-room markings
   addWorkstation('research_console_e', 23.2, 0, -19.0, -Math.PI / 2, screenBlueMat, true);
+  addLabEquipmentDesk('research_lab_desk_sw', 12.2, -14.8, Math.PI, true);
+  addMedicalGurney('research_gurney_ne', 22.4, -29.6, Math.PI / 2, true);
+  addFloorMarking(15.2, -22.25, 3.0, 7.4, 0x6beeff, 0.32);
   addConduitPipe(15.2, 3.05, -20.0, 15.2, 4.15, -20.0, 0.11);
   addConduitPipe(15.2, 3.05, -24.5, 15.2, 4.15, -24.5, 0.11);
   addWallSign(17.0, 2.85, -13.28, Math.PI, 'RESEARCH WING', 'BIO-LAB DIVISION', '#a8ecff');
 
-  // 7. Research Archives: server/filing archive cabinets on lower floor + illuminated office terminals on upper mezzanine
+  // 7. Research Archives: archive cabinets, shelving rows, catalog desk & illuminated mezzanine terminals
   addLockerBank('archive_rack_nw', 25.4, 0, -30.35, 0, 1.8, 2.35, true);
   addLockerBank('archive_rack_ne', 37.8, 0, -30.35, 0, 1.8, 2.35, true);
+  addShelvingRack('archive_shelf_w', 25.6, -26.5, Math.PI / 2, 2.6, 2.3, true);
+  addShelvingRack('archive_shelf_e', 38.8, -26.5, -Math.PI / 2, 2.6, 2.3, true);
+  addLabEquipmentDesk('archive_catalog_sw', 30.0, -13.9, Math.PI, true);
   addWorkstation('archive_mezz_desk_1', 38.4, 1.50, -14.8, -Math.PI / 2, screenBlueMat, true);
   addWorkstation('archive_mezz_desk_2', 34.4, 1.50, -14.4, Math.PI, screenGreenMat, true);
   addWallSign(39.72, 2.85, -16.0, -Math.PI / 2, 'RESEARCH ARCHIVES', 'CLASSIFIED MEZZANINE', '#b0f0ff');
 
-  // 8. Containment Wing: specimen containment pods on north-east floor + observation gallery monitoring consoles
+  // 8. Containment Wing: specimen pods, quarantine gurney, bio-analysis desk & biohazard drums
   addContainmentTube(31.8, -44.8, 'containment_pod_ne1');
   addContainmentTube(31.8, -33.6, 'containment_pod_se1');
+  addMedicalGurney('containment_gurney_n', 23.5, -43.5, 0, true);
+  addLabEquipmentDesk('containment_desk_se', 29.0, -32.2, 0, true);
+  addBarrelCluster('containment_drums_e', 32.2, -41.8, 0x3b8c6e, true);
+  addFloorMarking(23.5, -40.0, 7.0, 5.2, 0x6beeff, 0.30);
   addWorkstation('containment_obs_console_1', 11.4, 1.60, -36.8, Math.PI / 2, screenBlueMat, true);
   addWorkstation('containment_obs_console_2', 13.8, 1.60, -35.2, 0, screenAmberMat, true);
   addWallSign(22.0, 2.85, -46.72, 0, 'CONTAINMENT WING', 'LEVEL 4 QUARANTINE', '#a8ecff');
 
-  // 9. Maintenance Tunnels: industrial coolant pipelines along tunnel walls + junction locker
+  // 9. Maintenance Tunnels: coolant pipelines, utility shelving, junction cabinet & drum cluster
   addConduitPipe(-35.4, 3.65, -31.6, -10.6, 3.65, -31.6, 0.13);
   addConduitPipe(-35.4, 3.30, -31.6, -10.6, 3.30, -31.6, 0.10);
   addConduitPipe(-35.4, 3.65, -46.4, -10.6, 3.65, -46.4, 0.13);
   addLockerBank('tunnel_junction_nw', -35.35, 0, -33.2, Math.PI / 2, 1.4, 2.0, true);
+  addShelvingRack('tunnel_shelf_se', -14.0, -46.2, 0, 2.4, 2.15, true);
+  addElectricalCabinet('tunnel_breaker_n', -28.5, -46.2, 0, true);
+  addBarrelCluster('tunnel_drums_sw', -34.4, -44.8, 0xb86820, true);
   addWallSign(-23.0, 2.75, -31.28, 0, 'MAINT. TUNNELS', 'COOLANT CONDUIT ACCESS', '#ffaa38');
 
-  // 10. Central Testing Chamber: overhead conduits & telemetry signage
+  // 10. Central Testing Chamber: telemetry consoles, reactor exclusion markings & overhead conduits
+  addWorkstation('testing_telemetry_nw', -8.4, 0, -34.2, Math.PI / 2, screenBlueMat, true);
+  addWorkstation('testing_telemetry_se', 8.4, 0, -30.5, -Math.PI / 2, screenGreenMat, true);
+  addFloorMarking(0, -28.0, 5.2, 5.2, 0x38e2ff, 0.42);
   addConduitPipe(-9.5, 3.85, -28.0, 9.5, 3.85, -28.0, 0.10);
   addWallSign(0, 3.15, -21.28, 0, 'TESTING CHAMBER', 'OVERCLOCK PROTOTYPE BAY', '#8be8ff');
 
-  // 11. Reactor Complex: dual Reactor Control Consoles on West & East Perimeter Maintenance Platforms + core conduits + warning plaques
+  // 11. Reactor Complex: control consoles, coolant switchgear cabinets & radiation exclusion floor ring
   addWorkstation('reactor_ctrl_west', -8.3, 1.50, -51.4, 0, screenAmberMat, true);
   addWorkstation('reactor_ctrl_east', 8.3, 1.50, -51.4, 0, screenAmberMat, true);
+  addElectricalCabinet('reactor_cab_sw', -8.4, -37.8, 0, true);
+  addElectricalCabinet('reactor_cab_se', 8.4, -37.8, 0, true);
+  addFloorMarking(0, -43.5, 5.4, 5.4, 0xff8822, 0.45);
   addConduitPipe(-1.2, 3.6, -43.5, -9.6, 3.6, -43.5, 0.14);
   addConduitPipe(1.2, 3.6, -43.5, 9.6, 3.6, -43.5, 0.14);
   addWallSign(-7.6, 2.95, -52.72, 0, 'REACTOR CONTROL W', 'CORE PRESSURE MONITOR', '#ff9e38');
@@ -3212,6 +3422,15 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     addContainmentTube,
     addCeilingLight,
     addEmergencyBeacon,
+    addFloorMarking,
+    addLabEquipmentDesk,
+    addMessTable,
+    addShelvingRack,
+    addBarrelCluster,
+    addElectricalCabinet,
+    addMedicalGurney,
+    addCargoPalletStack,
+    addSandbagWall,
   });
 
   // Collect all secondary prop/interactable PointLights so main.ts can enforce a strict

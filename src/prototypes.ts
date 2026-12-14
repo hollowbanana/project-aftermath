@@ -123,8 +123,8 @@ export const PROTOTYPE_REGISTRY: Record<PrototypeWeaponId, PrototypeWeaponConfig
     accentColor: 0xc05cff,
     overclockAccentColor: 0xff5ce6,
     cssAccent: '#c05cff',
-    questId: 'quest_singularity_protocol',
-    acquisitionHint: 'Exclusive Hard Quest: Singularity Containment Protocol',
+    questId: null,
+    acquisitionHint: 'Reserved for Future Main Story Quest',
   },
 };
 
@@ -155,10 +155,14 @@ export function setPrototypeLockerWeight(
 }
 
 /**
- * 3-Tier Experimental Prototype Easter Egg & Quest Definitions:
- * - EASY (5 stages)  -> Vortex Pulse Pistol
- * - MEDIUM (8 stages) -> Cryo-Vortex Projector
- * - HARD (12 stages) -> Singularity Rift Launcher (Quest-Exclusive)
+ * Active Optional Easter Egg & Quest Definitions (2 Implemented Experiences):
+ * - EASY (5 stages)  -> Vortex Pulse Pistol (Project Vortex Recovery)
+ * - MEDIUM (8 stages) -> Cryo-Vortex Projector (Thermal Purge Protocol)
+ *
+ * NOTE: Hard Main Story Easter Egg is intentionally reserved for a future
+ * development stage. The QuestDifficulty ('easy' | 'medium' | 'hard') and
+ * PROTOTYPE_QUEST_DEFS registry remain extensible so it can be added later
+ * without modifying the Easy or Medium Easter Eggs.
  */
 export const PROTOTYPE_QUEST_DEFS: Record<string, PrototypeQuestDef> = {
   quest_vortex_pulse: {
@@ -270,101 +274,6 @@ export const PROTOTYPE_QUEST_DEFS: Record<string, PrototypeQuestDef> = {
         hint: 'Retrieve the Cryo-Vortex Projector from the Research Wing Cryo Containment Pedestal',
         zone: 'research',
         teleportPos: { x: 16.8, z: -25.8, yaw: -Math.PI * 0.5 },
-      },
-    ],
-  },
-
-  quest_singularity_protocol: {
-    id: 'quest_singularity_protocol',
-    title: 'SINGULARITY CONTAINMENT PROTOCOL',
-    difficulty: 'hard',
-    rewardWeaponId: 'singularity_rift',
-    requiresPower: true,
-    requiredZones: ['lab', 'barracks', 'power', 'research', 'testing'],
-    steps: [
-      {
-        id: 'sing_power',
-        label: 'RESTORE MAIN FACILITY POWER',
-        hint: 'Activate the Main Power Breaker in Power Station',
-        zone: 'power',
-        teleportPos: { x: -21.2, z: -24.5, yaw: Math.PI * 0.5 },
-      },
-      {
-        id: 'sing_directive',
-        label: 'RECOVER CLASSIFIED SINGULARITY LOG',
-        hint: 'Locate the Classified Directive dossier in Central Testing Chamber',
-        zone: 'testing',
-        teleportPos: { x: -6.2, z: -23.0, yaw: Math.PI * 0.5 },
-      },
-      {
-        id: 'sing_terminal',
-        label: 'DECODE RIFT TERMINAL',
-        hint: 'Decrypt the Rift Terminal in Research Wing to reveal hidden cipher plates',
-        zone: 'research',
-        teleportPos: { x: 12.8, z: -15.8, yaw: Math.PI },
-      },
-      {
-        id: 'sing_ciphers',
-        label: 'SCAN 3 ENVIRONMENTAL CIPHER PLATES',
-        hint: 'Discover & scan the 3 hidden glowing Cipher Plates in Lab, Barracks, and Power Station',
-        zone: 'lab',
-        teleportPos: { x: 4.0, z: 2.6, yaw: -Math.PI * 0.5 },
-      },
-      {
-        id: 'sing_override_seq',
-        label: 'INPUT OVERRIDE SEQUENCE (ALPHA → OMEGA → SIGMA)',
-        hint: 'Activate the 3 Rift Override Relays in Central Testing Chamber in the decoded cipher order',
-        zone: 'testing',
-        teleportPos: { x: 0, z: -24.5, yaw: 0 },
-      },
-      {
-        id: 'sing_coil_alpha',
-        label: 'RECOVER STABILIZER COIL ALPHA',
-        hint: 'Collect Stabilizer Coil Alpha in Military Barracks',
-        zone: 'barracks',
-        teleportPos: { x: 6.8, z: -8.2, yaw: -Math.PI * 0.5 },
-      },
-      {
-        id: 'sing_coil_beta',
-        label: 'RECOVER STABILIZER COIL BETA',
-        hint: 'Collect Stabilizer Coil Beta in Power Station',
-        zone: 'power',
-        teleportPos: { x: -17.0, z: -23.0, yaw: 0 },
-      },
-      {
-        id: 'sing_coil_gamma',
-        label: 'RECOVER STABILIZER COIL GAMMA',
-        hint: 'Collect Stabilizer Coil Gamma in Research Wing',
-        zone: 'research',
-        teleportPos: { x: 21.0, z: -29.0, yaw: -Math.PI * 0.5 },
-      },
-      {
-        id: 'sing_charge_core',
-        label: 'CHARGE TESTING REACTOR (8 ELIMINATIONS)',
-        hint: 'Eliminate 8 hostiles near the Central Testing Chamber Reactor to charge the Rift Core',
-        zone: 'testing',
-        teleportPos: { x: 0, z: -24.5, yaw: 0 },
-      },
-      {
-        id: 'sing_calibrate',
-        label: 'CALIBRATE RIFT FABRICATOR',
-        hint: 'Insert the charged Coils at the Testing Chamber Rift Fabricator Pedestal',
-        zone: 'testing',
-        teleportPos: { x: 2.6, z: -28.0, yaw: -Math.PI * 0.5 },
-      },
-      {
-        id: 'sing_final_boss',
-        label: 'DEFEAT CONTAINMENT BREACH GUARDIANS',
-        hint: 'Survive and eliminate the Heavy Containment Subject & Experimental Stalkers guarding the breach',
-        zone: 'testing',
-        teleportPos: { x: 0, z: -24.5, yaw: 0 },
-      },
-      {
-        id: 'sing_claim',
-        label: 'CLAIM SINGULARITY RIFT LAUNCHER',
-        hint: 'Retrieve the Singularity Rift Launcher from the Rift Fabricator Pedestal',
-        zone: 'testing',
-        teleportPos: { x: 2.6, z: -28.0, yaw: -Math.PI * 0.5 },
       },
     ],
   },

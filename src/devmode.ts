@@ -1608,7 +1608,7 @@ export class DevModeController {
   }
 
   // =========================================================================
-  // TAB 6: DEDICATED QUEST TESTING (EASY / MEDIUM / HARD)
+  // TAB 6: DEDICATED QUEST TESTING (EASY / MEDIUM)
   // =========================================================================
   private renderQuestsTab(): void {
     const quests = this.bridge.getQuests();
@@ -1653,6 +1653,14 @@ export class DevModeController {
       `;
       wrap.appendChild(card);
     }
+
+    const futureCard = document.createElement('div');
+    futureCard.className = 'dev-card';
+    futureCard.innerHTML = `
+      <div class="dev-card-title" style="margin-bottom:4px;">[HARD] MAIN STORY EASTER EGG — RESERVED</div>
+      <div class="dq-status">Reserved for a future development stage. Only Easy and Medium Easter Eggs are active in this build.</div>
+    `;
+    wrap.appendChild(futureCard);
 
     this.bodyEl.appendChild(wrap);
 
@@ -2048,8 +2056,7 @@ export class DevModeController {
       { id: 'special_enemies_test', title: 'Special Enemies Test', desc: 'Spawns 1 Heavy Containment Subject + 2 Experimental Stalkers ahead with full loadout.' },
       { id: 'quest_easy_test', title: 'Easy Quest Preset (Vortex)', desc: 'Unlocks path & prepares Project Vortex Recovery (5 stages) for instant testing.' },
       { id: 'quest_medium_test', title: 'Medium Quest Preset (Cryo)', desc: 'Powers facility & prepares Thermal Purge Protocol (8 stages) for Cryo-Vortex Projector.' },
-      { id: 'quest_hard_test', title: 'Hard Quest Preset (Singularity)', desc: 'Powers facility, unlocks all sectors & prepares Singularity Containment Protocol (12 stages).' },
-      { id: 'traps_buildables_test', title: 'Traps & Buildables Test', desc: 'Powers facility, unlocks all 11 sectors, grants 25,000 pts, crafts Shield & Arc-Defense, teleports to Reactor.' },
+      { id: 'traps_buildables_test', title: 'Traps & Buildables Test', desc: 'Powers facility, unlocks all 16 sectors, grants 20,000 pts, crafts all 3 buildables, teleports to Reactor.' },
       { id: 'weapon_test', title: 'Weapon Test', desc: 'Equips selected weapon with full ammo & pauses round progression.' },
       { id: 'vortex_pulse_test', title: 'Vortex Pulse Pistol Test', desc: 'Equips Vortex Pulse Pistol (slot 1) + Overdrive (slot 2) and spawns a zombie group.' },
       { id: 'prototype_test', title: 'Prototype Weapon Test', desc: 'Grants Tactical Holster + all Experimental Prototypes & full ammo.' },

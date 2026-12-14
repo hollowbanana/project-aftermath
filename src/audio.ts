@@ -1,4 +1,4 @@
-import { WeaponDef } from './types';
+import { WeaponDef, ZoneId } from './types';
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -8,6 +8,8 @@ export class SoundEngine {
   private voHoundClear: HTMLAudioElement | null = null;
   private unlocked = false;
   private muted = false;
+  private zoneAmbienceTimer = 2.5;
+  private lastAmbienceZone: ZoneId | null = null;
 
   public unlock(): void {
     if (this.unlocked) {
@@ -844,5 +846,70 @@ export class SoundEngine {
     this.playTone(880, 180, 0.65, 'sawtooth', 0.18);
     this.playTone(660, 110, 0.72, 'sine', 0.18, 0.08);
     this.playNoise(0.45, 1600, 'bandpass', 0.16, 0.05);
+  }
+
+  /**
+   * Subtle, zone-specific environmental audio cues (electrical hums, lab HVAC,
+   * exterior night wind, industrial vents, and distant alarms when power is off).
+   */
+  public updateZoneAmbience(zone: ZoneId, powerOn: boolean, dt: number): void {
+    if (!this.unlocked || this.muted || !this.ctx || this.ctx.state !== 'running') return;
+
+    // Slightly lower bunker drone volume outdoors so open-air wind stands out
+    if (this.ambientAudio) {
+      const targetVol = zone === 'exterior' ? 0.18 : 0.30;
+      if (Math.abs(this.ambientAudio.volume - targetVol) > 0.01) {
+        this.ambientAudio.volume += (targetVol - this.ambientAudio.volume) * Math.min(1, dt * 2.5);
+      }
+    }
+
+    if (this.lastAmbienceZone !== zone) {
+      this.lastAmbienceZone = zone;
+      this.zoneAmbienceTimer = Math.min(this.zoneAmbienceTimer, 1.4);
+    }
+
+    this.zoneAmbienceTimer -= dt;
+    if (this.zoneAmbienceTimer > 0) return;
+
+    // Schedule next subtle cue 5.5 - 10.5 seconds later
+    this.zoneAmbienceTimer = 5.5 + Math.random() * 5.0;
+
+    if (zone === 'power' || zone === 'reactor' || zone === 'tunnels' || zone === 'service_tunnel') {
+      // Low 60Hz/120Hz electrical transformer hum or steam pipe hiss
+      if (powerOn && Math.random() < 0.65) {
+        this.playTone(60, 62, 1.4, 'sine', 0.032);
+        this.playTone(120, 118, 1.2, 'triangle', 0.016, 0.05);
+      } else {
+        this.playNoise(0.85, 1100, 'bandpass', 0.028);
+      }
+    } else if (zone === 'exterior') {
+      // Soft open-air night wind gust + distant perimeter beacon when unpowered
+      this.playNoise(1.35, 380, 'lowpass', 0.034);
+      if (!powerOn && Math.random() < 0.35) {
+        this.playTone(520, 480, 0.32, 'sine', 0.018, 0.25);
+      }
+    } else if (
+      zone === 'lab' ||
+      zone === 'research' ||
+      zone === 'containment' ||
+      zone === 'archives' ||
+      zone === 'aux_research' ||
+      zone === 'testing'
+    ) {
+      // Clean-room ventilation airflow or subtle telemetry console blip
+      if (powerOn && Math.random() < 0.5) {
+        this.playTone(880, 880, 0.06, 'sine', 0.015);
+        this.playTone(1174, 1174, 0.05, 'sine', 0.012, 0.12);
+      } else {
+        this.playNoise(1.05, 620, 'bandpass', 0.022);
+      }
+    } else {
+      // Barracks / Ops / Security Annex / Warehouse / Loading Bay: ventilation & distant creak
+      if (Math.random() < 0.45) {
+        this.playTone(92, 64, 0.65, 'triangle', 0.022);
+      } else {
+        this.playNoise(0.95, 480, 'lowpass', 0.024);
+      }
+    }
   }
 }

@@ -159,6 +159,15 @@ export interface ExpansionBuildContext {
     yPos?: number
   ) => void;
   addEmergencyBeacon: (x: number, z: number, postColor: number) => void;
+  addFloorMarking: (x: number, z: number, sx: number, sz: number, colorHex: number, opacity?: number) => void;
+  addLabEquipmentDesk: (id: string, x: number, z: number, facing: number, solid?: boolean) => void;
+  addMessTable: (id: string, x: number, z: number, facing: number, solid?: boolean) => void;
+  addShelvingRack: (id: string, x: number, z: number, facing: number, width?: number, height?: number, solid?: boolean) => void;
+  addBarrelCluster: (id: string, x: number, z: number, colorHex?: number, solid?: boolean) => void;
+  addElectricalCabinet: (id: string, x: number, z: number, facing: number, solid?: boolean) => void;
+  addMedicalGurney: (id: string, x: number, z: number, facing: number, solid?: boolean) => void;
+  addCargoPalletStack: (id: string, x: number, z: number, facing?: number, solid?: boolean) => void;
+  addSandbagWall: (id: string, x: number, z: number, facing: number, length?: number) => void;
 }
 
 /**
@@ -207,6 +216,15 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     addContainmentTube,
     addCeilingLight,
     addEmergencyBeacon,
+    addFloorMarking,
+    addLabEquipmentDesk,
+    addMessTable,
+    addShelvingRack,
+    addBarrelCluster,
+    addElectricalCabinet,
+    addMedicalGurney,
+    addCargoPalletStack,
+    addSandbagWall,
   } = ctx;
 
   // ============================================================
@@ -558,11 +576,13 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
   addWindowWall('win_service_west', 'service_tunnel', -36, -31, -36, 7, -12.0, 1, 0);
   addDoorWall('door_service_annex', 'SECURITY ANNEX', 1250, false, ['service_tunnel', 'security_annex'], -36, 7, -24, 7, -30.5);
 
-  // Industrial utility pipes & junction lockers along west tunnel wall
+  // Industrial utility pipes, junction lockers, electrical cabinet & coolant drums along west tunnel wall
   addConduitPipe(-35.4, 3.65, -30.5, -35.4, 3.65, 6.5, 0.14);
   addConduitPipe(-35.4, 3.25, -30.5, -35.4, 3.25, 6.5, 0.11);
   addLockerBank('service_locker_n', -35.3, 0, -24.0, Math.PI / 2, 1.6, 2.05, true);
   addLockerBank('service_locker_s', -35.3, 0, 0.5, Math.PI / 2, 1.6, 2.05, true);
+  addElectricalCabinet('service_breaker_mid', -35.2, -16.5, Math.PI / 2, true);
+  addBarrelCluster('service_drums_mid', -34.6, -5.8, 0xb86820, true);
   addWallSign(-35.72, 2.75, -18.0, Math.PI / 2, 'SERVICE TUNNEL', 'SUB-LEVEL UTILITY ACCESS', '#ffaa38');
 
   addCeilingLight(-30.5, -22.0, 7.5, 20, 0xd42e20, 0xffb654, 0.34, 18.0);
@@ -635,11 +655,16 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
   addMilitaryTruck('truck_west', -16.5, 22.0, 'NS', false);
   addMilitaryTruck('truck_east', 15.5, 34.5, 'EW', true);
 
-  // Concrete Jersey Barriers & Military Supply Crates
+  // Concrete Jersey Barriers, Sandbag Defenses & Evacuation Supply Staging
   addPropBox(-15.5, 0.55, 33.0, 3.2, 1.1, 0.85, concreteBarrierMat, true, 'barrier_ext_sw');
   addPropBox(8.5, 0.55, 16.5, 3.2, 1.1, 0.85, concreteBarrierMat, true, 'barrier_ext_ne');
   addPropBox(-19.5, 0.65, 12.2, 1.8, 1.3, 1.4, propSteelMat, true, 'ext_crate_nw1');
   addPropBox(19.0, 0.55, 12.2, 1.6, 1.1, 1.3, woodMat, true, 'ext_crate_ne1');
+  addSandbagWall('ext_sandbag_nw', -9.2, 19.2, 0, 3.0);
+  addSandbagWall('ext_sandbag_se', 10.2, 37.2, 0, 3.0);
+  addCargoPalletStack('ext_evac_pallet_e', 20.6, 26.8, Math.PI / 2, true);
+  addCargoPalletStack('ext_evac_pallet_w', -19.8, 35.0, 0, true);
+  addBarrelCluster('ext_fuel_drums_se', 19.8, 41.8, 0x8f3e24, true);
 
   // Damaged Communications Array / Radar Dish (South-West Exterior)
   const commsBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.3, 2.2), concreteBarrierMat);
@@ -709,11 +734,15 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
   addCatwalkGuardrail('rail_annex_e_s', -35.68, 12.05, -35.68, 14.5, 1.65);
   addCatwalkGuardrail('rail_annex_s_e', -37.35, 14.42, -35.6, 14.42, 1.65);
 
-  // Surveillance & Armory Props
+  // Surveillance, Armory & Guard Room Props
   addWorkstation('annex_cctv_console', -40.2, 1.65, 10.2, Math.PI / 2, screenBlueMat, true);
   addWorkstation('annex_access_desk', -31.0, 0, 19.0, Math.PI, screenGreenMat, true);
   addLockerBank('annex_armory_se1', -25.1, 0, 26.2, -Math.PI / 2, 2.2, 2.15, true);
   addLockerBank('annex_armory_sw1', -41.1, 0, 26.2, Math.PI / 2, 2.0, 2.15, true);
+  addShelvingRack('annex_armory_rack_ne', -25.0, 12.2, -Math.PI / 2, 2.4, 2.2, true);
+  addMessTable('annex_guard_table', -36.8, 22.0, Math.PI / 2, true);
+  addElectricalCabinet('annex_sec_cab_n', -26.2, 7.9, 0, true);
+  addFloorMarking(-31.0, 19.0, 4.4, 3.6, 0x6cb8ff, 0.28);
   addWallSign(-24.3, 3.0, 12.0, -Math.PI / 2, 'SECURITY ANNEX', 'SURVEILLANCE & ARMORY', '#6cb8ff');
 
   addWallBuy('wb_valkyrie', 'valkyrie_sniper', 2000, -28.0, 30.65, Math.PI, 'security_annex');
@@ -742,10 +771,15 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     scene.add(beam);
   }
 
-  // 2 Corrugated Cargo Containers with wide kiting lanes
+  // 2 Corrugated Cargo Containers, Organized Shelving Rows, Cargo Pallets & Drum Cluster
   addShippingContainer('wh_container_n', 33.5, -4.5, 3.0, 6.4, navyContainerMat);
   addShippingContainer('wh_container_s', 30.0, 24.5, 3.0, 6.4, rustContainerMat);
   addLockerBank('wh_shelving_n', 34.0, 0, -12.1, 0, 4.2, 2.4, true);
+  addShelvingRack('wh_rack_w1', 25.0, 4.5, Math.PI / 2, 3.2, 2.45, true);
+  addShelvingRack('wh_rack_w2', 25.0, 28.5, Math.PI / 2, 3.2, 2.45, true);
+  addCargoPalletStack('wh_pallet_se', 40.6, 29.8, Math.PI / 2, true);
+  addBarrelCluster('wh_drums_nw', 26.2, -11.4, 0x9b3b24, true);
+  addFloorMarking(32.0, 12.0, 6.8, 6.8, 0xffaa2b, 0.36);
 
   // Multi-Level Warehouse Catwalk (y = 2.0m) with dual 9-step industrial stairs
   addWalkablePlatform('plat_warehouse_catwalk', 37.5, 43.4, 6.0, 18.5, 2.0, ['E']);
@@ -809,10 +843,13 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     scene.add(topBar);
   }
 
-  // Central Containment Pods & West Lab Benches
+  // Central Containment Pods, Lab Equipment Desk, Medical Gurney & Bio-Containment Floor Markings
   addContainmentTube(-1.8, 52.5, 'aux_containment_pod_w');
   addContainmentTube(1.8, 52.5, 'aux_containment_pod_e');
   addWorkstation('aux_lab_console_w', -14.8, 0, 49.0, Math.PI / 2, screenBlueMat, true);
+  addLabEquipmentDesk('aux_lab_desk_sw', -14.0, 55.4, Math.PI / 2, true);
+  addMedicalGurney('aux_gurney_ne', 14.5, 48.2, 0, true);
+  addFloorMarking(0, 52.5, 8.6, 5.2, 0x6beeff, 0.34);
   addLockerBank('aux_records_sw', -6.8, 0, 60.2, Math.PI, 2.2, 2.1, true);
   addWallSign(0, 3.2, 45.32, 0, 'AUXILIARY RESEARCH', 'CONTAINMENT & SPECIMEN LABS', '#a8ecff');
 
