@@ -189,9 +189,14 @@ export class NavGrid {
     const [c, r] = this.worldToCell(x, z);
     if (this.blocked[r * this.cols + c]) return false;
 
+    const ptH = this.surfaceHeightFn ? this.surfaceHeightFn(x, z) : 0;
     for (let i = 0; i < this.colliders.length; i++) {
       const b = this.colliders[i];
       if (b.doorId && this.openDoors.has(b.doorId)) continue;
+      if (b.kind === 'railing') continue;
+      if (b.minY !== undefined && b.maxY !== undefined) {
+        if (ptH + 1.65 <= b.minY + 0.05 || ptH >= b.maxY - 0.05) continue;
+      }
       if (
         x >= b.minX - clearance &&
         x <= b.maxX + clearance &&

@@ -2,9 +2,30 @@ import * as THREE from 'three';
 import { AABB, MeleeWeaponDef, WindowBarricade, ZombieAIState, ZombieMovementType } from './types';
 import { NavGrid, resolveCircleColliders } from './navgrid';
 import { SoundEngine } from './audio';
+import {
+  cloneBalanceConfig,
+  computeAgileHealth,
+  computeAgileSpeedBase,
+  computeArmoredArmor,
+  computeArmoredHealth,
+  computeArmoredSpeedBase,
+  computeCrawlerSpeedBase,
+  computeEmberHoundHealth,
+  computeEmberHoundSpeedBase,
+  computeEnemyAttackDamage,
+  computeMaxSimultaneousSprinters,
+  computeSprinterChance,
+  computeSprinterHealth,
+  computeSprinterSpeedBase,
+  computeStandardHealth,
+  computeStandardSpeedBase,
+  createDefaultBalanceConfig,
+  EnemyBalanceConfig,
+  sanitizeBalanceConfig,
+} from './balance';
 
 export type ZombieEntryPhase = 'approaching_window' | 'breaking_barricade' | 'climbing_in' | 'in_map';
-export type ZombieType = 'standard' | 'ember_hound' | 'heavy_subject' | 'stalker';
+export type ZombieType = 'standard' | 'ember_hound' | 'armored_unit' | 'agile_subject';
 
 export const ZOMBIE_RADIUS = 0.40;
 export const PLAYER_RADIUS = 0.42;
@@ -44,12 +65,13 @@ export interface Zombie {
   tail: THREE.Object3D | null;
   houndLight: THREE.PointLight | null;
   flameParticles: HoundFlameParticle[];
+  lungeWindupTimer: number;
   lungeTimer: number;
   lungeDuration: number;
   lungeHitApplied: boolean;
   lungeDirX: number;
   lungeDirZ: number;
-  // Special enemy ability timers (Heavy charge/slam, Stalker weave/lunge)
+  // Special enemy ability timers (Armored Unit charge/slam, Agile Subject weave/lunge)
   chargeTimer: number;
   chargeCooldown: number;
   slamWindupTimer: number;
@@ -58,6 +80,16 @@ export interface Zombie {
   headHitbox: THREE.Mesh;
   bodyHitbox: THREE.Mesh;
   legsHitbox: THREE.Mesh | null;
+  weakPointHitbox: THREE.Mesh | null;
+  // Separate armor pool & breakable armor visuals (Armored Containment Unit)
+  armor: number;
+  maxArmor: number;
+  armorBroken: boolean;
+  armorPlates: THREE.Object3D[];
+  armorPlateMats: THREE.MeshStandardMaterial[];
+  armorStage: number; // 0 = intact, 1 = <75%, 2 = <50%, 3 = <25%, 4 = broken
+  weakPointGlowMat: THREE.MeshStandardMaterial | null;
+  armorFlashTimer: number;
   hp: number;
   maxHp: number;
   knifeHitsTaken: number;
@@ -77,11 +109,15 @@ export interface Zombie {
   yaw: number;
   flankSign: number;
   stuckTimer: number;
+  totalStuckSeconds: number;
+  entryStuckTimer: number;
   lastCheckX: number;
   lastCheckZ: number;
   unstuckTimer: number;
   unstuckDirX: number;
   unstuckDirZ: number;
+  recoveryPath: Array<[number, number]>;
+  recoveryWaypointIdx: number;
   // Independent wandering navigation state
   wanderPath: Array<[number, number]>;
   wanderWaypointIdx: number;
@@ -93,6 +129,8 @@ export interface Zombie {
   isFrozen: boolean;
   chillAura: THREE.Mesh | null;
   freezeShell: THREE.Mesh | null;
+  // Per-instance disposable GPU resources (freed on death/clearAll)
+  disposableResources: Array<THREE.BufferGeometry | THREE.Material>;
 }
 
 export interface ExplosiveHitResult {
@@ -100,6 +138,7 @@ export interface ExplosiveHitResult {
   damage: number;
   killed: boolean;
   becameCrawler: boolean;
+  armorBrokenNow?: boolean;
   pos: THREE.Vector3;
 }
 
@@ -107,8 +146,11 @@ export class ZombieManager {
   public zombies: Zombie[] = [];
   public aiPaused = false;
   public debugHitboxes = false;
+  public balanceConfig: EnemyBalanceConfig = createDefaultBalanceConfig();
   public onZombieStuck?: (zombieId: number, x: number, z: number) => void;
-  public onHeavySlam?: (x: number, z: number, radius: number) => void;
+  public onArmoredSlam?: (x: number, z: number, radius: number) => void;
+  public onArmorBroken?: (x: number, y: number, z: number) => void;
+  public onArmorDamaged?: (x: number, y: number, z: number) => void;
   private nextId = 1;
   private scene: THREE.Scene;
   private template: THREE.Group | null;
@@ -128,15 +170,17 @@ export class ZombieManager {
   private hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
   private debugHeadMat = new THREE.MeshBasicMaterial({ color: 0xff3333, wireframe: true });
   private debugBodyMat = new THREE.MeshBasicMaterial({ color: 0xffcc22, wireframe: true });
+  private debugWeakPointMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, wireframe: true });
   private headHitboxGeo = new THREE.SphereGeometry(0.185, 10, 8);
   private bodyHitboxGeo = new THREE.BoxGeometry(0.50, 0.62, 0.34);
   private legsHitboxGeo = new THREE.BoxGeometry(0.42, 0.78, 0.30);
-  private heavyHeadHitboxGeo = new THREE.SphereGeometry(0.28, 10, 8);
-  private heavyBodyHitboxGeo = new THREE.BoxGeometry(0.92, 0.96, 0.64);
-  private heavyLegsHitboxGeo = new THREE.BoxGeometry(0.76, 1.02, 0.50);
-  private stalkerHeadHitboxGeo = new THREE.SphereGeometry(0.20, 10, 8);
-  private stalkerBodyHitboxGeo = new THREE.BoxGeometry(0.44, 0.64, 0.34);
-  private stalkerLegsHitboxGeo = new THREE.BoxGeometry(0.38, 0.84, 0.30);
+  private armoredHeadHitboxGeo = new THREE.SphereGeometry(0.28, 10, 8);
+  private armoredWeakPointGeo = new THREE.SphereGeometry(0.24, 10, 8);
+  private armoredBodyHitboxGeo = new THREE.BoxGeometry(0.92, 0.96, 0.64);
+  private armoredLegsHitboxGeo = new THREE.BoxGeometry(0.76, 1.02, 0.50);
+  private agileHeadHitboxGeo = new THREE.SphereGeometry(0.20, 10, 8);
+  private agileBodyHitboxGeo = new THREE.BoxGeometry(0.44, 0.62, 0.34);
+  private agileLegsHitboxGeo = new THREE.BoxGeometry(0.38, 0.82, 0.30);
   private houndHeadHitboxGeo = new THREE.SphereGeometry(0.22, 10, 8);
   private houndBodyHitboxGeo = new THREE.BoxGeometry(0.46, 0.44, 0.90);
   private flameGeo = new THREE.OctahedronGeometry(0.065, 0);
@@ -174,97 +218,143 @@ export class ZombieManager {
     this.sound = sound;
   }
 
+  public getBalanceConfig(): EnemyBalanceConfig {
+    return cloneBalanceConfig(this.balanceConfig);
+  }
+
+  public setBalanceConfig(
+    partial: Parameters<typeof sanitizeBalanceConfig>[1],
+    currentRound = 1,
+    specialRoundIndex = 1,
+    applyToActive = true
+  ): EnemyBalanceConfig {
+    this.balanceConfig = sanitizeBalanceConfig(this.balanceConfig, partial);
+    if (applyToActive) {
+      this.applyLiveBalanceToActive(currentRound, specialRoundIndex);
+    }
+    return this.getBalanceConfig();
+  }
+
+  public resetBalanceConfig(currentRound = 1, specialRoundIndex = 1): EnemyBalanceConfig {
+    this.balanceConfig = createDefaultBalanceConfig();
+    this.applyLiveBalanceToActive(currentRound, specialRoundIndex);
+    return this.getBalanceConfig();
+  }
+
+  public applyLiveBalanceToActive(round: number, specialRoundIndex: number): void {
+    for (let i = 0; i < this.zombies.length; i++) {
+      const z = this.zombies[i];
+      if (z.aiState === 'DEAD') continue;
+      if (z.type === 'ember_hound') {
+        z.speed = this.getEmberHoundSpeed(specialRoundIndex);
+        z.attackDamage = computeEnemyAttackDamage('ember_hound', specialRoundIndex, this.balanceConfig);
+      } else if (z.type === 'armored_unit') {
+        z.speed = this.getArmoredUnitSpeed(round);
+        z.attackDamage = computeEnemyAttackDamage('armored_unit', specialRoundIndex, this.balanceConfig);
+      } else if (z.type === 'agile_subject') {
+        z.speed = this.getAgileSubjectSpeed(round);
+        z.attackDamage = computeEnemyAttackDamage('agile_subject', specialRoundIndex, this.balanceConfig);
+      } else if (z.isCrawler) {
+        z.speed = this.getSpeedForMovementType('crawler', round);
+        z.attackDamage = computeEnemyAttackDamage('crawler', specialRoundIndex, this.balanceConfig);
+      } else if (z.movementType === 'sprinter') {
+        z.speed = this.getSpeedForMovementType('sprinter', round);
+        z.attackDamage = computeEnemyAttackDamage('sprinter', specialRoundIndex, this.balanceConfig);
+      } else {
+        z.speed = this.getSpeedForMovementType('normal', round);
+        z.attackDamage = computeEnemyAttackDamage('standard', specialRoundIndex, this.balanceConfig);
+      }
+    }
+  }
+
+  public getActiveSprinterCount(): number {
+    let count = 0;
+    for (let i = 0; i < this.zombies.length; i++) {
+      const z = this.zombies[i];
+      if (z.aiState !== 'DEAD' && z.type === 'standard' && z.movementType === 'sprinter' && !z.isCrawler) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   /**
-   * Ember Hound health progression across special rounds:
-   * - Special Round 1 (e.g. R5): 180 HP
-   * - Special Round 2 (e.g. R9-10): 380 HP
-   * - Special Round 3 (e.g. R14-15): 680 HP
-   * - Special Round 4+: 680 * 1.28^(idx - 3)
+   * Ember Hound health progression across special rounds (via centralized balance module).
    */
   public getEmberHoundHealth(specialRoundIndex: number): number {
-    const idx = Math.max(1, Math.floor(specialRoundIndex));
-    if (idx === 1) return 180;
-    if (idx === 2) return 380;
-    if (idx === 3) return 680;
-    return Math.round(680 * Math.pow(1.28, idx - 3));
+    return computeEmberHoundHealth(specialRoundIndex, this.balanceConfig);
   }
 
   /**
    * Ember Hounds move significantly faster than normal zombies and sprinters,
-   * while remaining slightly below player sprint speed (7.2 m/s) for fair kiting.
+   * while remaining comfortably below player sprint speed (7.2 m/s) for fair kiting.
    */
   public getEmberHoundSpeed(specialRoundIndex: number): number {
-    const idx = Math.max(1, Math.floor(specialRoundIndex));
-    const base = Math.min(6.35, 5.25 + (idx - 1) * 0.25);
-    return base * (0.95 + Math.random() * 0.10);
+    const base = computeEmberHoundSpeedBase(specialRoundIndex, this.balanceConfig);
+    return base * (0.96 + Math.random() * 0.08);
   }
 
   /**
-   * Classic round-based survival zombie health progression:
-   * - Rounds 1–9: 150 + (round - 1) * 100 (150, 250, ..., 950)
-   * - Round 10+: 950 * 1.10^(round - 9) (1045 at R10, 1683 at R15, 2710 at R20, 4365 at R25)
+   * Classic round-based survival zombie health progression (via centralized balance module).
    */
   public getRoundHealth(round: number): number {
-    if (round <= 1) return 150;
-    if (round <= 9) return Math.round(150 + (round - 1) * 100);
-    return Math.round(950 * Math.pow(1.10, round - 9));
+    return computeStandardHealth(round, this.balanceConfig);
   }
 
   /**
    * Classic round-based spawn distribution:
-   * Early rounds are overwhelmingly Normal walkers; Sprinters appear rarely at first
-   * and gradually increase in frequency while keeping Normal zombies the majority.
+   * R1 is pure standard walkers; Sprinters appear gradually from R2+ and are capped
+   * simultaneously so players are never overwhelmed by large groups of sprinters.
    */
   public rollMovementTypeForRound(round: number): 'normal' | 'sprinter' {
-    let sprinterChance: number;
-    if (round <= 1) {
-      sprinterChance = 0.08;
-    } else if (round === 2) {
-      sprinterChance = 0.14;
-    } else if (round === 3) {
-      sprinterChance = 0.20;
-    } else {
-      sprinterChance = Math.min(0.42, 0.20 + (round - 3) * 0.055);
+    const maxSprinters = computeMaxSimultaneousSprinters(round, this.balanceConfig);
+    if (maxSprinters <= 0 || this.getActiveSprinterCount() >= maxSprinters) {
+      return 'normal';
     }
+    const sprinterChance = computeSprinterChance(round, this.balanceConfig);
     return Math.random() < sprinterChance ? 'sprinter' : 'normal';
   }
 
   /**
-   * Slower, deliberate classic survival movement speeds:
-   * - Normal: moderate walk that scales gradually across rounds, capped at a fair brisk walk.
-   * - Sprinter: distinctly faster threatening run, balanced below player sprint speed.
-   * - Crawler: slow ground-level drag speed regardless of round.
+   * Movement speeds (via centralized balance module):
+   * - Normal: approachable early walk scaling smoothly to a brisk walk.
+   * - Sprinter: distinctly faster threatening run, synced to stride animation & capped fairly.
+   * - Crawler: permanently slow ground-level drag speed regardless of round.
    */
   public getSpeedForMovementType(movementType: ZombieMovementType, round: number): number {
     if (movementType === 'crawler') {
-      return 0.68 + Math.random() * 0.16; // 0.68 - 0.84 m/s (always slow)
+      const base = computeCrawlerSpeedBase(this.balanceConfig);
+      return base * (0.90 + Math.random() * 0.20);
     }
     if (movementType === 'sprinter') {
-      const base = Math.min(3.85, 2.70 + (round - 1) * 0.13);
-      return base * (0.94 + Math.random() * 0.12);
+      const base = computeSprinterSpeedBase(round, this.balanceConfig);
+      return base * (0.95 + Math.random() * 0.10);
     }
-    // Normal walker
-    const base = Math.min(2.35, 1.18 + (round - 1) * 0.13);
-    return base * (0.90 + Math.random() * 0.20);
+    const base = computeStandardSpeedBase(round, this.balanceConfig);
+    return base * (0.92 + Math.random() * 0.16);
   }
 
-  private createZombieModel(id: number, movementType: ZombieMovementType): THREE.Group {
+  private createZombieModel(
+    id: number,
+    movementType: ZombieMovementType,
+    disposable: Array<THREE.BufferGeometry | THREE.Material>
+  ): THREE.Group {
     let model: THREE.Group;
     if (this.template) {
       model = this.template.clone(true);
     } else {
       model = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(0.5, 1.0, 0.35),
-        new THREE.MeshStandardMaterial({ color: 0x3a4a3a, roughness: 0.9 })
-      );
+      const bodyGeo = new THREE.BoxGeometry(0.5, 1.0, 0.35);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3a4a3a, roughness: 0.9 });
+      disposable.push(bodyGeo, bodyMat);
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
       body.name = 'Torso';
       body.position.y = 0.88;
       model.add(body);
-      const head = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 0.3, 0.28),
-        new THREE.MeshStandardMaterial({ color: 0x566452, roughness: 0.85 })
-      );
+      const headGeo = new THREE.BoxGeometry(0.28, 0.3, 0.28);
+      const headMat = new THREE.MeshStandardMaterial({ color: 0x566452, roughness: 0.85 });
+      disposable.push(headGeo, headMat);
+      const head = new THREE.Mesh(headGeo, headMat);
       head.name = 'Head';
       head.position.y = 0.57;
       body.add(head);
@@ -280,6 +370,7 @@ export class ZombieManager {
               const c = m.clone() as THREE.MeshStandardMaterial;
               c.emissive.setHex(0xff9911);
               c.emissiveIntensity = 6.5;
+              disposable.push(c);
               return c;
             }
             return m;
@@ -318,7 +409,8 @@ export class ZombieManager {
         ? 'normal'
         : forcedMovementType ?? this.rollMovementTypeForRound(round);
 
-    const model = this.createZombieModel(id, initialMoveType);
+    const disposableResources: Array<THREE.BufferGeometry | THREE.Material> = [];
+    const model = this.createZombieModel(id, initialMoveType, disposableResources);
 
     root.add(model);
     root.position.set(win.spawnX, 0, win.spawnZ);
@@ -360,7 +452,15 @@ export class ZombieManager {
     legsHitbox.position.set(0, 0.39, 0);
     root.add(legsHitbox);
 
-    const maxHp = this.getRoundHealth(round);
+    const maxHp =
+      initialMoveType === 'sprinter'
+        ? computeSprinterHealth(round, this.balanceConfig)
+        : this.getRoundHealth(round);
+    const attackDamage = computeEnemyAttackDamage(
+      initialMoveType === 'sprinter' ? 'sprinter' : 'standard',
+      1,
+      this.balanceConfig
+    );
 
     const z: Zombie = {
       id,
@@ -384,15 +484,25 @@ export class ZombieManager {
       tail: null,
       houndLight: null,
       flameParticles: [],
+      lungeWindupTimer: 0,
       lungeTimer: 0,
       lungeDuration: 0.42,
       lungeHitApplied: false,
       lungeDirX: 0,
       lungeDirZ: 0,
-      attackDamage: 35,
+      attackDamage,
       headHitbox,
       bodyHitbox,
       legsHitbox,
+      weakPointHitbox: null,
+      armor: 0,
+      maxArmor: 0,
+      armorBroken: true,
+      armorPlates: [],
+      armorPlateMats: [],
+      armorStage: 4,
+      weakPointGlowMat: null,
+      armorFlashTimer: 0,
       hp: maxHp,
       maxHp,
       knifeHitsTaken: 0,
@@ -400,7 +510,7 @@ export class ZombieManager {
       speed: this.getSpeedForMovementType(initialMoveType, round),
       window: win,
       walkPhase: Math.random() * Math.PI * 2,
-      attackCooldown: 0.3,
+      attackCooldown: 0.35,
       attackAnim: 0,
       breakTimer: 0.9,
       staggerTimer: 0,
@@ -412,11 +522,15 @@ export class ZombieManager {
       yaw,
       flankSign: id % 2 === 0 ? 1 : -1,
       stuckTimer: 0,
+      totalStuckSeconds: 0,
+      entryStuckTimer: 0,
       lastCheckX: win.spawnX,
       lastCheckZ: win.spawnZ,
       unstuckTimer: 0,
       unstuckDirX: 0,
       unstuckDirZ: 0,
+      recoveryPath: [],
+      recoveryWaypointIdx: 0,
       wanderPath: [],
       wanderWaypointIdx: 0,
       wanderDest: null,
@@ -430,6 +544,7 @@ export class ZombieManager {
       chargeCooldown: 0,
       slamWindupTimer: 0,
       flankFlipTimer: 0,
+      disposableResources,
     };
 
     if (this.debugHitboxes) {
@@ -447,23 +562,25 @@ export class ZombieManager {
     return z;
   }
 
-  private createEmberHoundModel(id: number): THREE.Group {
+  private createEmberHoundModel(
+    id: number,
+    disposable: Array<THREE.BufferGeometry | THREE.Material>
+  ): THREE.Group {
     let model: THREE.Group;
     if (this.houndTemplate) {
       model = this.houndTemplate.clone(true);
     } else {
       model = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.34, 0.84),
-        new THREE.MeshStandardMaterial({ color: 0x1a1515, roughness: 0.88 })
-      );
+      const bodyGeo = new THREE.BoxGeometry(0.36, 0.34, 0.84);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1a1515, roughness: 0.88 });
+      const headGeo = new THREE.BoxGeometry(0.22, 0.22, 0.36);
+      const headMat = new THREE.MeshStandardMaterial({ color: 0x181313, roughness: 0.85, emissive: 0x551804, emissiveIntensity: 0.5 });
+      disposable.push(bodyGeo, bodyMat, headGeo, headMat);
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
       body.name = 'Torso';
       body.position.y = 0.56;
       model.add(body);
-      const head = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.22, 0.36),
-        new THREE.MeshStandardMaterial({ color: 0x181313, roughness: 0.85, emissive: 0x551804, emissiveIntensity: 0.5 })
-      );
+      const head = new THREE.Mesh(headGeo, headMat);
       head.name = 'Head';
       head.position.set(0, 0.12, 0.44);
       body.add(head);
@@ -493,7 +610,8 @@ export class ZombieManager {
   ): Zombie {
     const root = new THREE.Group();
     const id = this.nextId++;
-    const model = this.createEmberHoundModel(id);
+    const disposableResources: Array<THREE.BufferGeometry | THREE.Material> = [];
+    const model = this.createEmberHoundModel(id, disposableResources);
 
     root.add(model);
     root.position.set(x, 0, zPos);
@@ -563,7 +681,7 @@ export class ZombieManager {
 
     const maxHp = this.getEmberHoundHealth(specialRoundIndex);
     const speed = this.getEmberHoundSpeed(specialRoundIndex);
-    const attackDamage = Math.min(40, 28 + Math.max(0, specialRoundIndex - 1) * 4);
+    const attackDamage = computeEnemyAttackDamage('ember_hound', specialRoundIndex, this.balanceConfig);
 
     const z: Zombie = {
       id,
@@ -587,6 +705,7 @@ export class ZombieManager {
       tail: model.getObjectByName('Tail') || null,
       houndLight,
       flameParticles,
+      lungeWindupTimer: 0,
       lungeTimer: 0,
       lungeDuration: 0.42,
       lungeHitApplied: false,
@@ -600,6 +719,15 @@ export class ZombieManager {
       headHitbox,
       bodyHitbox,
       legsHitbox: null,
+      weakPointHitbox: null,
+      armor: 0,
+      maxArmor: 0,
+      armorBroken: true,
+      armorPlates: [],
+      armorPlateMats: [],
+      armorStage: 4,
+      weakPointGlowMat: null,
+      armorFlashTimer: 0,
       hp: maxHp,
       maxHp,
       knifeHitsTaken: 0,
@@ -607,7 +735,7 @@ export class ZombieManager {
       speed,
       window: null,
       walkPhase: Math.random() * Math.PI * 2,
-      attackCooldown: 0.45,
+      attackCooldown: 0.48,
       attackAnim: 0,
       breakTimer: 0,
       staggerTimer: 0,
@@ -619,11 +747,15 @@ export class ZombieManager {
       yaw,
       flankSign: id % 2 === 0 ? 1 : -1,
       stuckTimer: 0,
+      totalStuckSeconds: 0,
+      entryStuckTimer: 0,
       lastCheckX: x,
       lastCheckZ: zPos,
       unstuckTimer: 0,
       unstuckDirX: 0,
       unstuckDirZ: 0,
+      recoveryPath: [],
+      recoveryWaypointIdx: 0,
       wanderPath: [],
       wanderWaypointIdx: 0,
       wanderDest: null,
@@ -633,6 +765,7 @@ export class ZombieManager {
       isFrozen: false,
       chillAura: null,
       freezeShell: null,
+      disposableResources,
     };
 
     if (this.debugHitboxes) {
@@ -666,99 +799,174 @@ export class ZombieManager {
   }
 
   // =========================================================================
-  // SPECIAL ENEMY 1: HEAVY CONTAINMENT SUBJECT
-  // Large, heavily armored brute with high HP, slower movement, seismic slam & charge
+  // SPECIAL ENEMY 1: ARMORED CONTAINMENT UNIT
+  // Slow, imposing heavy-duty unit with damaged containment armor plates,
+  // separate armor + health pool, glowing exposed visor & chest core weak points,
+  // progressive armor damage shedding, and visual armor break when armor depletes.
   // =========================================================================
-  public getHeavySubjectHealth(round: number): number {
-    return Math.round(this.getRoundHealth(round) * 4.5 + 450);
+  public getArmoredUnitHealth(round: number): number {
+    return computeArmoredHealth(round, this.balanceConfig);
   }
 
-  public getHeavySubjectSpeed(round: number): number {
-    return Math.min(2.05, 1.48 + Math.max(0, round - 1) * 0.05);
+  public getArmoredUnitArmor(round: number): number {
+    return computeArmoredArmor(round, this.balanceConfig);
   }
 
-  private createHeavySubjectModel(id: number): THREE.Group {
+  public getArmoredUnitSpeed(round: number): number {
+    return computeArmoredSpeedBase(round, this.balanceConfig);
+  }
+
+  private createArmoredUnitModel(
+    id: number,
+    disposable: Array<THREE.BufferGeometry | THREE.Material>
+  ): {
+    model: THREE.Group;
+    armorPlates: THREE.Object3D[];
+    armorPlateMats: THREE.MeshStandardMaterial[];
+    weakPointGlowMat: THREE.MeshStandardMaterial;
+  } {
     const model = new THREE.Group();
-    const armorMat = new THREE.MeshStandardMaterial({ color: 0x2c323b, roughness: 0.42, metalness: 0.78 });
-    const hazardMat = new THREE.MeshStandardMaterial({ color: 0x7a4c1d, roughness: 0.52, metalness: 0.55 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0x454d44, roughness: 0.85, metalness: 0.08 });
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: 0xff5a1a,
-      emissive: 0xff3b0a,
-      emissiveIntensity: 3.4,
-      roughness: 0.2,
-    });
-    const coreMat = new THREE.MeshStandardMaterial({
-      color: 0xff9a22,
-      emissive: 0xff6600,
-      emissiveIntensity: 2.6,
-      roughness: 0.25,
-    });
+    const armorPlates: THREE.Object3D[] = [];
 
-    // Articulated Heavy Torso (y = 1.25)
+    const underChassisMat = new THREE.MeshStandardMaterial({ color: 0x3b423c, roughness: 0.82, metalness: 0.24 });
+    const armorMat = new THREE.MeshStandardMaterial({ color: 0x2a313b, roughness: 0.38, metalness: 0.80 });
+    const damagedPlateMat = new THREE.MeshStandardMaterial({ color: 0x6e4720, roughness: 0.50, metalness: 0.58 });
+    const visorMat = new THREE.MeshStandardMaterial({
+      color: 0xff6a1a,
+      emissive: 0xff420a,
+      emissiveIntensity: 3.8,
+      roughness: 0.18,
+    });
+    const weakPointGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x54f2ff,
+      emissive: 0x18d4ff,
+      emissiveIntensity: 3.4,
+      roughness: 0.16,
+      metalness: 0.2,
+    });
+    disposable.push(underChassisMat, armorMat, damagedPlateMat, visorMat, weakPointGlowMat);
+    const armorPlateMats = [armorMat, damagedPlateMat];
+
+    const addGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      disposable.push(g);
+      return g;
+    };
+
+    // Articulated Heavy Torso (y = 1.24)
     const torso = new THREE.Group();
     torso.name = 'Torso';
-    torso.position.set(0, 1.25, 0);
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.92, 0.58), armorMat);
-    chest.position.y = 0.22;
-    chest.castShadow = true;
-    torso.add(chest);
-    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.52, 0.64), hazardMat);
-    chestPlate.position.set(0, 0.30, 0.04);
-    torso.add(chestPlate);
+    torso.position.set(0, 1.24, 0);
+
+    // Inner containment body (stays visible after armor breaks)
+    const innerChest = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.76, 0.88, 0.50)), underChassisMat);
+    innerChest.position.y = 0.22;
+    innerChest.castShadow = true;
+    torso.add(innerChest);
+
+    // Glowing vulnerable Chest Containment Core (always visible through armor breach, fully exposed on break)
+    const coreRing = new THREE.Mesh(addGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12)), armorMat);
+    coreRing.rotation.x = Math.PI / 2;
+    coreRing.position.set(0, 0.30, 0.26);
+    torso.add(coreRing);
+
+    const chestCore = new THREE.Mesh(addGeo(new THREE.SphereGeometry(0.145, 12, 10)), weakPointGlowMat);
+    chestCore.name = 'ChestCoreWeakPoint';
+    chestCore.position.set(0, 0.30, 0.30);
+    torso.add(chestCore);
+
+    // Removable Damaged Containment Armor Plates (shed progressively as armor depletes)
+    const chestPlateL = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.32, 0.64, 0.14)), damagedPlateMat);
+    chestPlateL.position.set(-0.27, 0.28, 0.29);
+    chestPlateL.rotation.z = 0.05;
+    torso.add(chestPlateL);
+    armorPlates.push(chestPlateL);
+
+    const chestPlateR = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.32, 0.56, 0.14)), armorMat);
+    chestPlateR.position.set(0.27, 0.25, 0.29);
+    chestPlateR.rotation.z = -0.07; // visibly damaged/canted plate
+    torso.add(chestPlateR);
+    armorPlates.push(chestPlateR);
+
+    const bellyPlate = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.78, 0.24, 0.60)), armorMat);
+    bellyPlate.position.set(0, -0.08, 0.02);
+    torso.add(bellyPlate);
+    armorPlates.push(bellyPlate);
+
     // Reinforced shoulder pauldrons
-    const pauldronL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.42), armorMat);
-    pauldronL.position.set(-0.56, 0.54, 0);
-    const pauldronR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.42), armorMat);
-    pauldronR.position.set(0.56, 0.54, 0);
+    const pauldronGeo = addGeo(new THREE.BoxGeometry(0.34, 0.34, 0.46));
+    const pauldronL = new THREE.Mesh(pauldronGeo, armorMat);
+    pauldronL.position.set(-0.55, 0.54, 0);
+    pauldronL.rotation.z = 0.12;
+    const pauldronR = new THREE.Mesh(pauldronGeo, damagedPlateMat);
+    pauldronR.position.set(0.55, 0.54, 0);
+    pauldronR.rotation.z = -0.14;
     torso.add(pauldronL, pauldronR);
+    armorPlates.push(pauldronL, pauldronR);
+
     // Pressurized containment reactor canister on back
-    const pack = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.62, 10), coreMat);
-    pack.position.set(0, 0.30, -0.36);
+    const pack = new THREE.Mesh(addGeo(new THREE.CylinderGeometry(0.17, 0.17, 0.60, 10)), weakPointGlowMat);
+    pack.position.set(0, 0.30, -0.34);
     torso.add(pack);
     model.add(torso);
 
-    // Armored Containment Helmet / Head
+    // Containment Helmet / Exposed Cracked Visor Head
     const head = new THREE.Group();
     head.name = 'Head';
     head.position.set(0, 0.72, 0.06);
-    const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.44, 0.42), armorMat);
-    helmet.position.y = 0.20;
-    helmet.castShadow = true;
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.08), visorMat);
-    visor.position.set(0, 0.22, 0.20);
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.14, 10), hazardMat);
+    const skull = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.38, 0.40, 0.38)), underChassisMat);
+    skull.position.y = 0.20;
+    skull.castShadow = true;
+    const visor = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.32, 0.11, 0.10)), visorMat);
+    visor.position.set(0, 0.22, 0.19);
+    const helmetShell = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.45, 0.24, 0.45)), armorMat);
+    helmetShell.position.set(0, 0.33, 0);
+    helmetShell.castShadow = true;
+    armorPlates.push(helmetShell);
+    const collar = new THREE.Mesh(addGeo(new THREE.CylinderGeometry(0.24, 0.29, 0.14, 10)), damagedPlateMat);
     collar.position.y = 0.02;
-    head.add(helmet, visor, collar);
+    head.add(skull, visor, helmetShell, collar);
     torso.add(head);
 
-    // Heavy Armored Arms & Gauntlets
+    // Heavy Armored Arms & Gauntlets (shared geos per unit)
+    const armUpperGeo = addGeo(new THREE.BoxGeometry(0.24, 0.46, 0.24));
+    const armForeGeo = addGeo(new THREE.BoxGeometry(0.26, 0.44, 0.26));
+    const vambraceGeo = addGeo(new THREE.BoxGeometry(0.34, 0.40, 0.34));
+    const knuckleGeo = addGeo(new THREE.BoxGeometry(0.30, 0.10, 0.30));
     const makeArm = (name: string, x: number) => {
       const arm = new THREE.Group();
       arm.name = name;
-      arm.position.set(x, 0.50, 0);
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.46, 0.26), skinMat);
+      arm.position.set(x, 0.48, 0);
+      const upper = new THREE.Mesh(armUpperGeo, underChassisMat);
       upper.position.y = -0.20;
-      const gauntlet = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.46, 0.32), armorMat);
-      gauntlet.position.y = -0.58;
-      const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.10, 0.34), coreMat);
+      const forearm = new THREE.Mesh(armForeGeo, underChassisMat);
+      forearm.position.y = -0.58;
+      const vambrace = new THREE.Mesh(vambraceGeo, armorMat);
+      vambrace.position.y = -0.56;
+      armorPlates.push(vambrace);
+      const knuckle = new THREE.Mesh(knuckleGeo, visorMat);
       knuckle.position.y = -0.78;
-      arm.add(upper, gauntlet, knuckle);
+      arm.add(upper, forearm, vambrace, knuckle);
       torso.add(arm);
     };
-    makeArm('LeftArm', -0.58);
-    makeArm('RightArm', 0.58);
+    makeArm('LeftArm', -0.56);
+    makeArm('RightArm', 0.56);
 
     // Heavy Armored Legs
+    const thighGeo = addGeo(new THREE.BoxGeometry(0.28, 0.54, 0.30));
+    const shinGeo = addGeo(new THREE.BoxGeometry(0.30, 0.52, 0.32));
+    const greaveGeo = addGeo(new THREE.BoxGeometry(0.36, 0.44, 0.38));
     const makeLeg = (name: string, x: number) => {
       const leg = new THREE.Group();
       leg.name = name;
-      leg.position.set(x, 1.05, 0);
-      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.54, 0.32), armorMat);
+      leg.position.set(x, 1.04, 0);
+      const thigh = new THREE.Mesh(thighGeo, underChassisMat);
       thigh.position.y = -0.26;
-      const shin = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.54, 0.36), hazardMat);
-      shin.position.y = -0.78;
-      leg.add(thigh, shin);
+      const shin = new THREE.Mesh(shinGeo, underChassisMat);
+      shin.position.y = -0.76;
+      const greave = new THREE.Mesh(greaveGeo, damagedPlateMat);
+      greave.position.y = -0.74;
+      armorPlates.push(greave);
+      leg.add(thigh, shin, greave);
       model.add(leg);
     };
     makeLeg('LeftLeg', -0.24);
@@ -771,10 +979,10 @@ export class ZombieManager {
       for (const child of obj.children) tagRecursive(child, headFlag);
     };
     tagRecursive(model, false);
-    return model;
+    return { model, armorPlates, armorPlateMats, weakPointGlowMat };
   }
 
-  public spawnHeavySubjectAt(
+  public spawnArmoredUnitAt(
     x: number,
     zPos: number,
     yaw: number,
@@ -783,24 +991,25 @@ export class ZombieManager {
   ): Zombie {
     const root = new THREE.Group();
     const id = this.nextId++;
-    const model = this.createHeavySubjectModel(id);
+    const disposableResources: Array<THREE.BufferGeometry | THREE.Material> = [];
+    const { model, armorPlates, armorPlateMats, weakPointGlowMat } = this.createArmoredUnitModel(id, disposableResources);
     root.add(model);
     root.position.set(x, 0, zPos);
     root.rotation.y = yaw;
     this.scene.add(root);
 
     const torso = model.getObjectByName('Torso') || null;
-    const torsoBaseY = torso ? torso.position.y : 1.25;
+    const torsoBaseY = torso ? torso.position.y : 1.24;
     const head = model.getObjectByName('Head') || null;
 
-    const glowLight = new THREE.PointLight(0xff5518, 4.5, 7.5, 1.7);
-    glowLight.position.set(0, 1.85, 0.15);
+    const glowLight = new THREE.PointLight(0x38d8ff, 4.0, 7.2, 1.7);
+    glowLight.position.set(0, 1.65, 0.35);
     root.add(glowLight);
 
-    // Properly scaled Head / Body / Legs hitboxes for accurate headshots & penetration
-    const headHitbox = new THREE.Mesh(this.heavyHeadHitboxGeo, this.hitboxMat);
+    // Vulnerable Head / Exposed Visor Hitbox (bypasses armor, headshot bonus)
+    const headHitbox = new THREE.Mesh(this.armoredHeadHitboxGeo, this.hitboxMat);
     headHitbox.name = 'HeadHitbox';
-    headHitbox.userData = { zombieId: id, isHead: true, hitZone: 'head' };
+    headHitbox.userData = { zombieId: id, isHead: true, isWeakPoint: true, hitZone: 'head' };
     if (head) {
       headHitbox.position.set(0, 0.22, 0.04);
       head.add(headHitbox);
@@ -809,9 +1018,22 @@ export class ZombieManager {
       root.add(headHitbox);
     }
 
-    const bodyHitbox = new THREE.Mesh(this.heavyBodyHitboxGeo, this.hitboxMat);
+    // Vulnerable Chest Containment Core Weak Point Hitbox (sits in front of chest so frontal aim hits core first)
+    const weakPointHitbox = new THREE.Mesh(this.armoredWeakPointGeo, this.hitboxMat);
+    weakPointHitbox.name = 'WeakPointHitbox';
+    weakPointHitbox.userData = { zombieId: id, isHead: false, isWeakPoint: true, hitZone: 'weakpoint' };
+    if (torso) {
+      weakPointHitbox.position.set(0, 0.30, 0.34);
+      torso.add(weakPointHitbox);
+    } else {
+      weakPointHitbox.position.set(0, 1.54, 0.34);
+      root.add(weakPointHitbox);
+    }
+
+    // Armored Torso & Legs Hitboxes (mitigate damage while armor > 0)
+    const bodyHitbox = new THREE.Mesh(this.armoredBodyHitboxGeo, this.hitboxMat);
     bodyHitbox.name = 'BodyHitbox';
-    bodyHitbox.userData = { zombieId: id, isHead: false, hitZone: 'body' };
+    bodyHitbox.userData = { zombieId: id, isHead: false, isWeakPoint: false, hitZone: 'body' };
     if (torso) {
       bodyHitbox.position.set(0, 0.24, 0);
       torso.add(bodyHitbox);
@@ -820,16 +1042,18 @@ export class ZombieManager {
       root.add(bodyHitbox);
     }
 
-    const legsHitbox = new THREE.Mesh(this.heavyLegsHitboxGeo, this.hitboxMat);
+    const legsHitbox = new THREE.Mesh(this.armoredLegsHitboxGeo, this.hitboxMat);
     legsHitbox.name = 'LegsHitbox';
-    legsHitbox.userData = { zombieId: id, isHead: false, hitZone: 'body' };
+    legsHitbox.userData = { zombieId: id, isHead: false, isWeakPoint: false, hitZone: 'body' };
     legsHitbox.position.set(0, 0.52, 0);
     root.add(legsHitbox);
 
-    const maxHp = this.getHeavySubjectHealth(round);
+    const maxHp = this.getArmoredUnitHealth(round);
+    const maxArmor = this.getArmoredUnitArmor(round);
+    const attackDamage = computeEnemyAttackDamage('armored_unit', 1, this.balanceConfig);
     const z: Zombie = {
       id,
-      type: 'heavy_subject',
+      type: 'armored_unit',
       questTag,
       movementType: 'normal',
       isCrawler: false,
@@ -850,27 +1074,37 @@ export class ZombieManager {
       tail: null,
       houndLight: glowLight,
       flameParticles: [],
+      lungeWindupTimer: 0,
       lungeTimer: 0,
       lungeDuration: 0.45,
       lungeHitApplied: false,
       lungeDirX: Math.sin(yaw),
       lungeDirZ: Math.cos(yaw),
       chargeTimer: 0,
-      chargeCooldown: 3.5,
+      chargeCooldown: 4.0,
       slamWindupTimer: 0,
       flankFlipTimer: 0,
-      attackDamage: 55,
+      attackDamage,
       headHitbox,
       bodyHitbox,
       legsHitbox,
+      weakPointHitbox,
+      armor: maxArmor,
+      maxArmor,
+      armorBroken: maxArmor <= 0,
+      armorPlates,
+      armorPlateMats,
+      armorStage: maxArmor <= 0 ? 4 : 0,
+      weakPointGlowMat,
+      armorFlashTimer: 0,
       hp: maxHp,
       maxHp,
       knifeHitsTaken: 0,
       nonMeleeDamageTaken: 0,
-      speed: this.getHeavySubjectSpeed(round),
+      speed: this.getArmoredUnitSpeed(round),
       window: null,
       walkPhase: Math.random() * Math.PI * 2,
-      attackCooldown: 0.6,
+      attackCooldown: 0.75,
       attackAnim: 0,
       breakTimer: 0,
       staggerTimer: 0,
@@ -882,11 +1116,15 @@ export class ZombieManager {
       yaw,
       flankSign: id % 2 === 0 ? 1 : -1,
       stuckTimer: 0,
+      totalStuckSeconds: 0,
+      entryStuckTimer: 0,
       lastCheckX: x,
       lastCheckZ: zPos,
       unstuckTimer: 0,
       unstuckDirX: 0,
       unstuckDirZ: 0,
+      recoveryPath: [],
+      recoveryWaypointIdx: 0,
       wanderPath: [],
       wanderWaypointIdx: 0,
       wanderDest: null,
@@ -896,12 +1134,14 @@ export class ZombieManager {
       isFrozen: false,
       chillAura: null,
       freezeShell: null,
+      disposableResources,
     };
 
     if (this.debugHitboxes) {
       z.headHitbox.material = this.debugHeadMat;
       z.bodyHitbox.material = this.debugBodyMat;
       if (z.legsHitbox) z.legsHitbox.material = this.debugBodyMat;
+      if (z.weakPointHitbox) z.weakPointHitbox.material = this.debugWeakPointMat;
     }
 
     root.updateMatrixWorld(true);
@@ -910,87 +1150,117 @@ export class ZombieManager {
   }
 
   // =========================================================================
-  // SPECIAL ENEMY 2: EXPERIMENTAL STALKER
-  // Fast, agile bio-mutant pursuer with weaving flanks & predator lunge slash
+  // SPECIAL ENEMY 2: AGILE TEST SUBJECT (EXPERIMENTAL STALKER)
+  // Lean, hunched, fast lab specimen with experimental containment markings,
+  // weaving flank pursuit, readable pre-lunge crouch telegraph, and lunge slash.
   // =========================================================================
-  public getStalkerHealth(round: number): number {
-    return Math.round(this.getRoundHealth(round) * 1.35 + 80);
+  public getAgileSubjectHealth(round: number): number {
+    return computeAgileHealth(round, this.balanceConfig);
   }
 
-  public getStalkerSpeed(round: number): number {
-    return Math.min(5.45, 4.35 + Math.max(0, round - 1) * 0.14);
+  public getAgileSubjectSpeed(round: number): number {
+    return computeAgileSpeedBase(round, this.balanceConfig);
   }
 
-  private createStalkerModel(id: number): THREE.Group {
+  private createAgileSubjectModel(
+    id: number,
+    disposable: Array<THREE.BufferGeometry | THREE.Material>
+  ): THREE.Group {
     const model = new THREE.Group();
-    const fleshMat = new THREE.MeshStandardMaterial({ color: 0x221b2b, roughness: 0.62, metalness: 0.25 });
-    const spineMat = new THREE.MeshStandardMaterial({
-      color: 0x9b4dff,
-      emissive: 0x7b22ee,
-      emissiveIntensity: 2.2,
-      roughness: 0.22,
+    const fleshMat = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.65, metalness: 0.22 });
+    const harnessMat = new THREE.MeshStandardMaterial({ color: 0x1a1f26, roughness: 0.55, metalness: 0.45 });
+    const markingMat = new THREE.MeshStandardMaterial({
+      color: 0x3ef0d8,
+      emissive: 0x16c8b8,
+      emissiveIntensity: 2.6,
+      roughness: 0.20,
     });
     const eyeMat = new THREE.MeshStandardMaterial({
-      color: 0x44f8ff,
-      emissive: 0x22e8ff,
-      emissiveIntensity: 4.5,
+      color: 0xa6ff44,
+      emissive: 0x76e818,
+      emissiveIntensity: 4.4,
     });
-    const clawMat = new THREE.MeshStandardMaterial({ color: 0xc2b8d6, roughness: 0.3, metalness: 0.7 });
+    const clawMat = new THREE.MeshStandardMaterial({ color: 0xc8d2d8, roughness: 0.30, metalness: 0.72 });
+    disposable.push(fleshMat, harnessMat, markingMat, eyeMat, clawMat);
 
+    const addGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      disposable.push(g);
+      return g;
+    };
+
+    // Lean, hunched torso
     const torso = new THREE.Group();
     torso.name = 'Torso';
-    torso.position.set(0, 0.94, 0);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.64, 0.26), fleshMat);
+    torso.position.set(0, 0.90, 0);
+    const body = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.36, 0.62, 0.24)), fleshMat);
     body.position.y = 0.24;
     body.castShadow = true;
     torso.add(body);
-    // Bioluminescent dorsal spines
+    const strap = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.39, 0.12, 0.27)), harnessMat);
+    strap.position.set(0, 0.34, 0);
+    torso.add(strap);
+    const chestStripe = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.26, 0.045, 0.28)), markingMat);
+    chestStripe.position.set(0, 0.34, 0.01);
+    torso.add(chestStripe);
+    const nodeGeo = addGeo(new THREE.ConeGeometry(0.04, 0.17, 5));
     for (let i = 0; i < 3; i++) {
-      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.20, 5), spineMat);
-      sp.position.set(0, 0.12 + i * 0.18, -0.18);
-      sp.rotation.x = -0.85;
-      torso.add(sp);
+      const node = new THREE.Mesh(nodeGeo, markingMat);
+      node.position.set(0, 0.12 + i * 0.17, -0.16);
+      node.rotation.x = -0.85;
+      torso.add(node);
     }
     model.add(torso);
 
+    // Hunched forward head with specimen collar & glowing eyes
     const head = new THREE.Group();
     head.name = 'Head';
-    head.position.set(0, 0.60, 0.08);
-    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.30), fleshMat);
-    skull.position.y = 0.14;
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), eyeMat);
-    eyeL.position.set(-0.065, 0.17, 0.15);
-    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), eyeMat);
-    eyeR.position.set(0.065, 0.17, 0.15);
-    head.add(skull, eyeL, eyeR);
+    head.position.set(0, 0.58, 0.10);
+    const skull = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.22, 0.26, 0.28)), fleshMat);
+    skull.position.y = 0.13;
+    const collar = new THREE.Mesh(addGeo(new THREE.CylinderGeometry(0.11, 0.13, 0.07, 8)), harnessMat);
+    collar.position.y = 0.01;
+    const eyeGeo = addGeo(new THREE.SphereGeometry(0.030, 6, 6));
+    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+    eyeL.position.set(-0.06, 0.16, 0.14);
+    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+    eyeR.position.set(0.06, 0.16, 0.14);
+    head.add(skull, collar, eyeL, eyeR);
     torso.add(head);
 
+    // Long, gaunt clawed arms with glowing experimental forearm bands
+    const armLimbGeo = addGeo(new THREE.BoxGeometry(0.10, 0.68, 0.10));
+    const armBandGeo = addGeo(new THREE.BoxGeometry(0.12, 0.07, 0.12));
+    const clawGeo = addGeo(new THREE.ConeGeometry(0.04, 0.26, 4));
     const makeArm = (name: string, x: number) => {
       const arm = new THREE.Group();
       arm.name = name;
-      arm.position.set(x, 0.48, 0.04);
-      const limb = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.68, 0.11), fleshMat);
+      arm.position.set(x, 0.46, 0.05);
+      const limb = new THREE.Mesh(armLimbGeo, fleshMat);
       limb.position.y = -0.32;
-      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.28, 4), clawMat);
+      const band = new THREE.Mesh(armBandGeo, markingMat);
+      band.position.y = -0.46;
+      const claw = new THREE.Mesh(clawGeo, clawMat);
       claw.position.set(0, -0.74, 0.04);
       claw.rotation.x = Math.PI + 0.25;
-      arm.add(limb, claw);
+      arm.add(limb, band, claw);
       torso.add(arm);
     };
-    makeArm('LeftArm', -0.26);
-    makeArm('RightArm', 0.26);
+    makeArm('LeftArm', -0.24);
+    makeArm('RightArm', 0.24);
 
+    // Lean spring-like legs
+    const legLimbGeo = addGeo(new THREE.BoxGeometry(0.12, 0.86, 0.13));
     const makeLeg = (name: string, x: number) => {
       const leg = new THREE.Group();
       leg.name = name;
-      leg.position.set(x, 0.88, 0);
-      const limb = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.88, 0.14), fleshMat);
-      limb.position.y = -0.44;
+      leg.position.set(x, 0.86, 0);
+      const limb = new THREE.Mesh(legLimbGeo, fleshMat);
+      limb.position.y = -0.43;
       leg.add(limb);
       model.add(leg);
     };
-    makeLeg('LeftLeg', -0.14);
-    makeLeg('RightLeg', 0.14);
+    makeLeg('LeftLeg', -0.13);
+    makeLeg('RightLeg', 0.13);
 
     const tagRecursive = (obj: THREE.Object3D, isHead: boolean) => {
       const headFlag = isHead || obj.name === 'Head';
@@ -1002,7 +1272,7 @@ export class ZombieManager {
     return model;
   }
 
-  public spawnStalkerAt(
+  public spawnAgileSubjectAt(
     x: number,
     zPos: number,
     yaw: number,
@@ -1011,52 +1281,54 @@ export class ZombieManager {
   ): Zombie {
     const root = new THREE.Group();
     const id = this.nextId++;
-    const model = this.createStalkerModel(id);
+    const disposableResources: Array<THREE.BufferGeometry | THREE.Material> = [];
+    const model = this.createAgileSubjectModel(id, disposableResources);
     root.add(model);
     root.position.set(x, 0, zPos);
     root.rotation.y = yaw;
     this.scene.add(root);
 
     const torso = model.getObjectByName('Torso') || null;
-    const torsoBaseY = torso ? torso.position.y : 0.94;
+    const torsoBaseY = torso ? torso.position.y : 0.90;
     const head = model.getObjectByName('Head') || null;
 
-    const stalkerLight = new THREE.PointLight(0x8838ff, 3.0, 5.5, 1.8);
-    stalkerLight.position.set(0, 1.35, 0.1);
-    root.add(stalkerLight);
+    const agileLight = new THREE.PointLight(0x28e8cf, 2.6, 5.2, 1.8);
+    agileLight.position.set(0, 1.30, 0.12);
+    root.add(agileLight);
 
-    const headHitbox = new THREE.Mesh(this.stalkerHeadHitboxGeo, this.hitboxMat);
+    const headHitbox = new THREE.Mesh(this.agileHeadHitboxGeo, this.hitboxMat);
     headHitbox.name = 'HeadHitbox';
     headHitbox.userData = { zombieId: id, isHead: true, hitZone: 'head' };
     if (head) {
-      headHitbox.position.set(0, 0.15, 0.04);
+      headHitbox.position.set(0, 0.14, 0.04);
       head.add(headHitbox);
     } else {
-      headHitbox.position.set(0, 1.65, 0.08);
+      headHitbox.position.set(0, 1.60, 0.10);
       root.add(headHitbox);
     }
 
-    const bodyHitbox = new THREE.Mesh(this.stalkerBodyHitboxGeo, this.hitboxMat);
+    const bodyHitbox = new THREE.Mesh(this.agileBodyHitboxGeo, this.hitboxMat);
     bodyHitbox.name = 'BodyHitbox';
     bodyHitbox.userData = { zombieId: id, isHead: false, hitZone: 'body' };
     if (torso) {
       bodyHitbox.position.set(0, 0.24, 0);
       torso.add(bodyHitbox);
     } else {
-      bodyHitbox.position.set(0, 1.15, 0);
+      bodyHitbox.position.set(0, 1.12, 0);
       root.add(bodyHitbox);
     }
 
-    const legsHitbox = new THREE.Mesh(this.stalkerLegsHitboxGeo, this.hitboxMat);
+    const legsHitbox = new THREE.Mesh(this.agileLegsHitboxGeo, this.hitboxMat);
     legsHitbox.name = 'LegsHitbox';
     legsHitbox.userData = { zombieId: id, isHead: false, hitZone: 'body' };
-    legsHitbox.position.set(0, 0.42, 0);
+    legsHitbox.position.set(0, 0.41, 0);
     root.add(legsHitbox);
 
-    const maxHp = this.getStalkerHealth(round);
+    const maxHp = this.getAgileSubjectHealth(round);
+    const attackDamage = computeEnemyAttackDamage('agile_subject', 1, this.balanceConfig);
     const z: Zombie = {
       id,
-      type: 'stalker',
+      type: 'agile_subject',
       questTag,
       movementType: 'sprinter',
       isCrawler: false,
@@ -1075,8 +1347,9 @@ export class ZombieManager {
       backLeftLeg: null,
       backRightLeg: null,
       tail: null,
-      houndLight: stalkerLight,
+      houndLight: agileLight,
       flameParticles: [],
+      lungeWindupTimer: 0,
       lungeTimer: 0,
       lungeDuration: 0.36,
       lungeHitApplied: false,
@@ -1086,18 +1359,27 @@ export class ZombieManager {
       chargeCooldown: 0,
       slamWindupTimer: 0,
       flankFlipTimer: 1.2 + Math.random() * 1.4,
-      attackDamage: 32,
+      attackDamage,
       headHitbox,
       bodyHitbox,
       legsHitbox,
+      weakPointHitbox: null,
+      armor: 0,
+      maxArmor: 0,
+      armorBroken: true,
+      armorPlates: [],
+      armorPlateMats: [],
+      armorStage: 4,
+      weakPointGlowMat: null,
+      armorFlashTimer: 0,
       hp: maxHp,
       maxHp,
       knifeHitsTaken: 0,
       nonMeleeDamageTaken: 0,
-      speed: this.getStalkerSpeed(round),
+      speed: this.getAgileSubjectSpeed(round),
       window: null,
       walkPhase: Math.random() * Math.PI * 2,
-      attackCooldown: 0.4,
+      attackCooldown: 0.48,
       attackAnim: 0,
       breakTimer: 0,
       staggerTimer: 0,
@@ -1109,11 +1391,15 @@ export class ZombieManager {
       yaw,
       flankSign: id % 2 === 0 ? 1 : -1,
       stuckTimer: 0,
+      totalStuckSeconds: 0,
+      entryStuckTimer: 0,
       lastCheckX: x,
       lastCheckZ: zPos,
       unstuckTimer: 0,
       unstuckDirX: 0,
       unstuckDirZ: 0,
+      recoveryPath: [],
+      recoveryWaypointIdx: 0,
       wanderPath: [],
       wanderWaypointIdx: 0,
       wanderDest: null,
@@ -1123,6 +1409,7 @@ export class ZombieManager {
       isFrozen: false,
       chillAura: null,
       freezeShell: null,
+      disposableResources,
     };
 
     if (this.debugHitboxes) {
@@ -1149,6 +1436,7 @@ export class ZombieManager {
     z.isCrawler = true;
     z.movementType = 'crawler';
     z.speed = this.getSpeedForMovementType('crawler', 1);
+    z.attackDamage = computeEnemyAttackDamage('crawler', 1, this.balanceConfig);
 
     // Physically detach legs & legs hitbox from scene graph so bullets/melee never hit phantom leg hitboxes
     if (z.leftLeg) {
@@ -1180,8 +1468,8 @@ export class ZombieManager {
   }
 
   /**
-   * Returns dedicated Head, Body, and Legs hitbox meshes for all living zombies.
-   * Ensures exact trajectory-based headshot vs. body-shot separation with fast raycasting.
+   * Returns dedicated Head, WeakPoint, Body, and Legs hitbox meshes for all living zombies.
+   * Ensures exact trajectory-based headshot / weak-point vs. armored body-shot separation.
    */
   public getRaycastTargets(): THREE.Object3D[] {
     const targets: THREE.Object3D[] = [];
@@ -1189,7 +1477,9 @@ export class ZombieManager {
       const z = this.zombies[i];
       if (z.aiState === 'DEAD') continue;
       z.root.updateMatrixWorld(true);
-      targets.push(z.headHitbox, z.bodyHitbox);
+      targets.push(z.headHitbox);
+      if (z.weakPointHitbox) targets.push(z.weakPointHitbox);
+      targets.push(z.bodyHitbox);
       if (z.legsHitbox) targets.push(z.legsHitbox);
     }
     return targets;
@@ -1256,6 +1546,9 @@ export class ZombieManager {
       if (z.legsHitbox) {
         z.legsHitbox.material = visible ? this.debugBodyMat : this.hitboxMat;
       }
+      if (z.weakPointHitbox) {
+        z.weakPointHitbox.material = visible ? this.debugWeakPointMat : this.hitboxMat;
+      }
     }
   }
 
@@ -1266,6 +1559,84 @@ export class ZombieManager {
     z.hp = clamped;
     z.maxHp = Math.max(clamped, z.maxHp);
     return true;
+  }
+
+  public setZombieArmor(zombieId: number, armor: number): boolean {
+    const z = this.zombies.find((item) => item.id === zombieId);
+    if (!z || z.aiState === 'DEAD' || z.type !== 'armored_unit') return false;
+    const clamped = Math.max(0, Math.round(armor));
+    z.armor = clamped;
+    z.maxArmor = Math.max(clamped, z.maxArmor);
+    if (clamped <= 0) {
+      this.breakArmor(z);
+    } else {
+      z.armorBroken = false;
+      z.armorStage = 0;
+      for (const plate of z.armorPlates) plate.visible = true;
+      this.updateArmorDamageStage(z);
+    }
+    return true;
+  }
+
+  /**
+   * Progressively sheds outer containment armor plates & sparks at 75%, 50%, and 25% armor
+   * so players get unmistakable visual feedback as armor is worn down.
+   */
+  private updateArmorDamageStage(z: Zombie): void {
+    if (z.type !== 'armored_unit' || z.armorBroken || z.maxArmor <= 0) return;
+    const ratio = z.armor / z.maxArmor;
+    const targetStage = ratio <= 0 ? 4 : ratio < 0.25 ? 3 : ratio < 0.50 ? 2 : ratio < 0.75 ? 1 : 0;
+    if (targetStage > z.armorStage) {
+      z.armorStage = targetStage;
+      // armorPlates order: [0: chestL, 1: chestR, 2: belly, 3: pauldronL, 4: pauldronR, 5: helmet, 6: vamL, 7: vamR, 8: greaveL, 9: greaveR]
+      if (targetStage >= 1) {
+        if (z.armorPlates[4]) z.armorPlates[4].visible = false;
+        if (z.armorPlates[9]) z.armorPlates[9].visible = false;
+      }
+      if (targetStage >= 2) {
+        if (z.armorPlates[0]) z.armorPlates[0].visible = false;
+        if (z.armorPlates[7]) z.armorPlates[7].visible = false;
+      }
+      if (targetStage >= 3) {
+        if (z.armorPlates[3]) z.armorPlates[3].visible = false;
+        if (z.armorPlates[5]) z.armorPlates[5].visible = false;
+        if (z.armorPlates[8]) z.armorPlates[8].visible = false;
+      }
+      this.onArmorDamaged?.(z.root.position.x, z.root.position.y + 1.45, z.root.position.z);
+    }
+  }
+
+  public breakArmor(z: Zombie): boolean {
+    if (z.type !== 'armored_unit' || z.armorBroken) return false;
+    z.armor = 0;
+    z.armorBroken = true;
+    z.armorStage = 4;
+    for (let i = 0; i < z.armorPlates.length; i++) {
+      z.armorPlates[i].visible = false;
+    }
+    if (z.weakPointGlowMat) {
+      z.weakPointGlowMat.color.setHex(0xffb844);
+      z.weakPointGlowMat.emissive.setHex(0xff5518);
+      z.weakPointGlowMat.emissiveIntensity = 5.2;
+    }
+    if (z.houndLight) {
+      z.houndLight.color.setHex(0xff5518);
+    }
+    z.staggerTimer = Math.max(z.staggerTimer, 0.75);
+    this.sound.playArmorBreak();
+    this.onArmorBroken?.(z.root.position.x, z.root.position.y + 1.45, z.root.position.z);
+    return true;
+  }
+
+  public breakAllArmor(): number {
+    let broken = 0;
+    for (let i = 0; i < this.zombies.length; i++) {
+      const z = this.zombies[i];
+      if (z.aiState !== 'DEAD' && z.type === 'armored_unit' && !z.armorBroken) {
+        if (this.breakArmor(z)) broken++;
+      }
+    }
+    return broken;
   }
 
   public applyChill(zombieId: number, duration: number, slowFactor: number, freezeSolid = false): boolean {
@@ -1334,6 +1705,7 @@ export class ZombieManager {
         z.lastCheckX = rx;
         z.lastCheckZ = rz;
         z.stuckTimer = 0;
+        z.totalStuckSeconds = 0;
         z.wanderPath = [];
       }
       z.staggerTimer = Math.max(z.staggerTimer, 0.16);
@@ -1347,39 +1719,109 @@ export class ZombieManager {
     damage: number,
     isHead: boolean,
     staggerOverride?: number,
-    instaKill = false
-  ): { hit: boolean; killed: boolean; headshot: boolean; wasChilled: boolean; pos: THREE.Vector3; canDrop: boolean; dropPos: THREE.Vector3; enemyType: ZombieType } {
+    instaKill = false,
+    isWeakPoint = false
+  ): {
+    hit: boolean;
+    killed: boolean;
+    headshot: boolean;
+    weakPointHit: boolean;
+    armorHit: boolean;
+    armorBrokenNow: boolean;
+    appliedDamage: number;
+    wasChilled: boolean;
+    pos: THREE.Vector3;
+    canDrop: boolean;
+    dropPos: THREE.Vector3;
+    enemyType: ZombieType;
+  } {
     const z = this.zombies.find((item) => item.id === zombieId);
     if (!z || z.aiState === 'DEAD') {
-      return { hit: false, killed: false, headshot: false, wasChilled: false, pos: new THREE.Vector3(), canDrop: false, dropPos: new THREE.Vector3(), enemyType: 'standard' };
+      return {
+        hit: false,
+        killed: false,
+        headshot: false,
+        weakPointHit: false,
+        armorHit: false,
+        armorBrokenNow: false,
+        appliedDamage: 0,
+        wasChilled: false,
+        pos: new THREE.Vector3(),
+        canDrop: false,
+        dropPos: new THREE.Vector3(),
+        enemyType: 'standard',
+      };
     }
     const wasChilled = z.chillTimer > 0;
-    const instaEligible = z.type === 'standard' || z.type === 'ember_hound' || z.type === 'stalker';
-    const appliedDamage =
-      instaKill && instaEligible
-        ? Math.max(damage, z.hp)
-        : instaKill && z.type === 'heavy_subject'
-        ? Math.round(damage * 2.5)
-        : damage;
+    const instaEligible = z.type === 'standard' || z.type === 'ember_hound' || z.type === 'agile_subject';
+    const hitWeakPoint = isHead || isWeakPoint;
+
+    let appliedDamage = damage;
+    let armorHit = false;
+    let armorBrokenNow = false;
+
+    if (z.type === 'armored_unit') {
+      const baseDmg = instaKill ? Math.round(damage * 2.5) : damage;
+      if (hitWeakPoint) {
+        // Exposed visor / glowing chest core bypasses armor mitigation for full/bonus damage
+        appliedDamage = !isHead && isWeakPoint ? Math.round(baseDmg * 1.35) : baseDmg;
+        if (z.armor > 0) {
+          z.armor = Math.max(0, z.armor - Math.round(baseDmg * 0.25));
+          if (z.armor <= 0 && !z.armorBroken) {
+            armorBrokenNow = this.breakArmor(z);
+          } else {
+            this.updateArmorDamageStage(z);
+          }
+        }
+      } else if (z.armor > 0) {
+        // Intact containment armor meaningfully reduces body damage and absorbs impact with metallic feedback
+        armorHit = true;
+        const armorDmg = Math.max(1, Math.round(baseDmg * 0.90));
+        appliedDamage = Math.max(1, Math.round(baseDmg * 0.38));
+        z.armor = Math.max(0, z.armor - armorDmg);
+        z.armorFlashTimer = 0.16;
+        if (z.armor <= 0 && !z.armorBroken) {
+          armorBrokenNow = this.breakArmor(z);
+        } else {
+          this.updateArmorDamageStage(z);
+          this.sound.playArmorHit();
+        }
+      } else {
+        // Armor already shattered -> full unmitigated health damage
+        appliedDamage = baseDmg;
+      }
+    } else {
+      appliedDamage = instaKill && instaEligible ? Math.max(damage, z.hp) : damage;
+    }
+
     z.nonMeleeDamageTaken += appliedDamage;
     z.hp -= appliedDamage;
-    const staggerDur = staggerOverride ?? (isHead ? 0.28 : 0.14);
-    const staggerScale = z.type === 'heavy_subject' ? 0.28 : z.type === 'ember_hound' ? 0.65 : z.type === 'stalker' ? 0.72 : 1.0;
+    const staggerDur = staggerOverride ?? (hitWeakPoint ? 0.28 : 0.14);
+    const staggerScale =
+      z.type === 'armored_unit'
+        ? armorHit
+          ? 0.16
+          : 0.42
+        : z.type === 'ember_hound'
+        ? 0.65
+        : z.type === 'agile_subject'
+        ? 0.72
+        : 1.0;
     z.staggerTimer = Math.max(z.staggerTimer, staggerDur * staggerScale);
 
     if (z.hp <= 0) {
       z.hp = 0;
       z.aiState = 'DEAD';
-      z.deathTimer = z.type === 'ember_hound' ? 0.95 : z.type === 'heavy_subject' ? 1.45 : 1.15;
+      z.deathTimer = z.type === 'ember_hound' ? 0.95 : z.type === 'armored_unit' ? 1.45 : 1.15;
       z.isFrozen = false;
       if (z.chillAura) z.chillAura.visible = false;
       if (z.freezeShell) z.freezeShell.visible = false;
       if (z.type === 'ember_hound') {
         this.sound.playHoundDeath();
-      } else if (z.type === 'heavy_subject') {
-        this.sound.playHeavyDeath();
-      } else if (z.type === 'stalker') {
-        this.sound.playStalkerDeath();
+      } else if (z.type === 'armored_unit') {
+        this.sound.playArmoredDeath();
+      } else if (z.type === 'agile_subject') {
+        this.sound.playAgileDeath();
       } else {
         this.sound.playZombieDeath();
       }
@@ -1388,6 +1830,10 @@ export class ZombieManager {
         hit: true,
         killed: true,
         headshot: isHead,
+        weakPointHit: hitWeakPoint,
+        armorHit,
+        armorBrokenNow,
+        appliedDamage,
         wasChilled,
         pos: z.root.position.clone(),
         canDrop: dropInfo.canDrop,
@@ -1395,7 +1841,20 @@ export class ZombieManager {
         enemyType: z.type,
       };
     }
-    return { hit: true, killed: false, headshot: isHead, wasChilled, pos: z.root.position.clone(), canDrop: false, dropPos: z.root.position.clone(), enemyType: z.type };
+    return {
+      hit: true,
+      killed: false,
+      headshot: isHead,
+      weakPointHit: hitWeakPoint,
+      armorHit,
+      armorBrokenNow,
+      appliedDamage,
+      wasChilled,
+      pos: z.root.position.clone(),
+      canDrop: false,
+      dropPos: z.root.position.clone(),
+      enemyType: z.type,
+    };
   }
 
   /**
@@ -1424,28 +1883,42 @@ export class ZombieManager {
       const dist = Math.sqrt(dSq);
       const falloff = Math.max(0.22, 1 - (dist / radius) * 0.80);
       const rawDmg = Math.max(1, Math.round(maxDamage * falloff));
-      const instaEligible = z.type === 'standard' || z.type === 'ember_hound' || z.type === 'stalker';
-      const dmg =
+      const instaEligible = z.type === 'standard' || z.type === 'ember_hound' || z.type === 'agile_subject';
+      let dmg =
         instaKill && instaEligible
           ? Math.max(rawDmg, z.hp)
-          : instaKill && z.type === 'heavy_subject'
+          : instaKill && z.type === 'armored_unit'
           ? Math.round(rawDmg * 2.2)
           : rawDmg;
 
+      let armorBrokenNow = false;
+      if (z.type === 'armored_unit' && z.armor > 0) {
+        // Explosives excel at stripping heavy containment armor plates
+        const armorDmg = Math.round(dmg * 1.40);
+        z.armor = Math.max(0, z.armor - armorDmg);
+        z.armorFlashTimer = 0.20;
+        dmg = Math.max(1, Math.round(dmg * 0.55));
+        if (z.armor <= 0 && !z.armorBroken) {
+          armorBrokenNow = this.breakArmor(z);
+        } else {
+          this.updateArmorDamageStage(z);
+        }
+      }
+
       z.nonMeleeDamageTaken += dmg;
       z.hp -= dmg;
-      z.staggerTimer = Math.max(z.staggerTimer, z.type === 'heavy_subject' ? 0.14 : 0.38);
+      z.staggerTimer = Math.max(z.staggerTimer, z.type === 'armored_unit' ? 0.22 : 0.38);
 
       if (z.hp <= 0) {
         z.hp = 0;
         z.aiState = 'DEAD';
-        z.deathTimer = z.type === 'ember_hound' ? 0.95 : z.type === 'heavy_subject' ? 1.45 : 1.15;
+        z.deathTimer = z.type === 'ember_hound' ? 0.95 : z.type === 'armored_unit' ? 1.45 : 1.15;
         if (z.type === 'ember_hound') {
           this.sound.playHoundDeath();
-        } else if (z.type === 'heavy_subject') {
-          this.sound.playHeavyDeath();
-        } else if (z.type === 'stalker') {
-          this.sound.playStalkerDeath();
+        } else if (z.type === 'armored_unit') {
+          this.sound.playArmoredDeath();
+        } else if (z.type === 'agile_subject') {
+          this.sound.playAgileDeath();
         } else {
           this.sound.playZombieDeath();
         }
@@ -1455,6 +1928,7 @@ export class ZombieManager {
           damage: dmg,
           killed: true,
           becameCrawler: false,
+          armorBrokenNow,
           pos: z.root.position.clone(),
           canDrop: dropInfo.canDrop,
           dropPos: dropInfo.pos,
@@ -1468,10 +1942,11 @@ export class ZombieManager {
       const minExplosiveThreshold = Math.max(35, z.maxHp * 0.20);
       if (z.type === 'standard' && !z.isCrawler && dmg >= minExplosiveThreshold) {
         const dmgRatio = Math.min(1, dmg / Math.max(1, z.maxHp));
-        const prob =
+        const baseProb =
           crawlerChanceOverride !== undefined
             ? crawlerChanceOverride
             : Math.min(0.85, 0.34 + dmgRatio * 0.52);
+        const prob = Math.max(0, Math.min(1, baseProb * this.balanceConfig.crawlerTransformChanceMult));
         if (Math.random() < prob) {
           becameCrawler = this.transformToCrawler(z);
         }
@@ -1482,6 +1957,7 @@ export class ZombieManager {
         damage: dmg,
         killed: false,
         becameCrawler,
+        armorBrokenNow,
         pos: z.root.position.clone(),
         canDrop: false,
         dropPos: z.root.position.clone(),
@@ -1493,9 +1969,9 @@ export class ZombieManager {
   }
 
   /**
-   * Applies melee damage to a zombie or Ember Hound.
-   * Preserves exact round-based knife scaling for all standard zombies (Normal, Sprinter, Crawler),
-   * deals base melee damage to Ember Hounds, and triggers instant 1-hit elimination while Insta-Kill is active.
+   * Applies melee damage to a zombie, Ember Hound, Armored Containment Unit, or Agile Test Subject.
+   * Preserves exact round-based knife scaling for standard zombies, respects armor on Armored Units,
+   * and triggers instant 1-hit elimination while Insta-Kill is active on eligible enemies.
    */
   public applyMeleeDamage(
     zombieId: number,
@@ -1505,15 +1981,39 @@ export class ZombieManager {
     colliders: AABB[],
     openDoors: Set<string>,
     instaKill = false
-  ): { hit: boolean; killed: boolean; damage: number; hitsTaken: number; pos: THREE.Vector3; canDrop: boolean; dropPos: THREE.Vector3; enemyType: ZombieType } {
+  ): {
+    hit: boolean;
+    killed: boolean;
+    armorHit: boolean;
+    armorBrokenNow: boolean;
+    damage: number;
+    hitsTaken: number;
+    pos: THREE.Vector3;
+    canDrop: boolean;
+    dropPos: THREE.Vector3;
+    enemyType: ZombieType;
+  } {
     const z = this.zombies.find((item) => item.id === zombieId);
     if (!z || z.aiState === 'DEAD') {
-      return { hit: false, killed: false, damage: 0, hitsTaken: 0, pos: new THREE.Vector3(), canDrop: false, dropPos: new THREE.Vector3(), enemyType: 'standard' };
+      return {
+        hit: false,
+        killed: false,
+        armorHit: false,
+        armorBrokenNow: false,
+        damage: 0,
+        hitsTaken: 0,
+        pos: new THREE.Vector3(),
+        canDrop: false,
+        dropPos: new THREE.Vector3(),
+        enemyType: 'standard',
+      };
     }
 
     const round = Math.max(1, Math.floor(currentRound));
     let damage: number;
-    const instaEligible = z.type === 'standard' || z.type === 'ember_hound';
+    let armorHit = false;
+    let armorBrokenNow = false;
+    const instaEligible = z.type === 'standard' || z.type === 'ember_hound' || z.type === 'agile_subject';
 
     if (instaKill && instaEligible) {
       z.knifeHitsTaken += 1;
@@ -1529,14 +2029,27 @@ export class ZombieManager {
       } else if (z.nonMeleeDamageTaken <= 0 && z.hp <= 0) {
         z.hp = Math.max(0.01, z.maxHp * (1 - z.knifeHitsTaken / round));
       }
+    } else if (z.type === 'armored_unit' && z.armor > 0) {
+      z.knifeHitsTaken += 1;
+      armorHit = true;
+      const rawMelee = instaKill ? melee.baseDamage * 2.2 : melee.baseDamage;
+      z.armor = Math.max(0, z.armor - Math.round(rawMelee * 0.75));
+      damage = Math.max(1, Math.round(rawMelee * 0.35));
+      z.hp -= damage;
+      z.armorFlashTimer = 0.14;
+      if (z.armor <= 0 && !z.armorBroken) {
+        armorBrokenNow = this.breakArmor(z);
+      } else {
+        this.sound.playArmorHit();
+      }
     } else {
       z.knifeHitsTaken += 1;
-      damage = melee.baseDamage;
+      damage = instaKill ? Math.round(melee.baseDamage * 2.2) : melee.baseDamage;
       z.hp -= damage;
     }
 
-    z.staggerTimer = Math.max(z.staggerTimer, 0.42);
-    z.meleeFlinchTimer = 0.38;
+    z.staggerTimer = Math.max(z.staggerTimer, z.type === 'armored_unit' ? 0.18 : 0.42);
+    z.meleeFlinchTimer = z.type === 'armored_unit' ? 0.18 : 0.38;
     z.meleeFlinchSide = z.knifeHitsTaken % 2 === 0 ? -1 : 1;
     z.attackCooldown = Math.max(z.attackCooldown, 0.36);
 
@@ -1545,7 +2058,12 @@ export class ZombieManager {
       const kz = knockbackDir.z;
       const kLen = Math.hypot(kx, kz);
       if (kLen > 0.001) {
-        const kbDist = z.isCrawler ? melee.knockback * 0.55 : melee.knockback;
+        const kbDist =
+          z.type === 'armored_unit'
+            ? melee.knockback * 0.25
+            : z.isCrawler
+            ? melee.knockback * 0.55
+            : melee.knockback;
         const [rx, rz] = resolveCircleColliders(
           z.root.position.x + (kx / kLen) * kbDist,
           z.root.position.z + (kz / kLen) * kbDist,
@@ -1561,9 +2079,13 @@ export class ZombieManager {
     if (z.hp <= 0) {
       z.hp = 0;
       z.aiState = 'DEAD';
-      z.deathTimer = z.type === 'ember_hound' ? 0.95 : 1.15;
+      z.deathTimer = z.type === 'ember_hound' ? 0.95 : z.type === 'armored_unit' ? 1.45 : 1.15;
       if (z.type === 'ember_hound') {
         this.sound.playHoundDeath();
+      } else if (z.type === 'armored_unit') {
+        this.sound.playArmoredDeath();
+      } else if (z.type === 'agile_subject') {
+        this.sound.playAgileDeath();
       } else {
         this.sound.playZombieDeath();
       }
@@ -1571,6 +2093,8 @@ export class ZombieManager {
       return {
         hit: true,
         killed: true,
+        armorHit,
+        armorBrokenNow,
         damage,
         hitsTaken: z.knifeHitsTaken,
         pos: z.root.position.clone(),
@@ -1583,6 +2107,8 @@ export class ZombieManager {
     return {
       hit: true,
       killed: false,
+      armorHit,
+      armorBrokenNow,
       damage,
       hitsTaken: z.knifeHitsTaken,
       pos: z.root.position.clone(),
@@ -1703,7 +2229,8 @@ export class ZombieManager {
     pz: number,
     dt: number,
     colliders: AABB[],
-    openDoors: Set<string>
+    openDoors: Set<string>,
+    playerFeetY = 0
   ): [number, number] {
     const minDist = ZOMBIE_PLAYER_MIN_DIST;
     const minDistSq = minDist * minDist;
@@ -1713,6 +2240,7 @@ export class ZombieManager {
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
       if (z.aiState === 'DEAD' || z.entryPhase !== 'in_map') continue;
+      if (Math.abs(z.root.position.y - playerFeetY) > 1.35) continue;
       const dx = px - z.root.position.x;
       const dz = pz - z.root.position.z;
       const dSq = dx * dx + dz * dz;
@@ -1736,7 +2264,7 @@ export class ZombieManager {
       const scale = pushLen > maxPush ? maxPush / pushLen : 1;
       const nx = px + totalPushX * scale;
       const nz = pz + totalPushZ * scale;
-      return resolveCircleColliders(nx, nz, PLAYER_RADIUS, colliders, openDoors);
+      return resolveCircleColliders(nx, nz, PLAYER_RADIUS, colliders, openDoors, playerFeetY, playerFeetY + 1.7);
     }
 
     return [px, pz];
@@ -1828,7 +2356,7 @@ export class ZombieManager {
           z.root.position.y = -p * 0.12;
         }
         if (z.deathTimer <= 0) {
-          this.scene.remove(z.root);
+          this.disposeZombie(z);
           this.zombies.splice(i, 1);
         }
         continue;
@@ -1862,22 +2390,23 @@ export class ZombieManager {
       }
       if (z.unstuckTimer > 0) z.unstuckTimer = Math.max(0, z.unstuckTimer - dt);
 
+      if (z.armorFlashTimer > 0) z.armorFlashTimer = Math.max(0, z.armorFlashTimer - dt);
       z.groanTimer -= dt;
       if (z.groanTimer <= 0) {
         z.groanTimer =
-          z.type === 'ember_hound' || z.type === 'stalker'
+          z.type === 'ember_hound' || z.type === 'agile_subject'
             ? 2.4 + Math.random() * 3.0
-            : z.type === 'heavy_subject'
+            : z.type === 'armored_unit'
             ? 3.6 + Math.random() * 4.0
             : 4.5 + Math.random() * 6.5;
         const dToPlayer = Math.hypot(playerX - z.root.position.x, playerZ - z.root.position.z);
         if (dToPlayer < 18) {
           if (z.type === 'ember_hound') {
             this.sound.playHoundGrowl();
-          } else if (z.type === 'heavy_subject') {
-            this.sound.playHeavyGroan();
-          } else if (z.type === 'stalker') {
-            this.sound.playStalkerHiss();
+          } else if (z.type === 'armored_unit') {
+            this.sound.playArmoredGroan();
+          } else if (z.type === 'agile_subject') {
+            this.sound.playAgileHiss();
           } else {
             this.sound.playZombieGroan();
           }
@@ -1886,6 +2415,27 @@ export class ZombieManager {
 
       const chillMult = z.chillTimer > 0 ? 1 - z.chillStrength : 1.0;
       const speedMult = (z.meleeFlinchTimer > 0 ? 0.15 : z.staggerTimer > 0 ? 0.35 : 1.0) * chillMult;
+
+      if (z.entryPhase !== 'in_map' && z.window) {
+        z.entryStuckTimer += dt;
+        // Safeguard: if a crawler or zombie is delayed > 11s in window entry, complete entry cleanly inside room
+        if (z.entryStuckTimer > 11.0 && z.window.planks <= 0) {
+          const win = z.window;
+          const endX = win.x + win.inwardX * 1.15;
+          const endZ = win.z + win.inwardZ * 1.15;
+          const [rx, rz] = resolveCircleColliders(endX, endZ, ZOMBIE_RADIUS, colliders, openDoors);
+          z.root.position.set(rx, 0, rz);
+          z.entryPhase = 'in_map';
+          z.entryStuckTimer = 0;
+          z.lastCheckX = rx;
+          z.lastCheckZ = rz;
+          z.stuckTimer = 0;
+          z.totalStuckSeconds = 0;
+          z.aiState = playerDowned ? 'WANDER' : 'CHASE';
+          activeInMap.push(z);
+          continue;
+        }
+      }
 
       if (z.entryPhase === 'approaching_window' && z.window) {
         const win = z.window;
@@ -1918,6 +2468,7 @@ export class ZombieManager {
             z.climbProgress = 0;
           }
         } else {
+          z.entryStuckTimer = 0; // Actively breaking planks is not stuck
           z.breakTimer -= dt;
           if (z.breakTimer <= 0) {
             win.planks = Math.max(0, win.planks - 1);
@@ -1948,9 +2499,11 @@ export class ZombieManager {
           z.root.position.x = rx;
           z.root.position.z = rz;
           z.entryPhase = 'in_map';
+          z.entryStuckTimer = 0;
           z.lastCheckX = rx;
           z.lastCheckZ = rz;
           z.stuckTimer = 0;
+          z.totalStuckSeconds = 0;
           if (playerDowned) {
             z.aiState = 'WANDER';
             this.assignRandomWanderDestination(z, navGrid, this.downedAvoidX, this.downedAvoidZ);
@@ -2058,7 +2611,15 @@ export class ZombieManager {
           const moveSpeed = z.speed * wanderSpeedFactor * speedMult;
           const nextX = z.root.position.x + moveX * moveSpeed * dt;
           const nextZ = z.root.position.z + moveZ * moveSpeed * dt;
-          const [rx, rz] = resolveCircleColliders(nextX, nextZ, ZOMBIE_RADIUS, colliders, openDoors);
+          const [rx, rz] = resolveCircleColliders(
+            nextX,
+            nextZ,
+            ZOMBIE_RADIUS,
+            colliders,
+            openDoors,
+            z.root.position.y,
+            z.root.position.y + 1.7
+          );
           if (getSurfaceHeightAt) {
             const curH = getSurfaceHeightAt(z.root.position.x, z.root.position.z);
             const nextH = getSurfaceHeightAt(rx, rz);
@@ -2092,7 +2653,7 @@ export class ZombieManager {
       if (z.chargeTimer > 0) z.chargeTimer = Math.max(0, z.chargeTimer - dt);
       if (z.flankFlipTimer > 0) {
         z.flankFlipTimer -= dt;
-        if (z.flankFlipTimer <= 0 && z.type === 'stalker') {
+        if (z.flankFlipTimer <= 0 && z.type === 'agile_subject') {
           z.flankSign = -z.flankSign;
           z.flankFlipTimer = 1.0 + Math.random() * 1.1;
         }
@@ -2108,22 +2669,37 @@ export class ZombieManager {
       const dzP = targetZ - z.root.position.z;
       const distToTarget = Math.hypot(dxP, dzP);
       const effectiveAttackRange =
-        z.type === 'heavy_subject'
+        z.type === 'armored_unit'
           ? 2.25
-          : z.type === 'stalker'
-          ? 2.85
+          : z.type === 'agile_subject'
+          ? 2.55
+          : z.movementType === 'sprinter' && z.type === 'standard'
+          ? 1.45
           : attackRange;
 
-      // State transitions between CHASE and ATTACK (never attack the player while lured)
+      // Require wall line-of-sight so enemies NEVER attack through walls or closed doors
+      const hasAttackLOS =
+        !lured &&
+        distToTarget <= effectiveAttackRange + 0.55 &&
+        navGrid.hasLineOfSight(z.root.position.x, z.root.position.z, playerX, playerZ, 0.14, true);
+
+      // State transitions between CHASE and ATTACK (never attack the player while lured or behind walls)
       if (!lured) {
-        if (z.aiState === 'CHASE' && distToTarget <= effectiveAttackRange) {
+        if (z.aiState === 'CHASE' && distToTarget <= effectiveAttackRange && hasAttackLOS) {
           z.aiState = 'ATTACK';
-        } else if (z.aiState === 'ATTACK' && z.lungeTimer <= 0 && z.slamWindupTimer <= 0 && distToTarget > effectiveAttackRange + 0.35) {
+        } else if (
+          z.aiState === 'ATTACK' &&
+          z.lungeTimer <= 0 &&
+          z.lungeWindupTimer <= 0 &&
+          z.slamWindupTimer <= 0 &&
+          (distToTarget > effectiveAttackRange + 0.35 || !hasAttackLOS)
+        ) {
           z.aiState = 'CHASE';
         }
       } else {
         z.aiState = 'CHASE';
         z.lungeTimer = 0;
+        z.lungeWindupTimer = 0;
         z.slamWindupTimer = 0;
       }
 
@@ -2133,58 +2709,79 @@ export class ZombieManager {
         let diff = targetYaw - z.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        z.yaw += diff * Math.min(1, dt * (z.type === 'ember_hound' || z.type === 'stalker' ? 14 : 10));
+        z.yaw += diff * Math.min(1, dt * (z.type === 'ember_hound' || z.type === 'agile_subject' ? 14 : 10));
 
-        if (z.type === 'heavy_subject') {
-          // HEAVY CONTAINMENT SUBJECT: Telegraphed Seismic Ground Slam
+        if (z.type === 'armored_unit') {
+          // ARMORED CONTAINMENT UNIT: Readable Telegraphed Heavy Seismic Ground Slam
           if (z.slamWindupTimer > 0) {
             z.slamWindupTimer = Math.max(0, z.slamWindupTimer - dt);
-            z.attackAnim = 0.55 + (1 - z.slamWindupTimer / 0.52) * 0.45;
+            z.attackAnim = 0.55 + (1 - z.slamWindupTimer / 0.62) * 0.45;
             if (z.slamWindupTimer <= 0) {
-              z.attackCooldown = 1.85;
+              z.attackCooldown = 2.10;
               z.attackAnim = 1.0;
-              this.sound.playHeavySlam();
-              this.onHeavySlam?.(z.root.position.x, z.root.position.z, 2.75);
+              this.sound.playArmoredSlam();
+              this.onArmoredSlam?.(z.root.position.x, z.root.position.z, 2.65);
               const curDist = Math.hypot(playerX - z.root.position.x, playerZ - z.root.position.z);
-              if (curDist <= 2.75 && !playerDowned && playerRecoveryTimer <= 0) {
+              const slamLOS = navGrid.hasLineOfSight(z.root.position.x, z.root.position.z, playerX, playerZ, 0.14, true);
+              if (curDist <= 2.65 && slamLOS && !playerDowned && playerRecoveryTimer <= 0) {
                 onPlayerHit(z.attackDamage);
               }
             }
-          } else if (z.attackCooldown <= 0 && playerRecoveryTimer <= 0) {
-            z.slamWindupTimer = 0.52;
+          } else if (z.attackCooldown <= 0 && playerRecoveryTimer <= 0 && hasAttackLOS) {
+            z.slamWindupTimer = 0.62;
             z.attackAnim = 0.55;
-            this.sound.playHeavyGroan();
+            this.sound.playArmoredGroan();
           }
-        } else if (z.type === 'stalker') {
-          // EXPERIMENTAL STALKER: Fast Predator Lunge Slash
-          if (z.lungeTimer > 0) {
+        } else if (z.type === 'agile_subject') {
+          // EXPERIMENTAL STALKER (AGILE SUBJECT): Readable Crouch Telegraph -> Collision-Clamped Lunge Slash
+          if (z.lungeWindupTimer > 0) {
+            z.lungeWindupTimer = Math.max(0, z.lungeWindupTimer - dt);
+            if (z.lungeWindupTimer <= 0) {
+              const curDx = playerX - z.root.position.x;
+              const curDz = playerZ - z.root.position.z;
+              const len = Math.max(0.001, Math.hypot(curDx, curDz));
+              z.lungeDirX = curDx / len;
+              z.lungeDirZ = curDz / len;
+              z.lungeDuration = 0.36;
+              z.lungeTimer = z.lungeDuration;
+              z.lungeHitApplied = false;
+              z.attackCooldown = 1.30;
+              z.attackAnim = 1.0;
+              this.sound.playAgileLunge();
+            }
+          } else if (z.lungeTimer > 0) {
             z.lungeTimer = Math.max(0, z.lungeTimer - dt);
             const lungeP = 1 - z.lungeTimer / Math.max(0.01, z.lungeDuration);
             if (lungeP < 0.72) {
-              const leapSpeed = 7.4 * (1 - lungeP * 0.5);
+              const leapSpeed = 6.6 * (1 - lungeP * 0.5);
               const nextX = z.root.position.x + z.lungeDirX * leapSpeed * dt;
               const nextZ = z.root.position.z + z.lungeDirZ * leapSpeed * dt;
-              const [rx, rz] = resolveCircleColliders(nextX, nextZ, ZOMBIE_RADIUS, colliders, openDoors);
-              z.root.position.x = rx;
-              z.root.position.z = rz;
+              const [rx, rz] = resolveCircleColliders(
+                nextX,
+                nextZ,
+                ZOMBIE_RADIUS,
+                colliders,
+                openDoors,
+                z.root.position.y,
+                z.root.position.y + 1.7
+              );
+              if (!getSurfaceHeightAt || getSurfaceHeightAt(rx, rz) <= getSurfaceHeightAt(z.root.position.x, z.root.position.z) + 0.68) {
+                z.root.position.x = rx;
+                z.root.position.z = rz;
+              }
             }
             if (!z.lungeHitApplied && lungeP >= 0.28 && lungeP <= 0.80) {
               const curDist = Math.hypot(playerX - z.root.position.x, playerZ - z.root.position.z);
-              if (curDist <= 1.95 && !playerDowned && playerRecoveryTimer <= 0) {
+              const lungeLOS = navGrid.hasLineOfSight(z.root.position.x, z.root.position.z, playerX, playerZ, 0.14, true);
+              if (curDist <= 1.85 && lungeLOS && !playerDowned && playerRecoveryTimer <= 0) {
                 z.lungeHitApplied = true;
                 onPlayerHit(z.attackDamage);
               }
             }
-          } else if (z.attackCooldown <= 0 && playerRecoveryTimer <= 0 && distToTarget <= effectiveAttackRange + 0.15) {
-            const len = Math.max(0.001, distToTarget);
-            z.lungeDirX = dxP / len;
-            z.lungeDirZ = dzP / len;
-            z.lungeDuration = 0.36;
-            z.lungeTimer = z.lungeDuration;
-            z.lungeHitApplied = false;
-            z.attackCooldown = 1.05;
-            z.attackAnim = 1.0;
-            this.sound.playStalkerLunge();
+          } else if (z.attackCooldown <= 0 && playerRecoveryTimer <= 0 && distToTarget <= effectiveAttackRange + 0.10 && hasAttackLOS) {
+            // Brief 0.26s readable crouch & hiss telegraph before leaping
+            z.lungeWindupTimer = 0.26;
+            this.sound.playAgileHiss();
           }
         } else if (z.type === 'ember_hound') {
           // EMBER HOUND LUNGING ATTACK
@@ -2192,29 +2789,40 @@ export class ZombieManager {
             z.lungeTimer = Math.max(0, z.lungeTimer - dt);
             const lungeP = 1 - z.lungeTimer / Math.max(0.01, z.lungeDuration);
             if (lungeP < 0.72) {
-              const leapSpeed = 6.2 * (1 - lungeP * 0.55);
+              const leapSpeed = 6.0 * (1 - lungeP * 0.55);
               const nextX = z.root.position.x + z.lungeDirX * leapSpeed * dt;
               const nextZ = z.root.position.z + z.lungeDirZ * leapSpeed * dt;
-              const [rx, rz] = resolveCircleColliders(nextX, nextZ, ZOMBIE_RADIUS, colliders, openDoors);
-              z.root.position.x = rx;
-              z.root.position.z = rz;
+              const [rx, rz] = resolveCircleColliders(
+                nextX,
+                nextZ,
+                ZOMBIE_RADIUS,
+                colliders,
+                openDoors,
+                z.root.position.y,
+                z.root.position.y + 1.4
+              );
+              if (!getSurfaceHeightAt || getSurfaceHeightAt(rx, rz) <= getSurfaceHeightAt(z.root.position.x, z.root.position.z) + 0.68) {
+                z.root.position.x = rx;
+                z.root.position.z = rz;
+              }
             }
             if (!z.lungeHitApplied && lungeP >= 0.30 && lungeP <= 0.78) {
               const curDist = Math.hypot(playerX - z.root.position.x, playerZ - z.root.position.z);
-              if (curDist <= 1.95 && !playerDowned && playerRecoveryTimer <= 0 && this.houndGlobalHitCooldown <= 0) {
+              const lungeLOS = navGrid.hasLineOfSight(z.root.position.x, z.root.position.z, playerX, playerZ, 0.14, true);
+              if (curDist <= 1.90 && lungeLOS && !playerDowned && playerRecoveryTimer <= 0 && this.houndGlobalHitCooldown <= 0) {
                 z.lungeHitApplied = true;
-                this.houndGlobalHitCooldown = 0.42;
+                this.houndGlobalHitCooldown = 0.48;
                 onPlayerHit(z.attackDamage);
               }
             }
-          } else if (z.attackCooldown <= 0 && playerRecoveryTimer <= 0 && distToTarget <= attackRange + 0.15) {
+          } else if (z.attackCooldown <= 0 && playerRecoveryTimer <= 0 && distToTarget <= attackRange + 0.15 && hasAttackLOS) {
             const len = Math.max(0.001, distToTarget);
             z.lungeDirX = dxP / len;
             z.lungeDirZ = dzP / len;
             z.lungeDuration = 0.42;
             z.lungeTimer = z.lungeDuration;
             z.lungeHitApplied = false;
-            z.attackCooldown = 1.38;
+            z.attackCooldown = 1.45;
             z.attackAnim = 1.0;
             this.sound.playHoundLunge();
           } else if (distToTarget > 1.55) {
@@ -2226,18 +2834,22 @@ export class ZombieManager {
                 z.root.position.z + (dzP / len) * step,
                 ZOMBIE_RADIUS,
                 colliders,
-                openDoors
+                openDoors,
+                z.root.position.y,
+                z.root.position.y + 1.4
               );
-              z.root.position.x = rx;
-              z.root.position.z = rz;
+              if (!getSurfaceHeightAt || getSurfaceHeightAt(rx, rz) <= getSurfaceHeightAt(z.root.position.x, z.root.position.z) + 0.68) {
+                z.root.position.x = rx;
+                z.root.position.z = rz;
+              }
               z.walkPhase += dt * z.speed * 1.8;
             }
           }
-        } else if (z.attackCooldown <= 0 && playerRecoveryTimer <= 0) {
-          z.attackCooldown = z.isCrawler ? 1.25 : z.movementType === 'sprinter' ? 0.90 : 1.10;
+        } else if (z.attackCooldown <= 0 && playerRecoveryTimer <= 0 && hasAttackLOS) {
+          z.attackCooldown = z.isCrawler ? 1.30 : z.movementType === 'sprinter' ? 0.95 : 1.15;
           z.attackAnim = 1.0;
           this.sound.playZombieAttack();
-          onPlayerHit(z.isCrawler ? 25 : 35);
+          onPlayerHit(z.attackDamage);
         }
 
         // Slight tangential spread even while attacking so multiple zombies surround naturally
@@ -2264,10 +2876,14 @@ export class ZombieManager {
             z.root.position.z + (spreadZ / sLen) * step,
             ZOMBIE_RADIUS,
             colliders,
-            openDoors
+            openDoors,
+            z.root.position.y,
+            z.root.position.y + 1.7
           );
-          z.root.position.x = rx;
-          z.root.position.z = rz;
+          if (!getSurfaceHeightAt || getSurfaceHeightAt(rx, rz) <= getSurfaceHeightAt(z.root.position.x, z.root.position.z) + 0.68) {
+            z.root.position.x = rx;
+            z.root.position.z = rz;
+          }
         }
         continue;
       }
@@ -2283,9 +2899,9 @@ export class ZombieManager {
         continue;
       }
 
-      // Heavy Containment Subject armored charge burst in medium range with LOS
+      // Armored Containment Unit charge burst in medium range with LOS
       if (
-        z.type === 'heavy_subject' &&
+        z.type === 'armored_unit' &&
         !lured &&
         z.chargeTimer <= 0 &&
         z.chargeCooldown <= 0 &&
@@ -2294,23 +2910,50 @@ export class ZombieManager {
         navGrid.hasLineOfSight(z.root.position.x, z.root.position.z, targetX, targetZ, 0.42)
       ) {
         z.chargeTimer = 1.15;
-        z.chargeCooldown = 6.2;
-        this.sound.playHeavyGroan();
+        z.chargeCooldown = 6.5;
+        this.sound.playArmoredGroan();
       }
 
-      let [dirX, dirZ] = navGrid.getDirection(z.root.position.x, z.root.position.z, targetX, targetZ);
+      let dirX = 0;
+      let dirZ = 0;
+      // Follow A* recovery path if active (navigates cleanly around furniture, doorways, stairs)
+      if (z.recoveryPath.length > 0 && z.recoveryWaypointIdx < z.recoveryPath.length) {
+        let wp = z.recoveryPath[z.recoveryWaypointIdx];
+        let wx = wp[0] - z.root.position.x;
+        let wz = wp[1] - z.root.position.z;
+        let wDist = Math.hypot(wx, wz);
+        while (wDist < 0.62 && z.recoveryWaypointIdx < z.recoveryPath.length - 1) {
+          z.recoveryWaypointIdx++;
+          wp = z.recoveryPath[z.recoveryWaypointIdx];
+          wx = wp[0] - z.root.position.x;
+          wz = wp[1] - z.root.position.z;
+          wDist = Math.hypot(wx, wz);
+        }
+        if (wDist < 0.62 && z.recoveryWaypointIdx >= z.recoveryPath.length - 1) {
+          z.recoveryPath = [];
+          z.recoveryWaypointIdx = 0;
+          [dirX, dirZ] = navGrid.getDirection(z.root.position.x, z.root.position.z, targetX, targetZ);
+        } else if (wDist > 0.01) {
+          dirX = wx / wDist;
+          dirZ = wz / wDist;
+        }
+      } else {
+        [dirX, dirZ] = navGrid.getDirection(z.root.position.x, z.root.position.z, targetX, targetZ);
+      }
 
-      // Experimental Stalker aggressive weaving flank; standard natural flanking spread
-      if (z.type === 'stalker' && distToTarget < 9.5 && distToTarget > 2.0) {
-        const weaveWeight = 0.44 * Math.min(1, (distToTarget - 1.8) / 4.0);
-        dirX += -dirZ * z.flankSign * weaveWeight;
-        dirZ += dirX * z.flankSign * weaveWeight;
-      } else if (distToTarget < 4.5 && distToTarget > 1.35) {
-        const flankWeight = (1 - (distToTarget - 1.35) / 3.15) * 0.28;
-        const perpX = -dirZ * z.flankSign;
-        const perpZ = dirX * z.flankSign;
-        dirX += perpX * flankWeight;
-        dirZ += perpZ * flankWeight;
+      // Agile Test Subject aggressive weaving flank; standard natural flanking spread
+      if (z.recoveryPath.length === 0) {
+        if (z.type === 'agile_subject' && distToTarget < 9.5 && distToTarget > 2.0) {
+          const weaveWeight = 0.42 * Math.min(1, (distToTarget - 1.8) / 4.0);
+          dirX += -dirZ * z.flankSign * weaveWeight;
+          dirZ += dirX * z.flankSign * weaveWeight;
+        } else if (distToTarget < 4.5 && distToTarget > 1.35) {
+          const flankWeight = (1 - (distToTarget - 1.35) / 3.15) * 0.28;
+          const perpX = -dirZ * z.flankSign;
+          const perpZ = dirX * z.flankSign;
+          dirX += perpX * flankWeight;
+          dirZ += perpZ * flankWeight;
+        }
       }
 
       // Crowd separation & tangential sidestep around blocking zombies
@@ -2339,15 +2982,42 @@ export class ZombieManager {
         }
       }
 
-      // Unstuck nudge if zombie barely moved over the last 0.65s
+      // Multi-stage stuck detection & recovery (guarantees crawlers & zombies never stall a round)
       z.stuckTimer += dt;
-      if (z.stuckTimer >= 0.65) {
+      if (z.stuckTimer >= 0.70) {
         const moved = Math.hypot(z.root.position.x - z.lastCheckX, z.root.position.z - z.lastCheckZ);
-        if (moved < 0.14 && distToTarget > 2.0 && z.staggerTimer <= 0) {
-          z.unstuckTimer = 0.45;
-          z.flankSign = -z.flankSign;
-          z.unstuckDirX = -dirZ * z.flankSign;
-          z.unstuckDirZ = dirX * z.flankSign;
+        const minExpectedMove = z.isCrawler ? 0.09 : 0.14;
+        if (moved < minExpectedMove && distToTarget > 1.8 && z.staggerTimer <= 0 && !z.isFrozen) {
+          z.totalStuckSeconds += z.stuckTimer;
+          if (z.totalStuckSeconds >= 4.2) {
+            // Stage 3: Relocate cleanly to nearest walkable nav cell clear of geometry
+            const [safeX, safeZ] = navGrid.findNearestWalkablePoint(z.root.position.x, z.root.position.z, 0.45);
+            z.root.position.x = safeX;
+            z.root.position.z = safeZ;
+            z.recoveryPath = navGrid.findPath(safeX, safeZ, targetX, targetZ);
+            z.recoveryWaypointIdx = 0;
+            z.totalStuckSeconds = 0;
+            this.onZombieStuck?.(z.id, safeX, safeZ);
+          } else if (z.totalStuckSeconds >= 2.0) {
+            // Stage 2: Compute A* path around doors, furniture, stairs, and narrow passages
+            const path = navGrid.findPath(z.root.position.x, z.root.position.z, targetX, targetZ);
+            if (path.length > 0) {
+              z.recoveryPath = path;
+              z.recoveryWaypointIdx = 0;
+            }
+            z.unstuckTimer = 0.55;
+            z.flankSign = -z.flankSign;
+            z.unstuckDirX = -dirZ * z.flankSign;
+            z.unstuckDirZ = dirX * z.flankSign;
+          } else {
+            // Stage 1: Tangential sidestep nudge
+            z.unstuckTimer = 0.45;
+            z.flankSign = -z.flankSign;
+            z.unstuckDirX = -dirZ * z.flankSign;
+            z.unstuckDirZ = dirX * z.flankSign;
+          }
+        } else {
+          z.totalStuckSeconds = Math.max(0, z.totalStuckSeconds - 0.5);
         }
         z.lastCheckX = z.root.position.x;
         z.lastCheckZ = z.root.position.z;
@@ -2365,7 +3035,8 @@ export class ZombieManager {
       moveX /= mLen;
       moveZ /= mLen;
 
-      const moveSpeed = z.speed * speedMult;
+      const chargeMult = z.type === 'armored_unit' && z.chargeTimer > 0 ? 1.45 : 1.0;
+      const moveSpeed = z.speed * chargeMult * speedMult;
       const nextX = z.root.position.x + moveX * moveSpeed * dt;
       const nextZ = z.root.position.z + moveZ * moveSpeed * dt;
       const [rx, rz] = resolveCircleColliders(
@@ -2398,7 +3069,7 @@ export class ZombieManager {
       while (diff < -Math.PI) diff += Math.PI * 2;
       z.yaw += diff * Math.min(1, dt * 8);
 
-      const phaseScale = z.isCrawler ? 4.4 : z.movementType === 'sprinter' ? 3.5 : 2.8;
+      const phaseScale = z.isCrawler ? 4.4 : z.movementType === 'sprinter' ? 3.25 : 2.8;
       z.walkPhase += dt * moveSpeed * phaseScale;
     }
 
@@ -2534,7 +3205,7 @@ export class ZombieManager {
       const dzP = z.root.position.z - playerZ;
       const distSqToPlayer = dxP * dxP + dzP * dzP;
       const lodDistSq = this.simplifiedEffects ? 14 * 14 : 24 * 24;
-      if (distSqToPlayer > lodDistSq && z.attackAnim <= 0 && z.lungeTimer <= 0 && ((this.animFrameCounter + z.id) & 1) !== 0) {
+      if (distSqToPlayer > lodDistSq && z.attackAnim <= 0 && z.lungeTimer <= 0 && z.lungeWindupTimer <= 0 && ((this.animFrameCounter + z.id) & 1) !== 0) {
         if (z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') {
           z.root.position.y = baseFloorY;
         }
@@ -2601,17 +3272,17 @@ export class ZombieManager {
           fp.mesh.scale.setScalar(Math.max(0.15, sc));
           fp.mesh.rotation.y = nowSec * 5 + fp.phase;
         }
-      } else if (z.type === 'heavy_subject') {
+      } else if (z.type === 'armored_unit') {
         z.root.position.y = baseFloorY + Math.abs(Math.sin(z.walkPhase)) * 0.035;
         const charging = z.chargeTimer > 0;
         const windingUp = z.slamWindupTimer > 0;
         const slamSwing = Math.sin(z.attackAnim * Math.PI);
-        if (z.leftLeg) z.leftLeg.rotation.x = stride * (charging ? 0.65 : 0.38);
-        if (z.rightLeg) z.rightLeg.rotation.x = -stride * (charging ? 0.65 : 0.38);
+        if (z.leftLeg) z.leftLeg.rotation.x = stride * (charging ? 0.62 : 0.36);
+        if (z.rightLeg) z.rightLeg.rotation.x = -stride * (charging ? 0.62 : 0.36);
         if (z.torso) {
           z.torso.position.y = z.torsoBaseY;
-          z.torso.rotation.x = (charging ? 0.28 : 0.10) + (windingUp ? -0.25 : slamSwing * 0.35) + staggerTilt * 0.3;
-          z.torso.rotation.z = stride * 0.06;
+          z.torso.rotation.x = (charging ? 0.26 : 0.10) + (windingUp ? -0.26 : slamSwing * 0.36) + staggerTilt * 0.3;
+          z.torso.rotation.z = stride * 0.055;
         }
         if (z.leftArm) {
           z.leftArm.rotation.x = windingUp ? -2.4 : -0.35 - slamSwing * 1.5 + stride * 0.2;
@@ -2621,8 +3292,27 @@ export class ZombieManager {
           z.rightArm.rotation.x = windingUp ? -2.4 : -0.35 - slamSwing * 1.5 - stride * 0.2;
           z.rightArm.rotation.z = -0.16;
         }
+        // Clear armor hit flash & damage tint on containment armor plates
+        for (let m = 0; m < z.armorPlateMats.length; m++) {
+          const mat = z.armorPlateMats[m];
+          if (z.armorFlashTimer > 0) {
+            mat.emissive.setHex(0xff8c2a);
+            mat.emissiveIntensity = 1.6 * (z.armorFlashTimer / 0.16);
+          } else {
+            mat.emissive.setHex(0x000000);
+            mat.emissiveIntensity = 0;
+          }
+        }
+        if (z.weakPointGlowMat) {
+          const basePulse = (z.armorBroken ? 4.8 : 3.1) + Math.sin(nowSec * 6.5 + z.id) * 0.65;
+          z.weakPointGlowMat.emissiveIntensity = z.armorFlashTimer > 0 ? basePulse + 2.2 : basePulse;
+        }
         if (z.houndLight) {
-          z.houndLight.intensity = charging || windingUp ? 8.5 : 4.2;
+          const lightVisible = allowHoundLights && distSqToPlayer < 22 * 22;
+          z.houndLight.visible = lightVisible;
+          if (lightVisible) {
+            z.houndLight.intensity = charging || windingUp ? 7.8 : z.armorBroken ? 5.2 : 3.6;
+          }
         }
       } else if (z.isCrawler) {
         z.root.position.y = baseFloorY;
@@ -2645,14 +3335,17 @@ export class ZombieManager {
           z.rightArm.rotation.x = -1.15 - stride * 0.65 - crawlSwipe * 0.95 - flinch * 0.4;
           z.rightArm.rotation.z = -0.24 - Math.max(0, -stride) * 0.15;
         }
-      } else if (z.movementType === 'sprinter' || z.type === 'stalker') {
+      } else if (z.movementType === 'sprinter' || z.type === 'agile_subject') {
         const isBreaking = z.entryPhase === 'breaking_barricade';
-        const strideAmp = isBreaking ? 0.10 : z.type === 'stalker' ? 0.98 : 0.84;
-        const isLunging = z.type === 'stalker' && z.lungeTimer > 0;
+        const isAgile = z.type === 'agile_subject';
+        const isWindingLunge = isAgile && z.lungeWindupTimer > 0;
+        const strideAmp = isBreaking || isWindingLunge ? 0.10 : isAgile ? 1.02 : 0.82;
+        const isLunging = isAgile && z.lungeTimer > 0;
         const lungeArc = isLunging ? Math.sin((1 - z.lungeTimer / Math.max(0.01, z.lungeDuration)) * Math.PI) * 0.32 : 0;
-        const runBounce = isBreaking || z.entryPhase === 'climbing_in' ? 0 : Math.abs(Math.cos(z.walkPhase)) * 0.065;
+        const crouchDip = isWindingLunge ? -0.18 : 0;
+        const runBounce = isBreaking || z.entryPhase === 'climbing_in' || isWindingLunge ? 0 : Math.abs(Math.cos(z.walkPhase)) * 0.065;
         if (z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') {
-          z.root.position.y = baseFloorY + runBounce + lungeArc;
+          z.root.position.y = baseFloorY + runBounce + lungeArc + crouchDip;
         }
         if (z.leftLeg) z.leftLeg.rotation.x = stride * strideAmp;
         if (z.rightLeg) z.rightLeg.rotation.x = -stride * strideAmp;
@@ -2660,21 +3353,28 @@ export class ZombieManager {
         const swipe = Math.sin(z.attackAnim * Math.PI) * 1.45;
         if (z.torso) {
           z.torso.position.y = z.torsoBaseY;
-          z.torso.rotation.x = (z.type === 'stalker' ? 0.48 : 0.34) + staggerTilt;
+          z.torso.rotation.x = (isWindingLunge ? 0.82 : isAgile ? 0.54 : 0.34) + staggerTilt;
           z.torso.rotation.y = stride * 0.14 + flinch * 0.42 * z.meleeFlinchSide;
           z.torso.rotation.z = stride * 0.10 + flinch * 0.16 * z.meleeFlinchSide;
         }
         if (z.head) {
-          z.head.rotation.x = -0.26 + staggerTilt * 0.85 - flinch * 0.25;
+          z.head.rotation.x = (isWindingLunge ? -0.52 : isAgile ? -0.34 : -0.26) + staggerTilt * 0.85 - flinch * 0.25;
           z.head.rotation.z = -stride * 0.14 - flinch * 0.22 * z.meleeFlinchSide;
         }
         if (z.leftArm) {
-          z.leftArm.rotation.x = -0.62 - stride * 0.52 - swipe - flinch * 0.55;
+          z.leftArm.rotation.x = (isWindingLunge ? -1.45 : -0.62 - stride * 0.52) - swipe - flinch * 0.55;
           z.leftArm.rotation.z = 0.12 + flinch * 0.35;
         }
         if (z.rightArm) {
-          z.rightArm.rotation.x = -0.62 + stride * 0.52 - swipe * 0.95 - flinch * 0.45;
+          z.rightArm.rotation.x = (isWindingLunge ? -1.45 : -0.62 + stride * 0.52) - swipe * 0.95 - flinch * 0.45;
           z.rightArm.rotation.z = -0.12 - flinch * 0.35;
+        }
+        if (isAgile && z.houndLight) {
+          const lightVisible = allowHoundLights && distSqToPlayer < 20 * 20;
+          z.houndLight.visible = lightVisible;
+          if (lightVisible) {
+            z.houndLight.intensity = isWindingLunge ? 6.8 : isLunging ? 5.2 : 2.6;
+          }
         }
       } else {
         const isBreaking = z.entryPhase === 'breaking_barricade';
@@ -2708,11 +3408,46 @@ export class ZombieManager {
     }
   }
 
+  private disposeZombie(z: Zombie): void {
+    this.scene.remove(z.root);
+    for (let i = 0; i < z.disposableResources.length; i++) {
+      z.disposableResources[i].dispose();
+    }
+    z.disposableResources.length = 0;
+  }
+
   public clearAll(): void {
-    for (const z of this.zombies) {
-      this.scene.remove(z.root);
+    for (let i = 0; i < this.zombies.length; i++) {
+      this.disposeZombie(this.zombies[i]);
     }
     this.zombies = [];
     this.playerIsDowned = false;
+  }
+
+  public dispose(): void {
+    this.clearAll();
+    this.hitboxMat.dispose();
+    this.debugHeadMat.dispose();
+    this.debugBodyMat.dispose();
+    this.debugWeakPointMat.dispose();
+    this.headHitboxGeo.dispose();
+    this.bodyHitboxGeo.dispose();
+    this.legsHitboxGeo.dispose();
+    this.armoredHeadHitboxGeo.dispose();
+    this.armoredWeakPointGeo.dispose();
+    this.armoredBodyHitboxGeo.dispose();
+    this.armoredLegsHitboxGeo.dispose();
+    this.agileHeadHitboxGeo.dispose();
+    this.agileBodyHitboxGeo.dispose();
+    this.agileLegsHitboxGeo.dispose();
+    this.houndHeadHitboxGeo.dispose();
+    this.houndBodyHitboxGeo.dispose();
+    this.flameGeo.dispose();
+    this.flameMatOuter.dispose();
+    this.flameMatInner.dispose();
+    this.chillAuraGeo.dispose();
+    this.chillAuraMat.dispose();
+    this.freezeShellGeo.dispose();
+    this.freezeShellMat.dispose();
   }
 }

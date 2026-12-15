@@ -12,6 +12,10 @@ import {
   OrdnanceLockerState,
   OverclockStationState,
   PowerSwitchState,
+  ProjectEchoClueDef,
+  ProjectEchoClueId,
+  ProjectEchoMapObjects,
+  ProjectEchoTerminalDef,
   PrototypePedestalState,
   QuestCollectibleDef,
   QuestDossierDef,
@@ -27,6 +31,13 @@ import {
 } from './types';
 import { WEAPON_DEFS } from './weapons';
 import { buildSurfaceExpansion } from './mapExpansion';
+import {
+  buildDepartmentArchitecture,
+  createDepartmentMaterials,
+  DepartmentId,
+  getDepartmentForZone,
+} from './departmentArchitecture';
+import { buildPhase3Interiors } from './interiorDesign';
 
 export interface FacilityLight {
   light: THREE.PointLight;
@@ -63,6 +74,7 @@ export interface FacilityMap {
   questDossiers: QuestDossierDef[];
   questSwitches: QuestSwitchDef[];
   prototypePedestals: PrototypePedestalState[];
+  projectEcho: ProjectEchoMapObjects;
   walkableSurfaces: WalkableSurface[];
   traps: TrapDef[];
   buildableParts: BuildablePartDef[];
@@ -132,6 +144,257 @@ function makeSignTexture(title: string, subtitle: string, accentHex = '#e6a832')
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+function makeWaveformCrtTexture(
+  colorHex: string,
+  bgHex: string,
+  headerText: string,
+  variant: 'sine' | 'pulse' | 'bars' | 'static'
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, 256, 160);
+
+  // Subtle phosphor oscilloscope grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 1;
+  for (let gx = 16; gx < 256; gx += 32) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 22);
+    ctx.lineTo(gx, 146);
+    ctx.stroke();
+  }
+  for (let gy = 34; gy < 150; gy += 28) {
+    ctx.beginPath();
+    ctx.moveTo(10, gy);
+    ctx.lineTo(246, gy);
+    ctx.stroke();
+  }
+
+  // Header strip
+  ctx.fillStyle = colorHex;
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(headerText, 12, 8);
+  ctx.textAlign = 'right';
+  ctx.fillText('CH-01', 244, 8);
+
+  // Waveform / readout
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 2.4;
+  ctx.shadowColor = colorHex;
+  ctx.shadowBlur = 6;
+  if (variant === 'sine') {
+    ctx.beginPath();
+    for (let x = 12; x <= 244; x += 3) {
+      const t = (x - 12) / 232;
+      const y = 88 + Math.sin(t * Math.PI * 10) * 28 * (0.45 + 0.55 * Math.sin(t * Math.PI * 3));
+      if (x === 12) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  } else if (variant === 'pulse') {
+    ctx.beginPath();
+    for (let x = 12; x <= 244; x += 4) {
+      const t = (x - 12) / 232;
+      const spike = Math.abs(Math.sin(t * Math.PI * 7)) > 0.82 ? (Math.sin(t * 73) > 0 ? -36 : 34) : Math.sin(t * 40) * 8;
+      const y = 88 + spike;
+      if (x === 12) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  } else if (variant === 'bars') {
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = colorHex;
+    for (let i = 0; i < 14; i++) {
+      const h = 18 + Math.round(((Math.sin(i * 1.7 + 0.5) + 1) * 0.5) * 68);
+      ctx.fillRect(16 + i * 16, 134 - h, 10, h);
+    }
+  } else {
+    ctx.shadowBlur = 0;
+    for (let y = 26; y < 144; y += 4) {
+      ctx.fillStyle = y % 8 === 0 ? colorHex : 'rgba(255,255,255,0.16)';
+      ctx.globalAlpha = 0.25 + ((y * 37) % 10) * 0.04;
+      ctx.fillRect(12, y, 232, 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // CRT scanline overlay
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  for (let sy = 0; sy < 160; sy += 3) {
+    ctx.fillRect(0, sy, 256, 1);
+  }
+  // Bezel vignette border
+  ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, 250, 154);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeAnalogGaugePanelTexture(accentHex: string, panelTint = '#282d33'): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = panelTint;
+  ctx.fillRect(0, 0, 256, 512);
+
+  // Riveted industrial frame & horizontal module seams
+  ctx.strokeStyle = '#14181d';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, 248, 504);
+  for (const sy of [130, 260, 390]) {
+    ctx.fillStyle = '#15191e';
+    ctx.fillRect(8, sy, 240, 4);
+  }
+
+  // Top two illuminated VU / pressure dials
+  for (let i = 0; i < 2; i++) {
+    const cx = i === 0 ? 74 : 182;
+    const cy = 68;
+    ctx.fillStyle = '#111418';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 34, Math.PI * 0.85, Math.PI * 2.15);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    // Dial needle
+    ctx.strokeStyle = '#181410';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + 8);
+    ctx.lineTo(cx + (i === 0 ? 18 : -14), cy - 22);
+    ctx.stroke();
+    ctx.strokeStyle = '#4c5560';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Middle indicator lamp matrix (amber/green retro mainframe glow)
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 6; col++) {
+      const lx = 34 + col * 37;
+      const ly = 156 + row * 24;
+      const lit = (row * 5 + col * 3) % 4 !== 0;
+      ctx.fillStyle = lit ? accentHex : '#2a221c';
+      ctx.beginPath();
+      ctx.arc(lx, ly, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Lower industrial breaker / toggle switch rows
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 4; col++) {
+      const bx = 28 + col * 52;
+      const by = 282 + row * 34;
+      ctx.fillStyle = '#161a1f';
+      ctx.fillRect(bx, by, 38, 22);
+      ctx.fillStyle = (row + col) % 2 === 0 ? '#7a3328' : '#4a5460';
+      ctx.fillRect(bx + 6, by + 4, 14, 14);
+    }
+  }
+
+  // Bottom ventilation louver slats
+  ctx.fillStyle = '#121519';
+  for (let vy = 410; vy < 490; vy += 12) {
+    ctx.fillRect(24, vy, 208, 6);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function drawEchoTerminalScreen(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  mode: 'corrupted' | 'active' | 'complete',
+  cluesFound: number
+): void {
+  ctx.fillStyle = mode === 'complete' ? '#071b18' : '#081710';
+  ctx.fillRect(0, 0, w, h);
+
+  const accent = mode === 'complete' ? '#4ef2c8' : '#42e880';
+  const dimAccent = mode === 'complete' ? 'rgba(78,242,200,0.22)' : 'rgba(66,232,128,0.20)';
+
+  // Static interference lines when corrupted or incomplete
+  if (mode !== 'complete') {
+    for (let y = 12; y < h - 12; y += 5) {
+      ctx.fillStyle = dimAccent;
+      const barW = ((y * 41) % 140) + 60;
+      const barX = (y * 23) % (w - barW);
+      ctx.fillRect(barX, y, barW, 2);
+    }
+  }
+
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(8, 8, w - 16, h - 16);
+
+  ctx.fillStyle = accent;
+  ctx.font = 'bold 16px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+
+  if (mode === 'corrupted') {
+    ctx.fillText('SIGNAL // ECHO-09', 18, 18);
+    ctx.font = 'bold 13px monospace';
+    ctx.fillStyle = '#9cf5bc';
+    ctx.fillText('STATUS: CORRUPTED LOG', 18, 46);
+    ctx.fillText('CARRIER: ACTIVE (WEAK)', 18, 68);
+    ctx.fillText('DATA BLOCKS: [ERR] [ERR]', 18, 90);
+    ctx.fillStyle = '#f2c14e';
+    ctx.fillText('> PRESS USE TO INSPECT', 18, 122);
+  } else if (mode === 'active') {
+    ctx.fillText('PROJECT ECHO // RECOVERY', 18, 18);
+    ctx.font = 'bold 14px monospace';
+    ctx.fillStyle = '#9cf5bc';
+    ctx.fillText(`CLUES VERIFIED: ${cluesFound} / 3`, 18, 48);
+    ctx.fillStyle = cluesFound >= 3 ? '#4ef2c8' : '#f2c14e';
+    ctx.fillText(
+      cluesFound >= 3 ? '> READY TO RESTORE ARCHIVE' : '> LOCATE MISSING RECORDS',
+      18,
+      78
+    );
+    ctx.fillStyle = '#7cdba0';
+    ctx.font = '12px monospace';
+    ctx.fillText('SECTORS: RESEARCH / BARRACKS / POWER', 18, 114);
+  } else {
+    ctx.fillText('PROJECT ECHO // RESTORED', 18, 18);
+    ctx.font = 'bold 13px monospace';
+    ctx.fillStyle = '#b4fff0';
+    ctx.fillText('ARCHIVE INTEGRITY: 100%', 18, 48);
+    ctx.fillText('03:17 GRID SHUTDOWN LOGGED', 18, 72);
+    ctx.fillText('ANOMALY SEALED — SIGNAL CLOSED', 18, 96);
+    ctx.fillStyle = '#4ef2c8';
+    ctx.fillText('STATUS: COMPLETE', 18, 124);
+  }
+
+  // CRT scanlines
+  ctx.fillStyle = 'rgba(0,0,0,0.24)';
+  for (let sy = 0; sy < h; sy += 3) {
+    ctx.fillRect(0, sy, w, 1);
+  }
 }
 
 function loadTileTexture(
@@ -292,19 +555,65 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     'win_ops_east',
   ]);
 
-  // Helper to create a textured concrete wall with accurate UV repeat & AABB collider
-  const addWall = (x1: number, z1: number, x2: number, z2: number, yMin = 0, yMax = WALL_H, addCollider = true) => {
-    const dx = x2 - x1;
-    const dz = z2 - z1;
-    const len = Math.hypot(dx, dz);
-    if (len < 0.05) return;
-    const h = yMax - yMin;
-    const cx = (x1 + x2) * 0.5;
-    const cz = (z1 + z2) * 0.5;
-    const isHorizontal = Math.abs(dx) >= Math.abs(dz);
-    const sx = isHorizontal ? len : WALL_T;
-    const sz = isHorizontal ? WALL_T : len;
+  // Department-specific PBR material library (Military, Research, Industrial)
+  const deptMats = createDepartmentMaterials(texLoader, loadTileTexture);
 
+  const getZoneAtCoord = (x: number, z: number): ZoneId => {
+    if (z >= 45) return 'aux_research';
+    if (z >= 7) {
+      if (x < -24) return 'security_annex';
+      if (x > 24) return 'warehouse';
+      return 'exterior';
+    }
+    if (z < -37) {
+      if (x < -10) return 'tunnels';
+      if (x > 10) return 'containment';
+      return 'reactor';
+    }
+    if (z < -31) {
+      if (x < -10) return 'tunnels';
+      if (x > 10) return 'containment';
+      return 'testing';
+    }
+    if (x < -24) return 'service_tunnel';
+    if (x > 24 && z > -13) return 'warehouse';
+    if (z > -7) {
+      if (x < -7) return 'loading';
+      if (x > 7) return 'ops';
+      return 'lab';
+    }
+    if (z > -13) {
+      if (x < -10) return 'loading';
+      if (x > 10) return 'ops';
+      return 'barracks';
+    }
+    if (x < -10) return 'power';
+    if (x > 24) return 'archives';
+    if (x > 10) return 'research';
+    if (z < -21) return 'testing';
+    return 'barracks';
+  };
+
+  const isInsideExteriorYard = (x: number, z: number): boolean =>
+    z > 7.2 && z < 44.8 && x > -23.8 && x < 23.8;
+
+  const isInsideAnyInteriorRoom = (x: number, z: number): boolean => {
+    if (isInsideExteriorYard(x, z)) return false;
+    if (z >= 45 && z <= 61 && x >= -18 && x <= 18) return true; // aux_research
+    if (z >= 7 && z <= 31 && x >= -42 && x <= -24) return true; // security_annex
+    if (z >= -13 && z <= 35 && x >= 24 && x <= 44) return true; // warehouse
+    if (z >= -31 && z <= 7 && x >= -36 && x <= -24) return true; // service_tunnel
+    if (z >= -7 && z <= 7 && x >= -24 && x <= 24) return true; // loading, lab, ops
+    if (z >= -13 && z <= -7 && x >= -24 && x <= 24) return true; // loading, barracks, ops
+    if (z >= -21 && z <= -13 && x >= -24 && x <= 40) return true; // power, barracks, research, archives
+    if (z >= -31 && z <= -21 && x >= -24 && x <= 40) return true; // power, testing, research, archives
+    if (z >= -37 && z <= -31 && x >= -36 && x <= 34) return true; // tunnels, testing, containment
+    if (z >= -47 && z <= -37 && x >= -36 && x <= 34) return true; // tunnels, reactor, containment
+    if (z >= -53 && z <= -47 && x >= -10 && x <= 10) return true; // reactor north bay
+    return false;
+  };
+
+  const makeFallbackConcreteMat = (len: number, h: number): THREE.MeshStandardMaterial => {
     const mat = new THREE.MeshStandardMaterial({
       map: wallColor.clone(),
       normalMap: wallNormal.clone(),
@@ -317,8 +626,60 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     if (mat.map) { mat.map.needsUpdate = true; mat.map.repeat.set(repU, repV); }
     if (mat.normalMap) { mat.normalMap.needsUpdate = true; mat.normalMap.repeat.set(repU, repV); }
     if (mat.roughnessMap) { mat.roughnessMap.needsUpdate = true; mat.roughnessMap.repeat.set(repU, repV); }
+    return mat;
+  };
 
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, h, sz), mat);
+  // Helper to create a department-differentiated wall with per-side PBR material & AABB collider
+  const addWall = (x1: number, z1: number, x2: number, z2: number, yMin = 0, yMax = WALL_H, addCollider = true) => {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) return;
+    const h = yMax - yMin;
+    const cx = (x1 + x2) * 0.5;
+    const cz = (z1 + z2) * 0.5;
+    const isHorizontal = Math.abs(dx) >= Math.abs(dz);
+    const sx = isHorizontal ? len : WALL_T;
+    const sz = isHorizontal ? WALL_T : len;
+
+    // Sample both sides of the wall to assign each face its room's department material
+    const probe = 1.05;
+    const posX = isHorizontal ? cx : cx + probe;
+    const posZ = isHorizontal ? cz + probe : cz;
+    const negX = isHorizontal ? cx : cx - probe;
+    const negZ = isHorizontal ? cz - probe : cz;
+
+    const posInRoom = isInsideAnyInteriorRoom(posX, posZ);
+    const negInRoom = isInsideAnyInteriorRoom(negX, negZ);
+    const posDept: DepartmentId | null = posInRoom ? getDepartmentForZone(getZoneAtCoord(posX, posZ)) : null;
+    const negDept: DepartmentId | null = negInRoom ? getDepartmentForZone(getZoneAtCoord(negX, negZ)) : null;
+
+    let wallMaterial: THREE.Material | THREE.Material[];
+    if (posDept && negDept && posDept === negDept) {
+      wallMaterial = deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H);
+    } else if (posDept || negDept) {
+      // Shared wall between two different departments, or interior/exterior perimeter wall
+      const posMat = posDept
+        ? deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H)
+        : makeFallbackConcreteMat(len, h);
+      const negMat = negDept
+        ? deptMats.getWallMaterial(negDept, len, yMin, yMax, WALL_H)
+        : makeFallbackConcreteMat(len, h);
+      const edgeMat = posDept
+        ? deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H)
+        : negMat;
+      if (isHorizontal) {
+        // BoxGeometry face order: [+X, -X, +Y, -Y, +Z, -Z]
+        wallMaterial = [edgeMat, edgeMat, edgeMat, edgeMat, posMat, negMat];
+      } else {
+        wallMaterial = [posMat, negMat, edgeMat, edgeMat, edgeMat, edgeMat];
+      }
+    } else {
+      // Exterior perimeter fence wall (preserves Phase 1 concrete barrier look)
+      wallMaterial = makeFallbackConcreteMat(len, h);
+    }
+
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, h, sz), wallMaterial);
     mesh.position.set(cx, yMin + h * 0.5, cz);
     mesh.receiveShadow = true;
     mesh.castShadow = true;
@@ -368,7 +729,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     z1: number,
     x2: number,
     z2: number,
-    doorPos: number // coordinate along the wall axis
+    doorPos: number, // coordinate along the wall axis
+    exteriorLabel?: string
   ) => {
     const isEW = Math.abs(x2 - x1) >= Math.abs(z2 - z1);
     const doorW = 3.2;
@@ -409,10 +771,15 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       postR.position.set(doorPos + doorW * 0.5, doorH * 0.5, z);
       scene.add(postR);
 
-      // Overhead sign on both sides
-      const signTex = makeSignTexture(label, requiresPower ? `${cost} PTS • POWER REQ` : `${cost} PTS`, requiresPower ? '#ff5244' : '#e6a832');
+      // Overhead sign on both sides (supports distinct exterior-facing label when provided)
+      const subText = requiresPower ? `${cost} PTS • POWER REQ` : `${cost} PTS`;
+      const accentColor = requiresPower ? '#ff5244' : '#e6a832';
+      const signTex = makeSignTexture(label, subText, accentColor);
       const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-      const signF = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.85), signMat);
+      const frontMat = exteriorLabel
+        ? new THREE.MeshBasicMaterial({ map: makeSignTexture(exteriorLabel, subText, '#6cb8ff') })
+        : signMat;
+      const signF = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.85), frontMat);
       signF.position.set(doorPos, doorH + 0.5, z + 0.28);
       scene.add(signF);
       const signB = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.85), signMat);
@@ -520,15 +887,27 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       const sx = isEW ? shaftWidth : shaftDepth;
       const sz = isEW ? shaftDepth : shaftWidth;
 
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(sx, WALL_H, sz), shaftOuterMat);
+      const shaftDept: DepartmentId = isInsideAnyInteriorRoom(cx, cz)
+        ? getDepartmentForZone(getZoneAtCoord(cx, cz))
+        : 'industrial';
+      const housingMat = isInsideAnyInteriorRoom(cx, cz)
+        ? deptMats.getShaftMaterial(shaftDept)
+        : shaftOuterMat;
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(sx, WALL_H, sz), housingMat);
       housing.position.set(cx, WALL_H * 0.5, cz);
       housing.castShadow = true;
       housing.receiveShadow = true;
       scene.add(housing);
       staticSolidMeshes.push(housing);
 
-      // Steel collar & subtle red warning trim around bulkhead shaft so it blends with industrial architecture
-      const trimBand = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.06, 0.16, sz + 0.06), redAccentMat);
+      // Department-appropriate collar & base skirt around bulkhead shaft
+      const collarMat =
+        shaftDept === 'research'
+          ? deptMats.researchStainlessMat
+          : shaftDept === 'military'
+            ? deptMats.militarySteelMat
+            : redAccentMat;
+      const trimBand = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.06, 0.14, sz + 0.06), collarMat);
       trimBand.position.set(cx, 2.35, cz);
       scene.add(trimBand);
       const baseSkirt = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.08, 0.24, sz + 0.08), trimMat);
@@ -732,7 +1111,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   // --- ZONE 6: UNDERGROUND LOADING BAY (x: -24..-7, z: -13..7) ---
   // South wall: existing window at x=-15.5 + Exterior Airlock Door at x=-10.2 (1250 pts)
   addWindowWall('win_loading_south', 'loading', -24, 7, -13.0, 7, -15.5, 0, -1);
-  addDoorWall('door_loading_exterior', 'EXTERIOR GROUNDS', 1250, false, ['loading', 'exterior'], -13.0, 7, -7, 7, -10.2);
+  addDoorWall('door_loading_exterior', 'EXTERIOR GROUNDS', 1250, false, ['loading', 'exterior'], -13.0, 7, -7, 7, -10.2, 'LOADING BAY AIRLOCK');
   // West wall: existing window at z=-3.0 + Service Tunnel Door at z=2.2 (1000 pts)
   addWindowWall('win_loading_west', 'loading', -24, -13, -24, -0.5, -3.0, 1, 0);
   addDoorWall('door_loading_service', 'SERVICE TUNNEL', 1000, false, ['loading', 'service_tunnel'], -24, -0.5, -24, 7, 2.2);
@@ -1547,9 +1926,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
   };
 
-  // Starting Lab: side lab benches (kept clear of center spawn sightline!)
+  // Starting Lab: side lab benches (kept clear of center spawn sightline & Military Ops doorway)
   addPropBox(-4.6, 0.48, -3.8, 2.2, 0.96, 1.0, propSteelMat, true, 'lab_bench_west');
-  addPropBox(4.6, 0.48, -1.0, 1.0, 0.96, 2.4, propSteelMat, true, 'lab_bench_east');
+  addPropBox(3.8, 0.48, 6.15, 2.2, 0.96, 0.95, propSteelMat, true, 'lab_bench_east');
 
   // Military Barracks: 4 bunk beds arranged cleanly on left & right wings with huge center corridor
   const addBunk = (x: number, z: number, id: string) => {
@@ -1632,452 +2011,298 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   scene.add(reactorRing);
 
   // ============================================================
-  // SECRET OBJECTIVE: 3 HIDDEN RESEARCH DATA CORES
+  // EASY EASTER EGG: PROJECT ECHO
+  // Abandoned Research Terminal (Research Wing) + 3 Environmental Clues
+  // (Research Wing Document, Military Barracks Personnel Record, Power Station Technical Record)
+  // NOTE: Medium and Main Easter Eggs are intentionally not implemented in this version.
   // ============================================================
-  const addDataCore = (id: string, label: string, zone: ZoneId, x: number, y: number, z: number) => {
-    const mesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.22, 0),
-      new THREE.MeshStandardMaterial({
-        color: 0x38f2ff,
-        emissive: 0x18b8dd,
-        emissiveIntensity: 2.4,
-        roughness: 0.2,
-        metalness: 0.5,
-      })
+  const buildProjectEcho = (): ProjectEchoMapObjects => {
+    // 1. Abandoned Research Terminal (Research Wing — clear bay south of Precision Optics, facing +Z)
+    const tx = 19.6;
+    const tz = -26.4;
+    const tFacing = 0;
+
+    const termRoot = new THREE.Group();
+    termRoot.position.set(tx, 0, tz);
+    termRoot.rotation.y = tFacing;
+
+    // Industrial steel desk
+    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.08, 0.78), propSteelMat);
+    deskTop.position.set(0, 0.82, 0);
+    deskTop.castShadow = true;
+    deskTop.receiveShadow = true;
+    termRoot.add(deskTop);
+
+    for (const lx of [-0.68, 0.68]) {
+      for (const lz of [-0.32, 0.32]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.80, 0.07), trimMat);
+        leg.position.set(lx, 0.40, lz);
+        termRoot.add(leg);
+      }
+    }
+
+    // Retro CRT monitor casing + angled screen
+    const crtChassis = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.50, 0.44),
+      new THREE.MeshStandardMaterial({ color: 0x3b403c, roughness: 0.72, metalness: 0.25 })
     );
-    mesh.position.set(x, y, z);
-    scene.add(mesh);
-    const light = new THREE.PointLight(0x38f2ff, 2.2, 4.5, 1.8);
-    light.position.set(x, y, z);
-    scene.add(light);
-    dataCores.push({ id, label, zone, x, y, z, activated: false, mesh, light });
-  };
+    crtChassis.position.set(0.0, 1.13, -0.08);
+    crtChassis.castShadow = true;
+    termRoot.add(crtChassis);
 
-  addDataCore('core_1', 'DATA CORE ALPHA', 'lab', -4.6, 1.22, -3.8);
-  addDataCore('core_2', 'DATA CORE BETA', 'power', -17.0, 2.45, -20.5);
-  addDataCore('core_3', 'DATA CORE GAMMA', 'testing', 0, 1.18, -28.0);
+    const crtBack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.20), trimMat);
+    crtBack.position.set(0.0, 1.13, -0.34);
+    termRoot.add(crtBack);
 
-  // ============================================================
-  // FACILITY QUEST 2: THERMAL PURGE OVERRIDE (Cryo-Vortex Projector)
-  // 3 Cryo-Coolant Valves (grounded floor-to-ceiling pipes) + Containment Case
-  // ============================================================
-  const addQuestValve = (
-    id: string,
-    questId: string,
-    label: string,
-    zone: ZoneId,
-    x: number,
-    y: number,
-    z: number,
-    facing: number
-  ) => {
-    const root = new THREE.Group();
-    root.position.set(x, y, z);
-    root.rotation.y = facing;
-
-    // Grounded vertical coolant conduit running continuously from floor (y=0) up to ceiling
-    const pipe = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.11, WALL_H, 10),
-      propSteelMat
-    );
-    pipe.position.y = WALL_H * 0.5 - y;
-    root.add(pipe);
-
-    // Floor flange collar so the pipe visibly bolts into the metal deck
-    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.22, 0.10, 10), trimMat);
-    flange.position.y = 0.05 - y;
-    root.add(flange);
-
-    const wheelGroup = new THREE.Group();
-    wheelGroup.position.set(0, 0, 0.18);
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.22, 0.032, 8, 16),
-      new THREE.MeshStandardMaterial({ color: 0x38c8ee, roughness: 0.35, metalness: 0.65 })
-    );
-    wheelGroup.add(rim);
-    const spoke1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.035, 0.035), trimMat);
-    const spoke2 = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.42, 0.035), trimMat);
-    wheelGroup.add(spoke1, spoke2);
-    root.add(wheelGroup);
-
-    const indMat = new THREE.MeshStandardMaterial({
-      color: 0xffaa22,
-      emissive: 0xff8811,
-      emissiveIntensity: 2.0,
-    });
-    const ind = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), indMat);
-    ind.position.set(0, 0.34, 0.14);
-    root.add(ind);
-
-    const light = new THREE.PointLight(0x38d8ff, 2.0, 4.8, 1.8);
-    light.position.set(0, 0.2, 0.45);
-    root.add(light);
-
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.1, 0.34),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(label, 'CRYO COOLANT LINE', '#6beeff') })
-    );
-    sign.position.set(0, 0.68, 0.12);
-    root.add(sign);
-
-    scene.add(root);
-    questValves.push({
-      id,
-      questId,
-      label,
-      zone,
-      x,
-      y,
-      z,
-      purged: false,
-      wheel: wheelGroup,
-      indicatorMat: indMat,
-      light,
-    });
-  };
-
-  addQuestValve('valve_power', 'quest_cryo_override', 'CRYO VALVE ALPHA', 'power', -23.52, 1.45, -15.2, Math.PI / 2);
-  addQuestValve('valve_research', 'quest_cryo_override', 'CRYO VALVE BETA', 'research', 15.9, 1.45, -24.5, Math.PI / 2);
-
-  // ============================================================
-  // FACILITY QUEST 3: SINGULARITY CONTAINMENT PROTOCOL (Exclusive)
-  // Research Wing Terminal -> 3 Stabilizer Coils -> Testing Fabrication Pedestal
-  // ============================================================
-  const addQuestTerminal = (
-    id: string,
-    questId: string,
-    label: string,
-    zone: ZoneId,
-    x: number,
-    z: number,
-    facing: number
-  ) => {
-    const root = new THREE.Group();
-    root.position.set(x, 0, z);
-    root.rotation.y = facing;
-
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.56), trimMat);
-    base.position.y = 0.575;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    root.add(base);
+    const screenCanvas = document.createElement('canvas');
+    screenCanvas.width = 320;
+    screenCanvas.height = 192;
+    const sCtx = screenCanvas.getContext('2d')!;
+    drawEchoTerminalScreen(sCtx, 320, 192, 'corrupted', 0);
+    const screenTexture = new THREE.CanvasTexture(screenCanvas);
+    screenTexture.colorSpace = THREE.SRGBColorSpace;
 
     const screenMat = new THREE.MeshStandardMaterial({
-      color: 0xc05cff,
-      emissive: 0x9933dd,
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
+      map: screenTexture,
+      emissive: 0x35d975,
+      emissiveMap: screenTexture,
+      emissiveIntensity: 1.05,
+      roughness: 0.25,
+      metalness: 0.1,
     });
-    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 0.08), screenMat);
-    screen.position.set(0, 1.38, 0.10);
-    screen.rotation.x = -0.28;
-    root.add(screen);
+    const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.36), screenMat);
+    screenMesh.position.set(0.0, 1.14, 0.145);
+    termRoot.add(screenMesh);
 
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.25, 0.38),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(label, 'CLASSIFIED TERMINAL', '#c05cff') })
+    // Vintage mechanical keyboard + radio receiver unit beside CRT
+    const kb = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.045, 0.18), trimMat);
+    kb.position.set(0.0, 0.885, 0.22);
+    kb.rotation.x = 0.12;
+    termRoot.add(kb);
+
+    const radioBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.16, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0x3a3228, roughness: 0.75, metalness: 0.45 })
     );
-    sign.position.set(0, 1.92, 0.16);
-    root.add(sign);
+    radioBox.position.set(0.52, 0.94, 0.02);
+    termRoot.add(radioBox);
 
-    const light = new THREE.PointLight(0xb84dff, 2.4, 5.5, 1.8);
-    light.position.set(0, 1.5, 0.55);
-    root.add(light);
-
-    scene.add(root);
-    staticSolidMeshes.push(root);
-    // Orientation-aware solid collider matching terminal footprint (0.95m wide x 0.56m deep)
-    const isSide = Math.abs(Math.sin(facing)) > 0.5;
-    const hx = isSide ? 0.34 : 0.52;
-    const hz = isSide ? 0.52 : 0.34;
-    colliders.push({
-      minX: x - hx,
-      maxX: x + hx,
-      minZ: z - hz,
-      maxZ: z + hz,
-      kind: 'machine',
-      tag: id,
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0x42e880,
+      emissive: 0x35d975,
+      emissiveIntensity: 2.0,
     });
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), ledMat);
+    led.position.set(0.44, 0.97, 0.145);
+    termRoot.add(led);
 
-    questTerminals.push({
-      id,
-      questId,
-      label,
-      zone,
-      x,
-      z,
-      facing,
-      activated: false,
-      screenMat,
-      light,
-    });
-  };
+    // Scattered research papers on desk & floor
+    const paperMat = new THREE.MeshStandardMaterial({ color: 0xc8c0a8, roughness: 0.9, metalness: 0.0 });
+    const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.012, 0.30), paperMat);
+    p1.position.set(-0.48, 0.866, 0.10);
+    p1.rotation.y = 0.22;
+    const p2 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.01, 0.28), paperMat);
+    p2.position.set(-0.52, 0.876, 0.04);
+    p2.rotation.y = -0.18;
+    const pFloor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.008, 0.32), paperMat);
+    pFloor.position.set(-0.62, 0.006, 0.52);
+    pFloor.rotation.y = 0.48;
+    termRoot.add(p1, p2, pFloor);
 
-  // NOTE: Hard Main Story Easter Egg terminal/coils/pedestal/ciphers/switches are
-  // intentionally unplaced in this development stage (reserved for future development).
-  // The addQuestTerminal, addQuestDossier, addQuestSwitch, and addPrototypePedestal
-  // builders remain intact for Easy & Medium Easter Eggs and future expansion.
-
-  // Helper to build Prototype Containment / Fabrication Pedestals
-  const addPrototypePedestal = (
-    id: string,
-    questId: string,
-    rewardWeaponId: PrototypePedestalState['rewardWeaponId'],
-    label: string,
-    subtitle: string,
-    accentHex: string,
-    colorHex: number,
-    zone: ZoneId,
-    x: number,
-    z: number,
-    facing: number
-  ) => {
-    const root = new THREE.Group();
-    root.position.set(x, 0, z);
-    root.rotation.y = facing;
-
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.78, 1.0, 14), trimMat);
-    base.position.y = 0.5;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    root.add(base);
-
-    const topPlate = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.56, 0.58, 0.08, 14),
-      new THREE.MeshStandardMaterial({
-        color: colorHex,
-        emissive: colorHex,
-        emissiveIntensity: 0.4,
-        roughness: 0.25,
-        metalness: 0.7,
-      })
-    );
-    topPlate.position.y = 1.04;
-    root.add(topPlate);
-
-    const ringMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(0.54, 0.04, 10, 24),
-      new THREE.MeshStandardMaterial({
-        color: colorHex,
-        emissive: colorHex,
-        emissiveIntensity: 1.8,
-        roughness: 0.2,
-      })
-    );
-    ringMesh.rotation.x = Math.PI / 2;
-    ringMesh.position.y = 1.12;
-    root.add(ringMesh);
-
-    const beamMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.44, 2.8, 14, 1, true),
+    // Subtle green-tinted overhead industrial lamp shade (inspired by abandoned lab terminal)
+    const lampCord = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 1.35, 6), trimMat);
+    lampCord.position.set(0.18, 3.25, 0.12);
+    const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.18, 12, 1, true), trimMat);
+    lampShade.position.set(0.18, 2.55, 0.12);
+    const lampCone = new THREE.Mesh(
+      new THREE.ConeGeometry(0.95, 2.2, 14, 1, true),
       new THREE.MeshBasicMaterial({
-        color: colorHex,
+        color: 0x38e878,
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.032,
         side: THREE.DoubleSide,
         depthWrite: false,
+        blending: THREE.AdditiveBlending,
       })
     );
-    beamMesh.position.y = 2.4;
-    beamMesh.visible = false;
-    root.add(beamMesh);
+    lampCone.position.set(0.18, 1.45, 0.12);
+    termRoot.add(lampCord, lampShade, lampCone);
 
-    const previewGroup = new THREE.Group();
-    previewGroup.position.set(0, 1.48, 0);
-    root.add(previewGroup);
+    const termLight = new THREE.PointLight(0x3ce882, 2.2, 5.2, 1.8);
+    termLight.position.set(0.08, 1.65, 0.42);
+    termRoot.add(termLight);
 
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.5, 0.46),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(label, subtitle, accentHex) })
-    );
-    sign.position.set(0, 2.35, 0.35);
-    root.add(sign);
-
-    const light = new THREE.PointLight(colorHex, 1.2, 7.0, 1.7);
-    light.position.set(0, 1.75, 0.35);
-    root.add(light);
-
-    scene.add(root);
-    staticSolidMeshes.push(root);
-    const col: AABB = {
-      minX: x - 0.76,
-      maxX: x + 0.76,
-      minZ: z - 0.76,
-      maxZ: z + 0.76,
+    scene.add(termRoot);
+    staticSolidMeshes.push(termRoot);
+    colliders.push({
+      minX: tx - 0.82,
+      maxX: tx + 0.82,
+      minZ: tz - 0.44,
+      maxZ: tz + 0.44,
+      minY: 0,
+      maxY: 1.45,
       kind: 'machine',
-      tag: id,
+      tag: 'echo_research_terminal',
+    });
+
+    const updateScreen = (mode: 'corrupted' | 'active' | 'complete', cluesFound: number) => {
+      drawEchoTerminalScreen(sCtx, 320, 192, mode, cluesFound);
+      screenTexture.needsUpdate = true;
+      const col = mode === 'complete' ? 0x4ef2c8 : 0x3ce882;
+      screenMat.emissive.setHex(col);
+      ledMat.color.setHex(col);
+      ledMat.emissive.setHex(col);
+      termLight.color.setHex(col);
+      termLight.intensity = mode === 'complete' ? 2.8 : 2.2;
     };
-    colliders.push(col);
 
-    prototypePedestals.push({
-      id,
-      questId,
-      rewardWeaponId,
-      label,
-      zone,
-      x,
-      z,
-      facing,
-      state: 'locked',
-      timer: 0,
-      root,
-      previewGroup,
-      beamMesh,
-      ringMesh,
-      light,
-      collider: col,
+    const terminal: ProjectEchoTerminalDef = {
+      id: 'echo_research_terminal',
+      label: 'RESEARCH TERMINAL',
+      zone: 'research',
+      x: tx,
+      y: 1.14,
+      z: tz,
+      facing: tFacing,
+      screenMat,
+      screenCanvas,
+      screenTexture,
+      ledMat,
+      light: termLight,
+      updateScreen,
+    };
+
+    // 2. Three Environmental Investigation Clues (Research Wing, Military Barracks, Power Station)
+    const clues: ProjectEchoClueDef[] = [];
+    const buildClueProp = (cfg: {
+      id: ProjectEchoClueId;
+      label: string;
+      category: string;
+      header: string;
+      message: string;
+      zone: ZoneId;
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      folderColor: number;
+      accentColor: number;
+      teleportPos: { x: number; z: number; yaw: number };
+      needsSupportCrate?: boolean;
+    }) => {
+      if (cfg.needsSupportCrate) {
+        addSupportCrate(`crate_${cfg.id}`, cfg.x, cfg.z, 0, cfg.y - 0.02, 0.78, 0.58, true);
+      }
+      const g = new THREE.Group();
+      g.position.set(cfg.x, cfg.y, cfg.z);
+      g.rotation.y = cfg.rotY;
+
+      // Dossier binder / clipboard base
+      const binder = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, 0.026, 0.28),
+        new THREE.MeshStandardMaterial({ color: cfg.folderColor, roughness: 0.75, metalness: 0.15 })
+      );
+      binder.position.y = 0.013;
+      g.add(binder);
+
+      // Printed report sheet resting on top
+      const sheet = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.012, 0.22),
+        new THREE.MeshStandardMaterial({
+          color: 0xded6be,
+          emissive: 0x262218,
+          emissiveIntensity: 0.35,
+          roughness: 0.85,
+        })
+      );
+      sheet.position.set(0.01, 0.032, 0.0);
+      sheet.rotation.y = 0.08;
+      g.add(sheet);
+
+      // Subtle compact status beacon pin so players notice the record when nearby (no floating marker)
+      const indicatorMat = new THREE.MeshStandardMaterial({
+        color: cfg.accentColor,
+        emissive: cfg.accentColor,
+        emissiveIntensity: 1.6,
+        roughness: 0.3,
+      });
+      const clip = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.022, 0.035), indicatorMat);
+      clip.position.set(0, 0.042, -0.105);
+      g.add(clip);
+
+      scene.add(g);
+      clues.push({
+        id: cfg.id,
+        label: cfg.label,
+        category: cfg.category,
+        header: cfg.header,
+        message: cfg.message,
+        zone: cfg.zone,
+        x: cfg.x,
+        y: cfg.y + 0.04,
+        z: cfg.z,
+        teleportPos: cfg.teleportPos,
+        indicatorMat,
+        mesh: g,
+      });
+    };
+
+    // Clue 1: Research Wing — Research Document (on the SW lab equipment desk, ~7.2m from terminal)
+    buildClueProp({
+      id: 'echo_clue_research',
+      label: 'RESEARCH DOCUMENT',
+      category: 'EXPERIMENT LOG #14-B',
+      header: 'RESEARCH DOCUMENT // LOG #14-B',
+      message: 'Resonance chamber destabilized at 03:14. Containment telemetry spiked off-scale before the feed cut.',
+      zone: 'research',
+      x: 12.2,
+      y: 0.90,
+      z: -14.8,
+      rotY: 0.25,
+      folderColor: 0x2f434a,
+      accentColor: 0x45d8ff,
+      teleportPos: { x: 12.2, z: -16.1, yaw: Math.PI },
     });
-  };
 
-  // Medium Easter Egg Reward Pedestal (Research Wing)
-  addPrototypePedestal(
-    'pedestal_cryo',
-    'quest_cryo_override',
-    'cryo_vortex',
-    'CRYO CONTAINMENT',
-    'THERMAL PURGE PROTOCOL',
-    '#6beeff',
-    0x6beeff,
-    'research',
-    18.6,
-    -25.8,
-    -Math.PI / 2
-  );
-  // Easy Easter Egg Reward Pedestal (Military Barracks)
-  addPrototypePedestal(
-    'pedestal_vortex',
-    'quest_vortex_pulse',
-    'vortex_pulse_pistol',
-    'VORTEX LOCKBOX',
-    'PROJECT VORTEX RECOVERY',
-    '#39ff7a',
-    0x39ff7a,
-    'barracks',
-    8.4,
-    -12.6,
-    -Math.PI / 2
-  );
-
-  // Easy & Medium Easter Egg interactables (3rd Cryo Valve & Barracks Vortex Terminal)
-  addQuestValve('valve_barracks', 'quest_cryo_override', 'CRYO VALVE GAMMA', 'barracks', -2.8, 1.45, -20.52, 0);
-  addQuestTerminal('term_vortex', 'quest_vortex_pulse', 'VORTEX LOCKBOX TERMINAL', 'barracks', -9.35, -13.5, Math.PI / 2);
-
-  const addQuestDossier = (
-    id: string,
-    questId: string,
-    stageId: string,
-    label: string,
-    subtitle: string,
-    clueText: string,
-    zone: ZoneId,
-    x: number,
-    y: number,
-    z: number,
-    accentHex: number
-  ) => {
-    // Grounded steel field crate underneath every dossier so none ever float in midair
-    const crateH = Math.max(0.55, y - 0.04);
-    addSupportCrate(`crate_${id}`, x, z, 0, crateH, 0.72, 0.56, true);
-
-    const g = new THREE.Group();
-    g.position.set(x, crateH + 0.04, z);
-    const pad = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.05, 0.30),
-      new THREE.MeshStandardMaterial({ color: 0x20262e, roughness: 0.4, metalness: 0.65 })
-    );
-    const screen = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.06, 0.22),
-      new THREE.MeshStandardMaterial({
-        color: accentHex,
-        emissive: accentHex,
-        emissiveIntensity: 2.2,
-        roughness: 0.2,
-      })
-    );
-    screen.position.y = 0.01;
-    g.add(pad, screen);
-    scene.add(g);
-    const light = new THREE.PointLight(accentHex, 2.2, 4.5, 1.8);
-    light.position.set(x, crateH + 0.28, z);
-    scene.add(light);
-    questDossiers.push({ id, questId, stageId, label, subtitle, clueText, zone, x, y: crateH + 0.04, z, collected: false, mesh: g, light });
-  };
-
-  // Easy Easter Egg Dossier (Starting Lab — grounded crate clear of Loading Bay door)
-  addQuestDossier(
-    'dossier_vortex',
-    'quest_vortex_pulse',
-    'vortex_dossier',
-    'FIELD DOSSIER #04',
-    'PROJECT VORTEX',
-    'CLUE: ACTIVATE 3 RESONANCE NODES (LAB / POWER / TESTING), THEN DECODE BARRACKS TERMINAL.',
-    'lab',
-    -4.6,
-    0.84,
-    2.2,
-    0x39ff7a
-  );
-  // Medium Easter Egg Schematic (Research Wing — grounded crate)
-  addQuestDossier(
-    'dossier_cryo',
-    'quest_cryo_override',
-    'cryo_schematic',
-    'CRYO-THERMAL SCHEMATIC',
-    'THERMAL PURGE',
-    'CLUE: PURGE 3 CRYO VALVES (POWER, RESEARCH, BARRACKS), THEN ALIGN CONDUITS I → II → III.',
-    'research',
-    14.2,
-    0.84,
-    -15.2,
-    0x6beeff
-  );
-
-  // Ordered Sequence Switches for Medium Easter Egg (Cryo Conduits I -> II -> III)
-  const addQuestSwitch = (
-    id: string,
-    questId: string,
-    stageId: string,
-    label: string,
-    symbol: string,
-    orderIndex: number,
-    zone: ZoneId,
-    x: number,
-    y: number,
-    z: number,
-    facing: number,
-    accentHex: string,
-    colorHex: number
-  ) => {
-    const root = new THREE.Group();
-    root.position.set(x, y, z);
-    root.rotation.y = facing;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.20), trimMat);
-    root.add(box);
-    const indMat = new THREE.MeshStandardMaterial({
-      color: 0xffaa22,
-      emissive: 0xff8811,
-      emissiveIntensity: 1.8,
+    // Clue 2: Military Barracks — Personnel Record (on the SE mess table)
+    buildClueProp({
+      id: 'echo_clue_barracks',
+      label: 'PERSONNEL RECORD',
+      category: 'MANIFEST // BLACKOUT',
+      header: 'PERSONNEL RECORD // CLEARANCE LEVEL 4',
+      message: 'Lead Researcher Dr. E. Vance and Security Chief Col. Harrow authorized Project Echo under sealed blackout orders.',
+      zone: 'barracks',
+      x: 7.8,
+      y: 0.82,
+      z: -8.35,
+      rotY: -0.35,
+      folderColor: 0x3b3e30,
+      accentColor: 0xf4b242,
+      teleportPos: { x: 7.8, z: -9.8, yaw: Math.PI },
     });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), indMat);
-    bulb.position.set(0, 0.12, 0.12);
-    root.add(bulb);
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.85, 0.28),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(symbol, label, accentHex) })
-    );
-    sign.position.set(0, 0.44, 0.11);
-    root.add(sign);
-    const light = new THREE.PointLight(colorHex, 1.8, 4.2, 1.8);
-    light.position.set(0, 0.1, 0.35);
-    root.add(light);
-    scene.add(root);
-    questSwitches.push({ id, questId, stageId, label, symbol, orderIndex, zone, x, y, z, facing, activated: false, indicatorMat: indMat, light });
+
+    // Clue 3: Underground Power Station — Technical Record (grounded field crate near switchgear)
+    buildClueProp({
+      id: 'echo_clue_power',
+      label: 'TECHNICAL RECORD',
+      category: 'GRID SHUTDOWN LOG',
+      header: 'TECHNICAL RECORD // BREAKER 03:17',
+      message: 'Main grid breaker was tripped manually at 03:17 to sever power to the Echo array and stop a facility-wide cascade.',
+      zone: 'power',
+      x: -12.6,
+      y: 0.86,
+      z: -23.0,
+      rotY: 0.18,
+      folderColor: 0x4a3126,
+      accentColor: 0xff8f38,
+      teleportPos: { x: -13.9, z: -23.0, yaw: -Math.PI * 0.5 },
+      needsSupportCrate: true,
+    });
+
+    return { terminal, clues };
   };
 
-  // Medium Easter Egg Sequence Switches (1 -> 2 -> 3, clear of doors & Bio-Stims)
-  addQuestSwitch('sw_cryo_1', 'quest_cryo_override', 'cryo_sequence', 'CONDUIT I', 'I', 0, 'research', 23.52, 1.45, -28.0, -Math.PI / 2, '#6beeff', 0x6beeff);
-  addQuestSwitch('sw_cryo_2', 'quest_cryo_override', 'cryo_sequence', 'CONDUIT II', 'II', 1, 'research', 10.48, 1.45, -29.2, Math.PI / 2, '#6beeff', 0x6beeff);
-  addQuestSwitch('sw_cryo_3', 'quest_cryo_override', 'cryo_sequence', 'CONDUIT III', 'III', 2, 'power', -11.2, 1.45, -13.48, Math.PI, '#6beeff', 0x6beeff);
+  const projectEcho = buildProjectEcho();
 
   // ============================================================
   // FACILITY TRAPS (ELECTRIC DEFENSE, AUTO TURRETS, ENVIRONMENTAL)
@@ -2420,7 +2645,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   // Buildable 1: Ballistic Bio-Shield (3 parts: Lab bench, Loading Bay overlook crate, Barracks crate)
-  addBuildablePart('part_shield_1', 'defensive_shield', 'Reinforced Armor Plate', 'lab', 4.6, 1.12, -1.0, 0x38d6f0, 0, false);
+  addBuildablePart('part_shield_1', 'defensive_shield', 'Reinforced Armor Plate', 'lab', 4.35, 1.12, 6.15, 0x38d6f0, 0, false);
   addBuildablePart('part_shield_2', 'defensive_shield', 'Viewport Glass Core', 'loading', -21.5, 2.06, -9.6, 0x38d6f0, 1.40, true);
   addBuildablePart('part_shield_3', 'defensive_shield', 'Hydraulic Grip Frame', 'barracks', 3.4, 0.94, -19.6, 0x38d6f0, 0, true);
 
@@ -2650,7 +2875,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     const makeBar = (bx: number, bz: number, w: number, d: number) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
       m.rotation.x = -Math.PI / 2;
-      m.position.set(bx, 0.015, bz);
+      m.position.set(bx, 0.018, bz);
       scene.add(m);
     };
     makeBar(x, z - sz * 0.5, sx, border);
@@ -2943,11 +3168,11 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   labScr1.position.z = 0.045;
   labMon1.add(labScr1);
   scene.add(labMon1);
-  const labMon2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.52), trimMat);
-  labMon2.position.set(4.85, 1.18, -1.7);
+  const labMon2 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 0.08), trimMat);
+  labMon2.position.set(3.15, 1.18, 6.38);
   const labScr2 = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.26), screenGreenMat);
-  labScr2.rotation.y = -Math.PI / 2;
-  labScr2.position.x = -0.045;
+  labScr2.rotation.y = Math.PI;
+  labScr2.position.z = -0.045;
   labMon2.add(labScr2);
   scene.add(labMon2);
   addElectricalCabinet('lab_biomonitor_ne', 5.85, -6.35, 0, true);
@@ -2955,9 +3180,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addConduitPipe(-6.6, 3.85, -6.5, 6.6, 3.85, -6.5, 0.08);
   addWallSign(-3.6, 2.7, -6.72, 0, 'SECTOR 01 — LAB', 'BIO-CONTAINMENT ENTRY', '#58b8ff');
 
-  // 2. Military Barracks: tactical lockers, mess table & gear rack (keeping west/east window aisles clear)
-  addLockerBank('locker_barracks_nw', -9.35, 0, -19.6, Math.PI / 2, 1.4, 2.05, true);
-  addLockerBank('locker_barracks_ne', 9.35, 0, -19.6, -Math.PI / 2, 1.4, 2.05, true);
+  // 2. Military Barracks: tactical lockers, mess table & gear rack (keeping doorways & window aisles clear)
+  addLockerBank('locker_barracks_nw', -8.2, 0, -20.35, 0, 1.4, 2.05, true);
+  addLockerBank('locker_barracks_ne', 8.2, 0, -20.35, 0, 1.4, 2.05, true);
   addMessTable('barracks_mess_se', 7.8, -8.35, Math.PI, true);
   addLockerBank('locker_barracks_sw', -3.6, 0, -7.55, 0, 1.4, 2.05, true);
   addFloorMarking(0, -13.5, 5.2, 9.5, 0x6cb8ff, 0.26);
@@ -2967,20 +3192,19 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addPropBox(-22.2, 0.65, 5.2, 1.9, 1.3, 1.4, propSteelMat, true, 'loading_cargo_sw');
   addPropBox(-20.0, 0.45, 5.4, 1.3, 0.9, 1.2, woodMat, true, 'loading_crate_sw2');
   addShelvingRack('loading_rack_e', -7.7, -4.2, -Math.PI / 2, 2.8, 2.25, true);
-  addCargoPalletStack('loading_pallet_ne', -11.5, -5.5, 0, true);
+  addCargoPalletStack('loading_pallet_ne', -10.9, -7.4, Math.PI / 2, true);
   addBarrelCluster('loading_drums_s', -18.0, 5.4, 0x8f3e24, true);
   addFloorMarking(-14.5, -2.5, 6.2, 7.8, 0xe6a832, 0.34);
   addConduitPipe(-23.2, 3.75, -12.0, -23.2, 3.75, 6.0, 0.12);
   addConduitPipe(-10.5, 3.75, -12.0, -10.5, 3.75, 6.0, 0.12);
   addWallSign(-23.72, 2.65, 2.2, Math.PI / 2, 'LOADING BAY', 'FREIGHT & LOGISTICS', '#6cb8ff');
 
-  // 4. Military Operations Center: command consoles, central tactical briefing table & comms rack
+  // 4. Military Operations Center: command consoles, central tactical briefing table (in interiorDesign.ts) & comms rack
   addWorkstation('ops_cmd_console_n', 22.2, 1.35, 1.8, -Math.PI / 2, screenBlueMat, true);
   addWorkstation('ops_cmd_console_s', 22.2, 1.35, 5.2, -Math.PI / 2, screenGreenMat, true);
   addLockerBank('locker_ops_sw', 12.6, 0, -12.35, 0, 1.6, 2.05, true);
-  addWorkstation('ops_tactical_table', 16.5, 0, -7.2, Math.PI, screenAmberMat, true);
   addElectricalCabinet('ops_comms_sw', 10.2, 6.2, Math.PI, true);
-  addFloorMarking(16.5, -7.2, 3.8, 2.8, 0x6cb8ff, 0.32);
+  addFloorMarking(16.5, -7.2, 4.2, 3.0, 0x6cb8ff, 0.32);
   addWallSign(23.72, 2.85, 3.4, -Math.PI / 2, 'MILITARY OPS', 'TACTICAL COMMAND DECK', '#6cb8ff');
 
   // 5. Underground Power Station: high-voltage conduits, transformer, switchgear & coolant drums
@@ -3016,7 +3240,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addContainmentTube(31.8, -44.8, 'containment_pod_ne1');
   addContainmentTube(31.8, -33.6, 'containment_pod_se1');
   addMedicalGurney('containment_gurney_n', 23.5, -43.5, 0, true);
-  addLabEquipmentDesk('containment_desk_se', 29.0, -32.2, 0, true);
+  addLabEquipmentDesk('containment_desk_se', 17.6, -46.15, 0, true);
   addBarrelCluster('containment_drums_e', 32.2, -41.8, 0x3b8c6e, true);
   addFloorMarking(23.5, -40.0, 7.0, 5.2, 0x6beeff, 0.30);
   addWorkstation('containment_obs_console_1', 11.4, 1.60, -36.8, Math.PI / 2, screenBlueMat, true);
@@ -3052,12 +3276,206 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addWallSign(7.6, 2.95, -52.72, 0, 'REACTOR CONTROL E', 'THERMAL OUTPUT MONITOR', '#ff9e38');
 
   // ============================================================
-  // STAGE 3: LIGHTING OVERHAUL
-  // Power OFF: Dim red emergency beacons + flickering fixtures (navigable)
-  // Power ON:  Distinct zone lighting:
-  //   - Zone 1 (Lab/Barracks/Loading/Ops): Tactical steel-blue
-  //   - Zone 2 (Research/Archives/Containment/Testing): Cool clinical white
-  //   - Zone 3 (Power/Tunnels/Reactor): Warm industrial amber
+  // ATMOSPHERIC FACILITY VISUAL POLISH
+  // Retro-industrial CRT/waveform monitor banks, analog dial/gauge panels,
+  // bundled overhead/floor cables, industrial switchboards, and moody light pools.
+  // All props sit flush against walls, on existing benches, or overhead/floor
+  // so existing layouts, doorways, colliders, and zombie navgrid stay intact.
+  // ============================================================
+  const cableMat = new THREE.MeshStandardMaterial({ color: 0x181c20, roughness: 0.85, metalness: 0.15 });
+  const rustPanelMat = new THREE.MeshStandardMaterial({ color: 0x4b352a, roughness: 0.88, metalness: 0.35 });
+  const crtTexGreen = makeWaveformCrtTexture('#3ef07e', '#071910', 'OSCILLOSCOPE // 01', 'sine');
+  const crtTexAmber = makeWaveformCrtTexture('#ffad3b', '#1a1106', 'TELEMETRY // GRID', 'pulse');
+  const crtTexCyan = makeWaveformCrtTexture('#48e6ff', '#07161e', 'SPECTRAL // CORE', 'bars');
+  const crtTexStatic = makeWaveformCrtTexture('#88f5b0', '#091812', 'CARRIER // LOST', 'static');
+  const gaugeTexAmber = makeAnalogGaugePanelTexture('#ff9e32', '#262422');
+  const gaugeTexGreen = makeAnalogGaugePanelTexture('#42e880', '#232a27');
+  const gaugeTexCyan = makeAnalogGaugePanelTexture('#4ce0ff', '#212930');
+
+  const makeCrtScreenMat = (tex: THREE.CanvasTexture, emHex: number) =>
+    new THREE.MeshStandardMaterial({
+      map: tex,
+      emissive: emHex,
+      emissiveMap: tex,
+      emissiveIntensity: 0.95,
+      roughness: 0.25,
+      metalness: 0.1,
+    });
+
+  const crtMatGreen = makeCrtScreenMat(crtTexGreen, 0x3ef07e);
+  const crtMatAmber = makeCrtScreenMat(crtTexAmber, 0xffad3b);
+  const crtMatCyan = makeCrtScreenMat(crtTexCyan, 0x48e6ff);
+  const crtMatStatic = makeCrtScreenMat(crtTexStatic, 0x58d888);
+
+  const addCrtMonitorBank = (
+    x: number,
+    y: number,
+    z: number,
+    facing: number,
+    mats: THREE.MeshStandardMaterial[],
+    lightColor: number | null = null
+  ) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = facing;
+    const count = mats.length;
+    const spacing = 0.62;
+    const rackW = count * spacing + 0.16;
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(rackW, 0.08, 0.44), trimMat);
+    g.add(shelf);
+
+    for (let i = 0; i < count; i++) {
+      const mx = (i - (count - 1) * 0.5) * spacing;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.40, 0.36), propSteelMat);
+      body.position.set(mx, 0.24, -0.02);
+      g.add(body);
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.30), mats[i]);
+      scr.position.set(mx, 0.25, 0.165);
+      g.add(scr);
+    }
+
+    if (lightColor !== null) {
+      const pt = new THREE.PointLight(lightColor, 1.5, 4.6, 1.8);
+      pt.position.set(0, 0.3, 0.45);
+      g.add(pt);
+    }
+    scene.add(g);
+  };
+
+  const addAnalogRackPanel = (
+    x: number,
+    z: number,
+    facing: number,
+    tex: THREE.CanvasTexture,
+    emHex: number,
+    height = 2.05
+  ) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = facing;
+
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.02, height, 0.34), rustPanelMat);
+    cab.position.y = height * 0.5;
+    cab.castShadow = true;
+    cab.receiveShadow = true;
+    g.add(cab);
+
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      emissive: emHex,
+      emissiveMap: tex,
+      emissiveIntensity: 0.42,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.92, height - 0.14), faceMat);
+    face.position.set(0, height * 0.5, 0.175);
+    g.add(face);
+    scene.add(g);
+  };
+
+  const addCableBundle = (
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    sag = 0.42,
+    strands = 3,
+    radius = 0.026
+  ) => {
+    for (let s = 0; s < strands; s++) {
+      const spread = (s - (strands - 1) * 0.5) * 0.07;
+      const p0 = new THREE.Vector3(x1 + spread, y1, z1 + spread * 0.5);
+      const p2 = new THREE.Vector3(x2 + spread, y2, z2 + spread * 0.5);
+      const mid = p0.clone().add(p2).multiplyScalar(0.5);
+      mid.y -= sag + s * 0.05;
+      const curve = new THREE.QuadraticBezierCurve3(p0, mid, p2);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, radius, 6, false), cableMat);
+      scene.add(tube);
+    }
+  };
+
+  const addFloorCableRun = (pts: Array<[number, number]>, radius = 0.022) => {
+    if (pts.length < 2) return;
+    const vecs = pts.map(([x, z]) => new THREE.Vector3(x, 0.025, z));
+    const curve = new THREE.CatmullRomCurve3(vecs);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, radius, 5, false), cableMat);
+    scene.add(tube);
+  };
+
+  const addMoodPoolCone = (x: number, z: number, colorHex: number, opacity = 0.032) => {
+    // Physically mounted ceiling canopy + suspension conduit stem down to pendant shade
+    const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 10), trimMat);
+    canopy.position.set(x, WALL_H - 0.03, z);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.44, 6), trimMat);
+    stem.position.set(x, WALL_H - 0.24, z);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 10, 1, true), trimMat);
+    shade.position.set(x, WALL_H - 0.52, z);
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(1.35, 3.1, 14, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    cone.position.set(x, WALL_H - 2.15, z);
+    scene.add(canopy, stem, shade, cone);
+  };
+
+  // Starting Laboratory: CRT oscilloscope unit on west bench, analog panel, overhead & floor cables, green pool
+  addCrtMonitorBank(-4.6, 0.96, -3.8, Math.PI / 2, [crtMatGreen, crtMatStatic], 0x38e878);
+  addAnalogRackPanel(4.2, -6.72, 0, gaugeTexGreen, 0x38d878, 1.95);
+  addCableBundle(-6.5, 3.8, -3.8, 5.8, 3.8, -6.3, 0.45, 3);
+  addFloorCableRun([[-4.6, -3.3], [-5.4, -2.5], [-6.6, -2.1]]);
+  addMoodPoolCone(-4.6, -3.8, 0x3ce882, 0.030);
+
+  // Military Barracks: central north switchboard rack, draped ceiling cables, subtle moody light cones
+  addAnalogRackPanel(0.0, -20.68, 0, gaugeTexAmber, 0xff9e32, 2.05);
+  addCrtMonitorBank(0.0, 2.18, -20.64, 0, [crtMatAmber, crtMatGreen]);
+  addCableBundle(-9.2, 3.85, -14.0, 9.2, 3.85, -14.0, 0.48, 3);
+  addCableBundle(-9.2, 3.85, -19.0, 0.0, 3.85, -20.5, 0.36, 2);
+  addMoodPoolCone(0.0, -13.5, 0xffca78, 0.026);
+
+  // Underground Power Station: amber analog dial racks, draped generator cables, warm industrial pools
+  addAnalogRackPanel(-10.35, -14.8, -Math.PI / 2, gaugeTexAmber, 0xff9e32, 2.15);
+  addAnalogRackPanel(-13.2, -13.35, Math.PI, gaugeTexAmber, 0xff9e32, 2.05);
+  addCrtMonitorBank(-10.42, 2.22, -22.2, -Math.PI / 2, [crtMatAmber, crtMatAmber], 0xff9e32);
+  addCableBundle(-23.2, 3.75, -20.5, -17.0, 3.75, -20.5, 0.52, 4, 0.032);
+  addCableBundle(-17.0, 3.75, -25.0, -10.8, 3.75, -22.2, 0.55, 3, 0.030);
+  addFloorCableRun([[-17.0, -20.5], [-15.2, -21.8], [-12.6, -23.0]]);
+  addMoodPoolCone(-17.0, -20.5, 0xffa638, 0.034);
+  addMoodPoolCone(-17.0, -25.0, 0xff9628, 0.030);
+
+  // Research Wing: glowing waveform CRT monitor bank on NW wall, analog gauge panel, cables to terminal
+  addCrtMonitorBank(10.45, 1.38, -29.4, Math.PI / 2, [crtMatGreen, crtMatCyan, crtMatAmber], 0x48e6ff);
+  addAnalogRackPanel(10.35, -29.4, Math.PI / 2, gaugeTexCyan, 0x48e6ff, 1.30);
+  addCableBundle(19.6, 3.8, -26.4, 15.2, 3.75, -24.5, 0.42, 3);
+  addCableBundle(15.2, 3.75, -20.0, 10.6, 3.8, -29.2, 0.45, 3);
+  addFloorCableRun([[19.6, -26.0], [17.4, -25.2], [15.4, -24.5]]);
+  addMoodPoolCone(15.2, -22.2, 0x48e6ff, 0.030);
+
+  // Central Testing Chamber: wall-mounted waveform arrays behind telemetry consoles & radial cables to reactor
+  addCrtMonitorBank(-9.52, 1.85, -34.2, Math.PI / 2, [crtMatCyan, crtMatGreen, crtMatAmber]);
+  addCrtMonitorBank(9.52, 1.85, -30.5, -Math.PI / 2, [crtMatGreen, crtMatCyan, crtMatStatic]);
+  addAnalogRackPanel(-9.68, -24.0, Math.PI / 2, gaugeTexCyan, 0x48e6ff, 2.05);
+  addAnalogRackPanel(9.68, -24.0, -Math.PI / 2, gaugeTexAmber, 0xffad3b, 2.05);
+  addCableBundle(-9.2, 3.8, -34.0, 0.0, 3.8, -28.0, 0.55, 3);
+  addCableBundle(9.2, 3.8, -30.5, 0.0, 3.8, -28.0, 0.55, 3);
+  addMoodPoolCone(0.0, -28.0, 0x42d8ff, 0.034);
+
+  // ============================================================
+  // PHASE 2: DEPARTMENT LIGHTING & PHYSICALLY MOUNTED FIXTURES
+  // Power OFF: Restrained red emergency illumination (navigable)
+  // Power ON:
+  //   - Research & Containment: Cool-white laboratory illumination + cyan equipment accents
+  //   - Military & Security: Cool industrial overhead + warm amber/tungsten task lighting
+  //   - Industrial & Core: Warm industrial sodium lighting + practical maintenance lights
   // ============================================================
   const hemi = new THREE.HemisphereLight(0x526478, 0x1a1e24, 0.88);
   scene.add(hemi);
@@ -3083,16 +3501,89 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     postPowerColor: number,
     flickerStrength: number,
     distance = 17.5,
-    yPos = WALL_H - 0.06
+    yPos = WALL_H - 0.08
   ) => {
+    const zone = getZoneAtCoord(x, z);
+    const dept = getDepartmentForZone(zone);
+    const ceilY =
+      zone === 'warehouse'
+        ? 6.2
+        : zone === 'security_annex' || zone === 'aux_research'
+          ? 5.2
+          : WALL_H;
+
     const fixtureMat = new THREE.MeshStandardMaterial({
       color: prePowerColor,
       emissive: prePowerColor,
       emissiveIntensity: prePowerIntensity > 3 ? 2.0 : 0.9,
     });
-    const fixture = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.10, 0.34), fixtureMat);
-    fixture.position.set(x, yPos, z);
-    scene.add(fixture);
+
+    const g = new THREE.Group();
+    g.position.set(x, yPos, z);
+
+    // Physically mount luminaire housing to the ceiling slab via brackets or suspension rods
+    const dropGap = Math.max(0, ceilY - 0.015 - (yPos + 0.06));
+    const mountMat =
+      dept === 'research'
+        ? deptMats.researchStainlessMat
+        : dept === 'military'
+          ? deptMats.militarySteelMat
+          : deptMats.industrialBeamMat;
+
+    if (dept === 'research') {
+      // Institutional 1980s laboratory fluorescent troffer with brushed stainless frame
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.08, 0.44), deptMats.researchClinicalTrimMat);
+      frame.position.y = 0.03;
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.03, 0.48), deptMats.researchStainlessMat);
+      bezel.position.y = -0.01;
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.04, 0.30), fixtureMat);
+      lens.position.y = -0.03;
+      g.add(frame, bezel, lens);
+    } else if (dept === 'military') {
+      // Armored military charcoal-steel bulkhead luminaire with protective cage ribs
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.11, 0.42), deptMats.militarySteelMat);
+      hood.position.y = 0.04;
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.06, 0.30), fixtureMat);
+      lens.position.y = -0.025;
+      g.add(hood, lens);
+      for (const rx of [-0.60, 0.0, 0.60]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.36), deptMats.militaryOliveMat);
+        rib.position.set(rx, -0.025, 0);
+        g.add(rib);
+      }
+    } else {
+      // Heavy industrial vapor-tight reflector hood with steel end-caps & cage bars
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.13, 0.48), deptMats.industrialBeamMat);
+      hood.position.y = 0.05;
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.06, 0.32), fixtureMat);
+      lens.position.y = -0.03;
+      g.add(hood, lens);
+      for (const rx of [-0.65, -0.22, 0.22, 0.65]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.085, 0.38), trimMat);
+        rib.position.set(rx, -0.03, 0);
+        g.add(rib);
+      }
+    }
+
+    // Twin suspension conduit stems + ceiling mounting flanges whenever suspended below ceiling
+    if (dropGap > 0.02) {
+      for (const sx of [-0.68, 0.68]) {
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, dropGap + 0.04, 6), mountMat);
+        rod.position.set(sx, 0.06 + dropGap * 0.5, 0);
+        const flange = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.14), mountMat);
+        flange.position.set(sx, 0.06 + dropGap, 0);
+        g.add(rod, flange);
+      }
+    } else {
+      // Flush ceiling mounting brackets
+      for (const sx of [-0.72, 0.72]) {
+        const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.48), mountMat);
+        bracket.position.set(sx, 0.065, 0);
+        g.add(bracket);
+      }
+    }
+
+    scene.add(g);
 
     const pt = new THREE.PointLight(prePowerColor, prePowerIntensity, distance, 1.45);
     pt.position.set(x, yPos - 0.29, z);
@@ -3110,16 +3601,22 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     });
   };
 
-  // Wall-mounted red emergency beacon (dim crimson glow while power OFF -> subtle status green/zone accent when power ON)
+  // Physically ceiling-mounted red emergency beacon (dim crimson while power OFF -> restrained zone accent when power ON)
   const addEmergencyBeacon = (x: number, z: number, postColor: number) => {
     const mat = new THREE.MeshStandardMaterial({
       color: 0xff2a1a,
       emissive: 0xff2211,
       emissiveIntensity: 2.2,
     });
+    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 8), trimMat);
+    flange.position.set(x, WALL_H - 0.035, z);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.34, 6), trimMat);
+    stem.position.set(x, WALL_H - 0.21, z);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 8), trimMat);
+    collar.position.set(x, WALL_H - 0.35, z);
     const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.18, 8), mat);
     housing.position.set(x, WALL_H - 0.45, z);
-    scene.add(housing);
+    scene.add(flange, stem, collar, housing);
     const pt = new THREE.PointLight(0xd92818, 5.5, 11.0, 1.6);
     pt.position.set(x, WALL_H - 0.62, z);
     scene.add(pt);
@@ -3135,47 +3632,48 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     });
   };
 
-  // --- ZONE 1: SURFACE ACCESS / MILITARY OPS (Power OFF: emergency red-amber -> Power ON: tactical steel-blue) ---
-  // Starting Lab (navigable emergency backup at spawn -> crisp tactical steel-blue)
-  addCeilingLight(0, 1.5, 12, 22, 0xd86858, 0xa8d4ff, 0.22);
-  addCeilingLight(0, -4.2, 10, 21, 0xd04838, 0x9ecbff, 0.28);
+  // --- RESEARCH & CONTAINMENT ZONES (Power OFF: restrained emergency red -> Power ON: cool-white laboratory illumination) ---
+  // Starting Laboratory (navigable emergency backup at spawn -> crisp cool-white lab lighting)
+  addCeilingLight(0, 1.5, 12, 23, 0xd86858, 0xeaf6ff, 0.20);
+  addCeilingLight(0, -4.2, 10, 22, 0xd04838, 0xe2f3ff, 0.24);
 
+  // --- MILITARY & SECURITY ZONES (Power OFF: emergency red -> Power ON: cool industrial overhead + warm tungsten task lighting) ---
   // Military Barracks
-  addCeilingLight(-4.5, -13.5, 8.5, 21, 0xd63c28, 0x9acaff, 0.34);
-  addCeilingLight(4.5, -13.5, 8.5, 21, 0xd63c28, 0x9acaff, 0.28);
-  addCeilingLight(0, -18.5, 7.5, 19, 0xcc3826, 0xa8d4ff, 0.24);
+  addCeilingLight(-4.5, -13.5, 8.5, 21, 0xd63c28, 0xc8d8e6, 0.32);
+  addCeilingLight(4.5, -13.5, 8.5, 21, 0xd63c28, 0xc8d8e6, 0.28);
+  addCeilingLight(0, -18.5, 7.5, 20, 0xcc3826, 0xffce86, 0.24);
 
-  // Underground Loading Bay (arena + north-west overlook)
-  addCeilingLight(-14.5, 0.5, 8.0, 22, 0xd63c28, 0x92c4f8, 0.32, 19.0);
-  addCeilingLight(-19.5, -8.5, 7.5, 19, 0xcc3422, 0xa4d2ff, 0.26, 17.5);
-  addEmergencyBeacon(-15.5, -12.4, 0x8cc4ff);
+  // Military Operations Center (cool industrial floor + warm tungsten command overlook)
+  addCeilingLight(13.5, -1.5, 8.0, 21, 0xd63c28, 0xc4d6e6, 0.28, 18.5);
+  addCeilingLight(20.5, -2.5, 7.5, 20, 0xcc3422, 0xffca7a, 0.24, 17.0);
 
-  // Military Operations Center (floor + upper tactical overlook)
-  addCeilingLight(13.5, -1.5, 8.0, 21, 0xd63c28, 0x98caff, 0.30, 18.5);
-  addCeilingLight(20.5, -2.5, 7.5, 20, 0xcc3422, 0xa8d6ff, 0.24, 17.0);
+  // --- INDUSTRIAL & CORE: Underground Loading Bay (warm industrial sodium lighting) ---
+  addCeilingLight(-14.5, 0.5, 8.0, 22, 0xd63c28, 0xffba60, 0.32, 19.0);
+  addCeilingLight(-19.5, -8.5, 7.5, 19, 0xcc3422, 0xf6aa48, 0.26, 17.5);
+  addEmergencyBeacon(-15.5, -12.4, 0xffb858);
 
-  // --- ZONE 2: RESEARCH & CONTAINMENT (Power OFF: dim red emergency -> Power ON: cool clinical white) ---
+  // --- RESEARCH & CONTAINMENT ZONES (continued) ---
   // Research Wing
-  addCeilingLight(17.0, -17.5, 8.5, 24, 0xc8382c, 0xecf8ff, 0.30);
-  addCeilingLight(17.0, -26.5, 8.5, 24, 0xc8382c, 0xe4f6ff, 0.26);
+  addCeilingLight(17.0, -17.5, 8.5, 24, 0xc8382c, 0xecf8ff, 0.26);
+  addCeilingLight(17.0, -26.5, 8.5, 24, 0xc8382c, 0xe4f6ff, 0.24);
 
   // Research Archives (floor + upper mezzanine overlook)
-  addCeilingLight(31.0, -24.0, 8.0, 22, 0xc43628, 0xe8f7ff, 0.32, 19.0);
-  addCeilingLight(35.8, -16.0, 7.5, 20, 0xc8382c, 0xf0faff, 0.24, 17.0);
+  addCeilingLight(31.0, -24.0, 8.0, 22, 0xc43628, 0xe8f7ff, 0.28, 19.0);
+  addCeilingLight(35.8, -16.0, 7.5, 20, 0xc8382c, 0xf0faff, 0.22, 17.0);
 
   // Containment Wing (floor + upper observation gallery)
-  addCeilingLight(24.0, -39.0, 8.5, 24, 0xd62e20, 0xe6f6ff, 0.34, 20.0);
-  addCeilingLight(13.5, -36.8, 7.5, 21, 0xcc3022, 0xf0faff, 0.25, 17.5);
+  addCeilingLight(24.0, -39.0, 8.5, 24, 0xd62e20, 0xe6f6ff, 0.30, 20.0);
+  addCeilingLight(13.5, -36.8, 7.5, 21, 0xcc3022, 0xf0faff, 0.24, 17.5);
   addEmergencyBeacon(22.0, -46.2, 0xdff6ff);
 
   // Central Testing Chamber
-  addCeilingLight(0, -28.0, 10.0, 28, 0xb83834, 0xe2f6ff, 0.22);
-  addCeilingLight(0, -34.2, 8.5, 23, 0xc43428, 0xecfaff, 0.24);
+  addCeilingLight(0, -28.0, 10.0, 28, 0xb83834, 0xe2f6ff, 0.20);
+  addCeilingLight(0, -34.2, 8.5, 23, 0xc43428, 0xecfaff, 0.22);
 
-  // --- ZONE 3: REACTOR & DEEP FACILITY (Power OFF: emergency crimson -> Power ON: warm industrial amber) ---
+  // --- INDUSTRIAL & CORE ZONES (Power OFF: emergency crimson -> Power ON: warm industrial sodium) ---
   // Underground Power Station
-  addCeilingLight(-17.0, -17.5, 8.5, 24, 0xd92e20, 0xffbe62, 0.42);
-  addCeilingLight(-17.0, -26.5, 8.5, 24, 0xd92e20, 0xffb24c, 0.38);
+  addCeilingLight(-17.0, -17.5, 8.5, 24, 0xd92e20, 0xffbe62, 0.40);
+  addCeilingLight(-17.0, -26.5, 8.5, 24, 0xd92e20, 0xffb24c, 0.36);
 
   // Maintenance Tunnels
   addCeilingLight(-18.0, -39.0, 7.5, 21, 0xd42e20, 0xffb654, 0.36, 18.5);
@@ -3216,8 +3714,6 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     powerSwitch.indicatorMat.emissive.setHex(on ? 0x22dd66 : 0xff2211);
     powerSwitch.light.color.setHex(on ? 0x33ee77 : 0xff2a1a);
 
-    hemi.intensity = on ? 1.35 : 0.88;
-    dirLight.intensity = on ? 1.25 : 0.78;
     ocLight.intensity = on ? 6.5 : 0.4;
 
     for (const fl of lights) {
@@ -3433,6 +3929,37 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     addSandbagWall,
   });
 
+  // ============================================================
+  // PHASE 2: DEPARTMENT MATERIAL & ARCHITECTURAL DIFFERENTIATION
+  // Room-specific floors, ceilings, I-beams, ducts, cable trays & wall trim
+  // ============================================================
+  buildDepartmentArchitecture({
+    scene,
+    staticSolidMeshes,
+    mats: deptMats,
+    trimMat,
+  });
+
+  // ============================================================
+  // PHASE 3: INTERIOR DESIGN, ENVIRONMENTAL STORYTELLING & CLEARANCE
+  // Purpose-built 1980s-1990s Cold War furniture & grounded props per sector
+  // ============================================================
+  buildPhase3Interiors({
+    scene,
+    colliders,
+    supportSurfaces,
+    staticSolidMeshes,
+    trimMat,
+    propSteelMat,
+    woodMat,
+    redAccentMat,
+    hazardNosingMat,
+    screenBlueMat,
+    screenAmberMat,
+    screenGreenMat,
+    conduitMat,
+  });
+
   // Collect all secondary prop/interactable PointLights so main.ts can enforce a strict
   // nearest-N active PointLight budget (prevents WebGL2 shader uniform overflow & boosts FPS!)
   const managedCeilingLights = new Set<THREE.PointLight>(lights.map((fl) => fl.light));
@@ -3483,6 +4010,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     questDossiers,
     questSwitches,
     prototypePedestals,
+    projectEcho,
     walkableSurfaces,
     traps,
     buildableParts,

@@ -34,6 +34,9 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   adsSensitivity: 0.65,
   invertY: false,
   fov: 74,
+  masterVolume: 1.0,
+  ambientVolume: 0.75,
+  muted: false,
   keybinds: { ...DEFAULT_KEYBINDS },
   graphics: cloneDefaultGraphicsSettings(),
 };
@@ -169,6 +172,15 @@ function mergeParsedSettings(raw: string | null): PlayerSettings {
     }
     if (typeof parsed.fov === 'number' && Number.isFinite(parsed.fov)) {
       base.fov = Math.max(60, Math.min(105, Math.round(parsed.fov)));
+    }
+    if (typeof parsed.masterVolume === 'number' && Number.isFinite(parsed.masterVolume)) {
+      base.masterVolume = Math.max(0, Math.min(1, parsed.masterVolume));
+    }
+    if (typeof parsed.ambientVolume === 'number' && Number.isFinite(parsed.ambientVolume)) {
+      base.ambientVolume = Math.max(0, Math.min(1, parsed.ambientVolume));
+    }
+    if (typeof parsed.muted === 'boolean') {
+      base.muted = parsed.muted;
     }
     if (parsed.keybinds && typeof parsed.keybinds === 'object') {
       for (const { action } of KEYBIND_ACTION_LIST) {

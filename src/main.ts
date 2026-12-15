@@ -15,6 +15,8 @@ import {
   PlayerSettings,
   PlayerStance,
   PowerUpType,
+  ProjectEchoClueId,
+  ProjectEchoRuntimeState,
   PrototypeTuningConfig,
   ScreenState,
   ShotHitRecord,
@@ -26,6 +28,25 @@ import {
   ZoneId,
 } from './types';
 import { SoundEngine } from './audio';
+import { ExteriorWeatherSystem } from './weather';
+import {
+  ExposureConfig,
+  LIGHTING_TRANSITION_TEST_POINTS,
+  LightingController,
+  LightingDebugVisFlags,
+} from './lighting';
+import {
+  BalanceEnemyKey,
+  computeHoundRoundPlan,
+  computeMaxSimultaneousNormal,
+  computeNormalRoundTotalEnemies,
+  computeNormalSpawnInterval,
+  computeRoundPlanSummary,
+  computeSpecialRoundBudget,
+  EnemyBalanceConfig,
+  EnemyMultiplierConfig,
+  RoundPlanSummary,
+} from './balance';
 import {
   ALL_WEAPON_IDS,
   MELEE_WEAPON_DEFS,
@@ -87,6 +108,11 @@ import {
   DevModeController,
   DevSpawnLocation,
 } from './devmode';
+import {
+  BossDamageCategory,
+  BossEncounterManager,
+  createDevTestBossConfig,
+} from './bossFramework';
 import {
   MapDebugVisFlags,
   MapDebugVisualizer,
@@ -249,6 +275,7 @@ class ProjectAftermathGame {
   private navGrid = new NavGrid();
   private facility!: FacilityMap;
   private zombieMgr!: ZombieManager;
+  private bossMgr!: BossEncounterManager;
   private powerUpMgr!: PowerUpManager;
   private devController!: DevModeController;
 
@@ -370,6 +397,12 @@ class ProjectAftermathGame {
   private claimedQuestRewards = new Set<string>();
   // 3-Tier Quest Overhaul Runtime Trackers
   private questTrackerVisible = true;
+  // Easy Easter Egg: PROJECT ECHO per-match runtime state
+  private echoStarted = false;
+  private echoCluesFound = new Set<ProjectEchoClueId>();
+  private echoCompleted = false;
+  private echoRewardGranted = false;
+  private echoLogTimer = 0;
   private vortexAmbushTriggered = false;
   private vortexAmbushCleared = false;
   private cryoSequenceStep = 0;
@@ -491,12 +524,16 @@ class ProjectAftermathGame {
 
   // Round Spawner State
   private roundQueue = 0;
+  private roundAgileRemaining = 0;
+  private roundArmoredRemaining = 0;
   private roundTransitionTimer = 0;
   private spawnCooldown = 0;
   private roundBannerTimer = 0;
   private powerUpBannerTimer = 0;
   private toastTimer = 0;
   private pointsDeltaTimer = 0;
+  private exteriorWeather: ExteriorWeatherSystem | null = null;
+  private lightingCtrl: LightingController | null = null;
 
   // Unified PC Keyboard & Mouse Input State (codes like 'KeyW', 'Mouse0', 'Mouse1', 'ControlLeft')
   private activeInputs = new Set<string>();
@@ -526,6 +563,12 @@ class ProjectAftermathGame {
   private elQuestTracker = document.getElementById('hud-quest-tracker')!;
   private elQuestTitle = document.getElementById('hud-quest-title')!;
   private elQuestStep = document.getElementById('hud-quest-step')!;
+  private elEchoLog = document.getElementById('echo-terminal-log')!;
+  private elEchoHead = document.getElementById('echo-terminal-head')!;
+  private elEchoBody = document.getElementById('echo-terminal-body')!;
+  private elEchoMeta = document.getElementById('echo-terminal-meta')!;
+  private elSbEchoRow = document.getElementById('sb-echo-row')!;
+  private elSbEchoStatus = document.getElementById('sb-echo-status')!;
   private elRound = document.getElementById('hud-round')!;
   private elPoints = document.getElementById('hud-points')!;
   private elPointsDelta = document.getElementById('points-delta')!;
@@ -577,6 +620,11 @@ class ProjectAftermathGame {
   private elOptFov = document.getElementById('opt-fov') as HTMLInputElement;
   private elValFov = document.getElementById('val-fov')!;
   private elOptInvertY = document.getElementById('opt-invert-y')!;
+  private elOptMasterVol = document.getElementById('opt-master-vol') as HTMLInputElement;
+  private elValMasterVol = document.getElementById('val-master-vol')!;
+  private elOptAmbientVol = document.getElementById('opt-ambient-vol') as HTMLInputElement;
+  private elValAmbientVol = document.getElementById('val-ambient-vol')!;
+  private elOptMuteAudio = document.getElementById('opt-mute-audio')!;
   private elTabBtnControls = document.getElementById('tab-btn-controls')!;
   private elTabBtnGraphics = document.getElementById('tab-btn-graphics')!;
   private elPanelControls = document.getElementById('settings-panel-controls')!;
@@ -624,11 +672,44 @@ class ProjectAftermathGame {
   private atmoTmpCol = new THREE.Color();
 
   private ready = false;
+  private contextLost = false;
+  private disposed = false;
+  private rafId: number | null = null;
   private resizeHandler = () => this.onResize();
+  private contextLostHandler = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.devController?.log('warn', 'WEBGL', 'WebGL context lost — pausing render until restored');
+    if (this.screen === 'playing') {
+      this.showToast('RENDER CONTEXT INTERRUPTED — RECOVERING...');
+    }
+  };
+  private contextRestoredHandler = () => {
+    this.contextLost = false;
+    this.devController?.log('info', 'WEBGL', 'WebGL context restored — rebuilding GPU pipeline');
+    if (this.graphicsPipeline) {
+      this.graphicsPipeline.onContextRestored(
+        this.settings.graphics,
+        this.facility ? this.facility.dirLight : null,
+        this.facility ? this.facility.dustPoints : null,
+        window.innerWidth,
+        window.innerHeight
+      );
+    }
+    this.applyGraphicsSettings();
+    if (this.screen === 'playing') {
+      this.showToast('RENDER CONTEXT RESTORED');
+    }
+  };
+  private pageHideHandler = () => this.dispose();
 
   constructor() {
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -681,7 +762,9 @@ class ProjectAftermathGame {
 
     this.onResize();
     window.addEventListener('resize', this.resizeHandler);
-    this.canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+    window.addEventListener('pagehide', this.pageHideHandler);
+    this.canvas.addEventListener('webglcontextlost', this.contextLostHandler);
+    this.canvas.addEventListener('webglcontextrestored', this.contextRestoredHandler);
 
     this.scene.add(this.debugSpawnMarkersGroup);
     this.scene.add(this.debugProjectileGroup);
@@ -715,10 +798,23 @@ class ProjectAftermathGame {
     this.applySettings();
 
     this.facility = await buildFacilityMap(this.scene);
+    this.exteriorWeather = new ExteriorWeatherSystem(this.scene);
+    this.lightingCtrl = new LightingController(this.renderer, this.scene, this.facility);
     this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
     this.zombieMgr = new ZombieManager(this.scene, this.facility.zombieTemplate, this.sound, this.facility.houndTemplate);
     this.zombieMgr.onZombieStuck = (id, x, z) => {
       this.devController.log('warn', 'PATHFIND', `Zombie #${id} stuck at (${x.toFixed(1)}, ${z.toFixed(1)}) — applying unstuck steer`);
+    };
+    this.zombieMgr.onArmoredSlam = (x, z, radius) => {
+      this.spawnShockwaveRing(x, z, radius, 0xff7a28);
+      this.spawnImpactSparks(new THREE.Vector3(x, 0.25, z), 0xffaa44, 10);
+    };
+    this.zombieMgr.onArmorDamaged = (x, y, z) => {
+      this.spawnImpactSparks(new THREE.Vector3(x, y, z), 0xffbb55, 10);
+    };
+    this.zombieMgr.onArmorBroken = (x, y, z) => {
+      this.spawnImpactSparks(new THREE.Vector3(x, y, z), 0xffe28a, 16);
+      this.spawnImpactSparks(new THREE.Vector3(x, y, z), 0x44f0ff, 10);
     };
     this.powerUpMgr = new PowerUpManager(this.scene);
     this.trapMgr = new TrapManager(this.facility.traps, this.sound);
@@ -735,6 +831,63 @@ class ProjectAftermathGame {
       }
     );
     this.mapDebugVis = new MapDebugVisualizer(this.scene);
+    this.bossMgr = new BossEncounterManager({
+      scene: this.scene,
+      navGrid: this.navGrid,
+      sound: this.sound,
+      colliders: this.facility.colliders,
+      openDoors: this.openDoors,
+      getSurfaceHeightAt: (x, z) => this.facility.getSurfaceHeightAt(x, z),
+      getZoneAt: (x, z) => this.facility.getZoneAt(x, z),
+      getSolidRaycastTargets: () => this.facility.getSolidRaycastTargets(),
+      getPlayerPosition: () => ({ x: this.playerX, y: this.playerY, z: this.playerZ }),
+      isPlayerDowned: () => this.downed || this.screen !== 'playing',
+      onPlayerDamaged: (dmg) => this.onPlayerDamaged(dmg),
+      spawnImpactSparks: (pos, color, count) => this.spawnImpactSparks(pos, color, count),
+      spawnShockwaveRing: (x, z, radius, color) => this.spawnShockwaveRing(x, z, radius, color),
+      triggerCameraShake: (dur, intensity) => {
+        this.cameraShakeTimer = Math.max(this.cameraShakeTimer, dur);
+        this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, intensity);
+      },
+      showToast: (text) => this.showToast(text),
+      grantPoints: (pts) => this.addPoints(pts, false),
+      refillPlayerAmmo: () => {
+        for (const w of this.loadout) {
+          const st = this.getStatsFor(w);
+          w.mag = st.magSize;
+          w.reserve = st.reserveMax;
+        }
+        this.updateHUD();
+      },
+      spawnPowerUpAt: (type, x, z) => {
+        this.powerUpMgr?.spawnDrop(type, x, z);
+      },
+      unlockDoorById: (doorId) => {
+        const door = this.facility.doors.find((d) => d.id === doorId);
+        if (door && !door.open) {
+          door.open = true;
+          this.openDoors.add(door.id);
+          this.unlockedZones.add(door.connects[0]);
+          this.unlockedZones.add(door.connects[1]);
+          this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
+        }
+      },
+      grantSpecialEquipment: (eq) => {
+        if (eq.grenades) this.grenades = Math.min(this.maxGrenades, this.grenades + eq.grenades);
+        if (eq.specialGrenadeType && eq.specialGrenades) {
+          this.specialGrenadeType = eq.specialGrenadeType;
+          this.specialGrenades = Math.min(this.maxSpecialGrenades, this.specialGrenades + eq.specialGrenades);
+        }
+        if (eq.stimId && !this.ownedStims.has(eq.stimId)) {
+          this.ownedStims.add(eq.stimId);
+          if (eq.stimId === 'vitality') {
+            this.maxHealth = 250;
+            this.health = 250;
+          }
+        }
+        this.updateHUD();
+      },
+    });
     this.rebuildDebugSpawnMarkers();
     this.rebuildViewmodel();
 
@@ -782,6 +935,12 @@ class ProjectAftermathGame {
       this.camera.fov = this.settings.fov;
       this.camera.updateProjectionMatrix();
     }
+    this.sound.setMasterVolume(this.settings.masterVolume);
+    this.sound.setAmbientVolume(this.settings.ambientVolume);
+    this.sound.setMuted(this.settings.muted);
+    if (window.game) {
+      window.game.state.audio = this.sound.getAudioState();
+    }
   }
 
   private applyGraphicsSettings(): void {
@@ -795,11 +954,18 @@ class ProjectAftermathGame {
         window.innerHeight
       );
     }
+    if (this.exteriorWeather) {
+      this.exteriorWeather.applyGraphicsSettings(g);
+    }
+    if (this.lightingCtrl) {
+      this.lightingCtrl.applyGraphicsSettings(g);
+    }
     if (this.zombieMgr) {
       this.zombieMgr.particleQuality = g.particleQuality;
       this.zombieMgr.lightingQuality = g.lightingQuality;
       this.zombieMgr.simplifiedEffects = g.effectsQuality === 'off' || g.effectsQuality === 'low';
     }
+    this.bossMgr?.applyGraphicsSettings(g);
     this.elFpsHud.classList.toggle('visible', g.showFpsCounter);
     this.fpsHudUpdateTimer = 1;
     if (g.showFpsCounter) {
@@ -1145,6 +1311,12 @@ class ProjectAftermathGame {
     this.elValFov.textContent = `${this.settings.fov}°`;
     this.elOptInvertY.textContent = this.settings.invertY ? 'ON' : 'OFF';
     this.elOptInvertY.classList.toggle('listening', this.settings.invertY);
+    this.elOptMasterVol.value = this.settings.masterVolume.toFixed(2);
+    this.elValMasterVol.textContent = `${Math.round(this.settings.masterVolume * 100)}%`;
+    this.elOptAmbientVol.value = this.settings.ambientVolume.toFixed(2);
+    this.elValAmbientVol.textContent = `${Math.round(this.settings.ambientVolume * 100)}%`;
+    this.elOptMuteAudio.textContent = this.settings.muted ? 'MUTED' : 'OFF';
+    this.elOptMuteAudio.classList.toggle('listening', this.settings.muted);
 
     // Graphics controls sync
     const g = this.settings.graphics;
@@ -1341,6 +1513,31 @@ class ProjectAftermathGame {
       this.settings.invertY = !this.settings.invertY;
       savePlayerSettings(this.settings);
       this.renderSettingsUI();
+    });
+    this.elOptMasterVol.addEventListener('input', () => {
+      this.settings.masterVolume = Number(this.elOptMasterVol.value);
+      this.elValMasterVol.textContent = `${Math.round(this.settings.masterVolume * 100)}%`;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+    });
+    this.elOptAmbientVol.addEventListener('input', () => {
+      this.settings.ambientVolume = Number(this.elOptAmbientVol.value);
+      this.elValAmbientVol.textContent = `${Math.round(this.settings.ambientVolume * 100)}%`;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+    });
+    this.elOptMuteAudio.addEventListener('click', () => {
+      this.settings.muted = !this.settings.muted;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+      this.renderSettingsUI();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.sound.setPaused(true);
+      } else {
+        this.sound.setPaused(this.screen === 'paused');
+      }
     });
 
     // Optional Mouse Y-axis inversion applied cleanly on top of PointerLockControls
@@ -1705,6 +1902,7 @@ class ProjectAftermathGame {
     this.singBossCleared = false;
     this.trapMgr?.resetAll();
     this.buildableMgr?.resetAll();
+    this.bossMgr?.resetEncounter(true);
     this.clearPrototypeProjectiles();
 
     // Reset player spawn facing North toward Exit Blast Door (clear unobstructed sightline!)
@@ -1844,6 +2042,7 @@ class ProjectAftermathGame {
       ped.beamMesh.visible = false;
       ped.light.intensity = 1.2;
     }
+    this.resetProjectEcho(true);
     const loc0 = this.facility.ordnanceLocations[0];
     const ol = this.facility.ordnanceLocker;
     ol.locationIndex = 0;
@@ -1890,6 +2089,7 @@ class ProjectAftermathGame {
     this.elDevPanel.classList.remove('visible');
     this.elDevActiveBadge.classList.remove('visible');
     this.zombieMgr.aiPaused = false;
+    this.zombieMgr.resetBalanceConfig(1, 1);
     this.zombieMgr.clearAll();
     this.powerUpMgr.resetAll();
 
@@ -1904,6 +2104,7 @@ class ProjectAftermathGame {
 
     this.beginRound(1);
     this.updateHUD();
+    this.sound.setPaused(false);
 
     try {
       this.safeLockPointer();
@@ -1915,6 +2116,8 @@ class ProjectAftermathGame {
   private pauseGame(): void {
     if (this.screen !== 'playing') return;
     this.screen = 'paused';
+    this.sound.setPaused(true);
+    if (window.game) window.game.state.audio = this.sound.getAudioState();
     this.devPanelOpen = false;
     this.elDevPanel.classList.remove('visible');
     this.scoreboardVisible = false;
@@ -1934,6 +2137,8 @@ class ProjectAftermathGame {
     this.devPanelOpen = false;
     this.elDevPanel.classList.remove('visible');
     this.screen = 'playing';
+    this.sound.setPaused(false);
+    if (window.game) window.game.state.audio = this.sound.getAudioState();
     this.elPause.classList.remove('visible');
     this.elSettings.classList.remove('visible');
     try {
@@ -1945,6 +2150,7 @@ class ProjectAftermathGame {
 
   private triggerGameOver(): void {
     this.screen = 'gameover';
+    this.bossMgr?.onPlayerGameOver();
     this.devPanelOpen = false;
     this.elDevPanel.classList.remove('visible');
     this.scoreboardVisible = false;
@@ -1979,13 +2185,16 @@ class ProjectAftermathGame {
       }
     }
 
+    const balCfg = this.zombieMgr.balanceConfig;
     const triggerSpecial = forceSpecial || r === this.nextSpecialRound;
     if (triggerSpecial) {
       this.isSpecialRound = true;
       this.specialRoundCount += 1;
-      // Manageable, escalating Ember Hound waves (6 on first special round, +3 each subsequent, capped at 18)
-      this.roundQueue = Math.min(18, 6 + (this.specialRoundCount - 1) * 3);
-      this.spawnCooldown = 2.4;
+      const houndPlan = computeHoundRoundPlan(this.specialRoundCount, balCfg);
+      this.roundQueue = houndPlan.totalHounds;
+      this.roundAgileRemaining = 0;
+      this.roundArmoredRemaining = 0;
+      this.spawnCooldown = Math.max(1.2, houndPlan.spawnIntervalSec);
       this.roundTransitionTimer = 0;
       this.showRoundBanner(
         `ROUND ${r} — EMBER HOUNDS`,
@@ -2001,8 +2210,11 @@ class ProjectAftermathGame {
     if (r > this.nextSpecialRound) {
       this.nextSpecialRound = r + 4;
     }
-    this.roundQueue = 6 + (r - 1) * 4 + (r >= 5 ? (r - 4) * 2 : 0);
-    this.spawnCooldown = 1.6;
+    this.roundQueue = computeNormalRoundTotalEnemies(r, balCfg);
+    const specials = computeSpecialRoundBudget(r, this.roundQueue, balCfg);
+    this.roundArmoredRemaining = specials.armoredCount;
+    this.roundAgileRemaining = specials.agileCount;
+    this.spawnCooldown = Math.min(2.2, Math.max(0.85, computeNormalSpawnInterval(r, balCfg) * 0.8));
     this.roundTransitionTimer = 0;
     this.showRoundBanner(`ROUND ${r}`, r === 1 ? 'CONTAINMENT BREACH DETECTED' : 'INCOMING HOSTILE WAVE');
     this.sound.playRoundStart();
@@ -2377,6 +2589,39 @@ class ProjectAftermathGame {
     const meleeDef = MELEE_WEAPON_DEFS[this.meleeWeaponId];
     const target = this.findMeleeTarget(meleeDef);
     if (!target) {
+      // Check active boss entity within melee range & forward cone
+      const boss = this.bossMgr?.getActiveBoss();
+      if (boss && this.bossMgr.hasActiveBoss()) {
+        const forward = new THREE.Vector3();
+        this.camera.getWorldDirection(forward);
+        const bossPt = new THREE.Vector3(boss.x, boss.y + boss.config.collisionHeight * 0.55, boss.z);
+        const toBoss = bossPt.clone().sub(this.camera.position);
+        const dist = toBoss.length();
+        const maxDist = meleeDef.range + boss.config.collisionRadius;
+        if (dist <= maxDist && dist > 0.01) {
+          const dot = toBoss.normalize().dot(forward);
+          const minCos = Math.cos(THREE.MathUtils.degToRad(meleeDef.coneAngleDeg));
+          if (dot >= minCos) {
+            const instaKill = Boolean(this.powerUpMgr?.isActive('insta_kill'));
+            const bRes = this.bossMgr.applyDamage({
+              rawDamage: meleeDef.baseDamage,
+              category: 'melee',
+              hitPoint: bossPt,
+              instaKillActive: instaKill,
+            });
+            if (bRes.hit) {
+              this.hitmarkerTimer = 0.22;
+              this.hitmarkerHead = false;
+              this.hitmarkerMelee = true;
+              this.recoilPitch = Math.min(0.06, this.recoilPitch + 0.032);
+              this.sound.playMeleeHit(bRes.killed);
+              this.spawnImpactSparks(bossPt, bRes.resisted ? 0xffe08a : 0xff6b4a, bRes.killed ? 12 : 7);
+              this.addPoints(meleeDef.hitPoints);
+              return { hit: true, killed: bRes.killed, zombieId: null, damage: bRes.appliedDamage, hitsTaken: 1 };
+            }
+          }
+        }
+      }
       return { hit: false, killed: false, zombieId: null, damage: 0, hitsTaken: 0 };
     }
 
@@ -2401,17 +2646,29 @@ class ProjectAftermathGame {
     this.hitmarkerHead = false;
     this.hitmarkerMelee = true;
     this.recoilPitch = Math.min(0.06, this.recoilPitch + 0.032);
-    this.sound.playMeleeHit(res.killed);
-    this.spawnImpactSparks(target.hitPoint, res.killed ? 0xff4433 : 0xd93829, res.killed ? 10 : 6);
+    if (!res.armorHit) {
+      this.sound.playMeleeHit(res.killed);
+    }
+    this.spawnImpactSparks(
+      target.hitPoint,
+      res.armorHit ? 0xffe08a : res.killed ? 0xff4433 : 0xd93829,
+      res.killed ? 10 : 6
+    );
+    if (res.armorBrokenNow) {
+      this.addPoints(30);
+    }
 
     if (res.killed) {
       this.kills += 1;
       this.meleeKills += 1;
-      this.addPoints(meleeDef.killPoints);
+      const killBonus =
+        res.enemyType === 'armored_unit' ? 200 : res.enemyType === 'agile_subject' ? 140 : meleeDef.killPoints;
+      this.addPoints(killBonus);
       if (res.enemyType === 'ember_hound') {
         this.lastHoundKillPos = res.pos.clone();
         this.spawnImpactSparks(new THREE.Vector3(res.pos.x, 0.55, res.pos.z), 0xff6e1a, 14);
       }
+      this.onQuestEnemyEliminated(res.pos);
       this.maybeDropPowerUpFromKill(res.canDrop, res.dropPos);
     } else {
       this.addPoints(meleeDef.hitPoints);
@@ -2926,7 +3183,7 @@ class ProjectAftermathGame {
       this.raycaster.far = wallDist;
       const rawZombieHits = this.raycaster.intersectObjects(zombieHitboxes, false);
 
-      const orderedZombies: Array<{ zombieId: number; isHead: boolean; point: THREE.Vector3; distance: number }> = [];
+      const orderedZombies: Array<{ zombieId: number; isHead: boolean; isWeakPoint: boolean; point: THREE.Vector3; distance: number }> = [];
       const seenZombieIds = new Set<number>();
 
       for (let h = 0; h < rawZombieHits.length; h++) {
@@ -2938,6 +3195,7 @@ class ProjectAftermathGame {
         orderedZombies.push({
           zombieId: zId,
           isHead: Boolean(hit.object.userData.isHead),
+          isWeakPoint: Boolean(hit.object.userData.isWeakPoint),
           point: hit.point.clone(),
           distance: hit.distance,
         });
@@ -2964,21 +3222,39 @@ class ProjectAftermathGame {
         if (penIndex > 0 && rawDmg < 2) break;
         const dmg = Math.max(1, Math.round(rawDmg));
 
-        const res = this.zombieMgr.applyDamage(entry.zombieId, dmg, entry.isHead, staggerOverride, instaKill);
+        const res = this.zombieMgr.applyDamage(
+          entry.zombieId,
+          dmg,
+          entry.isHead,
+          staggerOverride,
+          instaKill,
+          entry.isWeakPoint
+        );
         if (res.hit) {
           anyHit = true;
-          totalDamage += dmg;
-          if (entry.isHead) anyHeadshot = true;
+          totalDamage += res.appliedDamage;
+          if (res.weakPointHit) anyHeadshot = true;
           if (!damagedZombieIds.has(entry.zombieId)) {
             damagedZombieIds.add(entry.zombieId);
             this.addPoints(10);
           }
 
-          this.spawnImpactSparks(
-            entry.point,
-            entry.isHead ? 0xff4433 : 0xd93829,
-            entry.isHead ? (res.killed ? 11 : 7) : 4
-          );
+          if (res.armorHit) {
+            // Metallic ricochet sparks on intact containment armor
+            this.spawnImpactSparks(entry.point, 0xffe08a, 6);
+          } else if (res.weakPointHit && !entry.isHead) {
+            // Glowing chest-core weak point critical sparks
+            this.spawnImpactSparks(entry.point, 0x44f4ff, res.killed ? 12 : 8);
+          } else {
+            this.spawnImpactSparks(
+              entry.point,
+              entry.isHead ? 0xff4433 : 0xd93829,
+              entry.isHead ? (res.killed ? 11 : 7) : 4
+            );
+          }
+          if (res.armorBrokenNow) {
+            this.addPoints(30);
+          }
           if (isIncendiary) {
             this.spawnImpactSparks(entry.point, 0xff9d2e, 4);
           }
@@ -2989,7 +3265,19 @@ class ProjectAftermathGame {
               this.headshots += 1;
               anyHeadshotKill = true;
             }
-            this.addPoints(entry.isHead ? 100 : 60);
+            const killPts =
+              res.enemyType === 'armored_unit'
+                ? res.weakPointHit
+                  ? 200
+                  : 150
+                : res.enemyType === 'agile_subject'
+                ? entry.isHead
+                  ? 130
+                  : 100
+                : entry.isHead
+                ? 100
+                : 60;
+            this.addPoints(killPts);
             if (res.enemyType === 'ember_hound') {
               this.lastHoundKillPos = res.pos.clone();
               this.spawnImpactSparks(new THREE.Vector3(res.pos.x, 0.55, res.pos.z), 0xff6e1a, 14);
@@ -3003,7 +3291,7 @@ class ProjectAftermathGame {
 
           shotHits.push({
             zombieId: entry.zombieId,
-            damage: dmg,
+            damage: res.appliedDamage,
             headshot: entry.isHead,
             killed: res.killed,
             penetrationIndex: penIndex,
@@ -3062,6 +3350,69 @@ class ProjectAftermathGame {
 
           lastHitPoint = entry.point;
           penIndex += 1;
+        }
+      }
+
+      // 3b. Raycast active Boss Entity hitboxes (strictly in front of blocking walls)
+      const bossTargets = this.bossMgr ? this.bossMgr.getRaycastTargets() : [];
+      if (bossTargets.length > 0 && penIndex < stats.maxPenetration) {
+        this.raycaster.far = wallDist;
+        const bossHits = this.raycaster.intersectObjects(bossTargets, false);
+        if (bossHits.length > 0) {
+          // Prefer weak-spot hitbox if intersected near the front hit surface
+          let chosenHit = bossHits[0];
+          for (let bh = 0; bh < bossHits.length; bh++) {
+            if (bossHits[bh].object.userData.bossWeakSpotId && bossHits[bh].distance <= bossHits[0].distance + 0.45) {
+              chosenHit = bossHits[bh];
+              break;
+            }
+          }
+          if (chosenHit.distance < wallDist - 0.01) {
+            const weakSpotId = (chosenHit.object.userData.bossWeakSpotId as string | null) ?? null;
+            const rangeFalloff = computeRangeFalloff(
+              chosenHit.distance,
+              stats.effectiveRange,
+              stats.maxFalloffRange,
+              stats.minDamageMult
+            );
+            const penFalloff = Math.pow(stats.penetrationFalloff, penIndex);
+            const thermalMult = isIncendiary ? 1.18 : 1.0;
+            const rawDmg = stats.damage * rangeFalloff * penFalloff * thermalMult;
+            const bRes = this.bossMgr.applyDamage({
+              rawDamage: Math.max(1, Math.round(rawDmg)),
+              category: WEAPON_DEFS[inst.id].category as BossDamageCategory,
+              weakSpotId,
+              hitPoint: chosenHit.point,
+              overclocked: inst.overclocked,
+              instaKillActive: instaKill,
+            });
+            if (bRes.hit) {
+              anyHit = true;
+              totalDamage += bRes.appliedDamage;
+              if (bRes.weakSpotHit) anyHeadshot = true;
+              if (bRes.killed && bRes.weakSpotHit) anyHeadshotKill = true;
+              if (p === 0) this.addPoints(10);
+              this.spawnImpactSparks(
+                chosenHit.point,
+                bRes.weakSpotHit ? 0x38f2ff : bRes.resisted ? 0xffe08a : 0xff5a36,
+                bRes.weakSpotHit ? 9 : 5
+              );
+              if (!explosiveImpactPt && stats.specialEffect === 'explosive_rounds') {
+                explosiveImpactPt = chosenHit.point.clone();
+              }
+              lastHitPoint = chosenHit.point.clone();
+              penIndex += 1;
+              shotHits.push({
+                zombieId: -1,
+                damage: bRes.appliedDamage,
+                headshot: bRes.weakSpotHit,
+                killed: bRes.killed,
+                penetrationIndex: penIndex - 1,
+                pelletIndex: p,
+                distance: Number(chosenHit.distance.toFixed(2)),
+              });
+            }
+          }
         }
       }
 
@@ -3204,6 +3555,12 @@ class ProjectAftermathGame {
       for (const sh of shatters) {
         this.triggerCryoShatter(sh.x, sh.z, oc ? 4.4 : 3.2, oc ? 920 : 420, oc);
       }
+      const bCryoQ = this.bossMgr?.applyExplosiveDamage(this.playerX, this.playerZ, radius, dmg, 'cryo', instaKill);
+      if (bCryoQ?.hit) {
+        hitAny = true;
+        this.addPoints(10);
+        this.bossMgr.applyChill(freezeDur, oc ? 0.85 : 0.78);
+      }
       if (hitAny) {
         this.hitmarkerTimer = 0.20;
         this.hitmarkerHead = false;
@@ -3301,6 +3658,31 @@ class ProjectAftermathGame {
                 }
               }
             }
+          }
+        }
+      }
+
+      // Check active Boss Entity in Plasma Lance beam
+      const bossLanceTargets = this.bossMgr ? this.bossMgr.getRaycastTargets() : [];
+      if (bossLanceTargets.length > 0) {
+        this.raycaster.far = wallDist;
+        const bHits = this.raycaster.intersectObjects(bossLanceTargets, false);
+        if (bHits.length > 0) {
+          const chosen = bHits.find((h) => h.object.userData.bossWeakSpotId && h.distance <= bHits[0].distance + 0.45) ?? bHits[0];
+          const bRes = this.bossMgr.applyDamage({
+            rawDamage: beamDmg,
+            category: 'plasma',
+            weakSpotId: (chosen.object.userData.bossWeakSpotId as string | null) ?? null,
+            hitPoint: chosen.point,
+            overclocked: oc,
+            instaKillActive: instaKill,
+          });
+          if (bRes.hit) {
+            hitsCount++;
+            if (bRes.weakSpotHit) hsCount++;
+            totalDmg += bRes.appliedDamage;
+            this.addPoints(10);
+            this.spawnImpactSparks(chosen.point, oc ? 0xd980ff : 0x38f2ff, 10);
           }
         }
       }
@@ -3498,6 +3880,13 @@ class ProjectAftermathGame {
           this.zombieMgr.applyChill(z.id, proj.chillDuration, freezeSolid ? proj.chillStrength : 0.65, freezeSolid);
         }
       }
+    }
+
+    const bCryo = this.bossMgr?.applyExplosiveDamage(cx, cz, proj.aoeRadius, proj.damage, 'cryo', instaKill);
+    if (bCryo?.hit) {
+      hitAny = true;
+      this.addPoints(10);
+      this.bossMgr.applyChill(proj.chillDuration, proj.overclocked ? 0.85 : 0.72);
     }
 
     if (hitAny) {
@@ -3720,6 +4109,11 @@ class ProjectAftermathGame {
         }
       }
     }
+    const bSing = this.bossMgr?.applyExplosiveDamage(cx, cz, proj.pullRadius, proj.implodeDamage, 'singularity', instaKill);
+    if (bSing?.hit) {
+      hitAny = true;
+      this.addPoints(10);
+    }
     if (hitAny) {
       this.hitmarkerTimer = 0.20;
       this.hitmarkerHead = false;
@@ -3904,6 +4298,22 @@ class ProjectAftermathGame {
       }
     }
 
+    // 2b. Apply Vortex Pulse / Dual-Wield Energy damage to active Boss Entity
+    const bVortex = this.bossMgr?.applyExplosiveDamage(
+      cx,
+      cz,
+      proj.splashRadius,
+      Math.max(proj.directDamage, proj.splashDamage),
+      proj.isDualEnergy ? 'pistol' : 'vortex_pulse',
+      instaKill
+    );
+    if (bVortex?.hit) {
+      anyHit = true;
+      totalDamage += bVortex.appliedDamage;
+      this.addPoints(10);
+      this.spawnImpactSparks(bVortex.pos, blastColor, 8);
+    }
+
     // 3. Overdrive Special Effect (Vortex Pulse Pistol only): Chain Pulse arcing to up to 3 nearby zombies
     if (proj.overclocked && !proj.isDualEnergy) {
       const chainTargets = this.zombieMgr.findNearbyLivingZombies(
@@ -3996,7 +4406,11 @@ class ProjectAftermathGame {
   private updatePrototypeProjectiles(dt: number): void {
     if (this.prototypeProjectiles.length === 0) return;
     const solidTargets = this.facility.getSolidRaycastTargets();
-    const zombieHitboxes = this.zombieMgr.getRaycastTargets();
+    const bossTargets = this.bossMgr ? this.bossMgr.getRaycastTargets() : [];
+    const zombieHitboxes =
+      bossTargets.length > 0
+        ? [...this.zombieMgr.getRaycastTargets(), ...bossTargets]
+        : this.zombieMgr.getRaycastTargets();
 
     for (let i = this.prototypeProjectiles.length - 1; i >= 0; i--) {
       const p = this.prototypeProjectiles[i];
@@ -4149,6 +4563,7 @@ class ProjectAftermathGame {
                 this.maybeDropPowerUpFromKill(res.canDrop, res.dropPos);
               }
             }
+            this.bossMgr?.applyExplosiveDamage(p.pos.x, p.pos.z, p.pullRadius, p.tickDamage, 'singularity', instaKill);
           }
 
           if (p.activeTimer <= 0) {
@@ -4431,6 +4846,13 @@ class ProjectAftermathGame {
       if (h.becameCrawler) {
         this.spawnImpactSparks(new THREE.Vector3(h.pos.x, 0.35, h.pos.z), 0x8f1a14, 10);
       }
+    }
+
+    const bExp = this.bossMgr?.applyExplosiveDamage(x, z, radius, maxDamage, 'explosive', instaKill);
+    if (bExp?.hit) {
+      anyHit = true;
+      this.addPoints(10);
+      this.spawnImpactSparks(bExp.pos, blastColor, 10);
     }
 
     if (anyHit) {
@@ -4844,6 +5266,114 @@ class ProjectAftermathGame {
       }
     }
 
+    for (const d of this.facility.questDossiers) {
+      if (d.collected) continue;
+      push(d.id, d.label, 'quest_dossier', d.zone, d.x, d.y, d.z, 2.3, true, true, 'UNREAD');
+    }
+    for (const core of this.facility.dataCores) {
+      if (core.activated) continue;
+      push(core.id, core.label, 'quest_core', core.zone, core.x, core.y, core.z, 2.3, true, true, 'INACTIVE');
+    }
+    for (const term of this.facility.questTerminals) {
+      const ready = !term.activated && this.dataCoresFound >= this.facility.dataCores.length;
+      push(
+        term.id,
+        term.label,
+        'quest_terminal',
+        term.zone,
+        term.x,
+        1.2,
+        term.z,
+        2.5,
+        true,
+        ready,
+        term.activated ? 'DECODED' : ready ? 'READY' : `NODES ${this.dataCoresFound}/${this.facility.dataCores.length}`
+      );
+    }
+    for (const valve of this.facility.questValves) {
+      push(
+        valve.id,
+        valve.label,
+        'quest_valve',
+        valve.zone,
+        valve.x,
+        valve.y,
+        valve.z,
+        2.4,
+        true,
+        !valve.purged && this.powerOn,
+        valve.purged ? 'PURGED' : !this.powerOn ? 'NEEDS POWER' : 'READY'
+      );
+    }
+    for (const sw of this.facility.questSwitches) {
+      push(
+        sw.id,
+        `${sw.label} [${sw.symbol}]`,
+        'quest_switch',
+        sw.zone,
+        sw.x,
+        sw.y,
+        sw.z,
+        2.4,
+        true,
+        !sw.activated,
+        sw.activated ? 'ALIGNED' : 'READY'
+      );
+    }
+    for (const ped of this.facility.prototypePedestals) {
+      push(
+        ped.id,
+        ped.label,
+        'quest_pedestal',
+        ped.zone,
+        ped.x,
+        1.2,
+        ped.z,
+        2.6,
+        true,
+        ped.state === 'ready' && !this.claimedQuestRewards.has(ped.questId),
+        ped.state.toUpperCase()
+      );
+    }
+
+    const echoTerm = this.facility.projectEcho.terminal;
+    const echoTermReady = !this.echoStarted || (this.echoCluesFound.size >= 3 && !this.echoCompleted);
+    push(
+      echoTerm.id,
+      echoTerm.label,
+      'project_echo_terminal',
+      echoTerm.zone,
+      echoTerm.x,
+      echoTerm.y,
+      echoTerm.z,
+      2.6,
+      true,
+      echoTermReady,
+      this.echoCompleted
+        ? 'COMPLETE'
+        : !this.echoStarted
+          ? 'SIGNAL DETECTED'
+          : this.echoCluesFound.size >= 3
+            ? 'READY TO RESTORE'
+            : `CLUES ${this.echoCluesFound.size}/3`
+    );
+    for (const clue of this.facility.projectEcho.clues) {
+      const found = this.echoCluesFound.has(clue.id);
+      push(
+        clue.id,
+        clue.label,
+        'project_echo_clue',
+        clue.zone,
+        clue.x,
+        clue.y,
+        clue.z,
+        2.4,
+        true,
+        this.echoStarted && !found,
+        found ? 'LOGGED' : this.echoStarted ? 'PENDING' : 'UNLINKED'
+      );
+    }
+
     list.sort((a, b) => a.distance - b.distance);
     return list;
   }
@@ -5224,29 +5754,114 @@ class ProjectAftermathGame {
       });
     }
 
-    // 7. Facility Quests, Traps & Buildables
-    // 7a. Quest Dossiers & Environmental Cipher Plates
-    for (const d of this.facility.questDossiers) {
-      if (d.collected) continue;
-      if (Math.hypot(px - d.x, pz - d.z) < 2.3) {
+    // 7. Facility Quests (Easy Easter Egg: PROJECT ECHO), Traps & Buildables
+    // 7a. PROJECT ECHO — Research Wing Terminal
+    const echoTerm = this.facility.projectEcho.terminal;
+    consider(echoTerm.id, echoTerm.x, echoTerm.z, 2.6, () => {
+      if (this.echoCompleted) {
         return {
-          promptHtml: `<span class="key-cap">F</span> INSPECT ${d.label}`,
+          promptHtml: `${echoTerm.label} <span class="cost-tag">[PROJECT ECHO COMPLETE]</span>`,
+          canTrigger: false,
+          onTrigger: () => {},
+        };
+      }
+      if (!this.echoStarted) {
+        return {
+          promptHtml: `<span class="key-cap">F</span> ACCESS ${echoTerm.label}`,
           canTrigger: true,
           onTrigger: () => {
-            d.collected = true;
-            d.mesh.visible = false;
-            d.light.visible = false;
-            this.addPoints(200);
-            this.sound.playQuestStep();
-            this.showToast(d.clueText);
+            this.startProjectEcho();
           },
         };
       }
+      const foundCount = this.echoCluesFound.size;
+      const totalClues = this.facility.projectEcho.clues.length;
+      if (foundCount >= totalClues) {
+        return {
+          promptHtml: `<span class="key-cap">F</span> RESTORE ${echoTerm.label} <span class="cost-tag">[${foundCount}/${totalClues}]</span>`,
+          canTrigger: true,
+          onTrigger: () => {
+            this.completeProjectEcho(false);
+          },
+        };
+      }
+      return {
+        promptHtml: `<span class="key-cap">F</span> INSPECT ${echoTerm.label} <span class="cost-tag">[CLUES ${foundCount}/${totalClues}]</span>`,
+        canTrigger: true,
+        onTrigger: () => {
+          this.sound.playEchoStatic();
+          const missing = this.facility.projectEcho.clues
+            .filter((c) => !this.echoCluesFound.has(c.id))
+            .map((c) => c.zone.toUpperCase())
+            .join(', ');
+          this.showEchoLog(
+            'PROJECT ECHO // ARCHIVE INCOMPLETE',
+            `Missing facility records detected. Investigate remaining sectors: ${missing}.`,
+            `PROGRESS: ${foundCount}/${totalClues} CLUES`,
+            5.0,
+            false
+          );
+        },
+      };
+    });
+
+    // 7b. PROJECT ECHO — 3 Environmental Investigation Clues (any order, counted once each)
+    for (const clue of this.facility.projectEcho.clues) {
+      consider(clue.id, clue.x, clue.z, 2.4, () => {
+        const found = this.echoCluesFound.has(clue.id);
+        if (found) {
+          return {
+            promptHtml: `${clue.label} <span class="cost-tag">[LOGGED]</span>`,
+            canTrigger: false,
+            onTrigger: () => {},
+          };
+        }
+        if (!this.echoStarted) {
+          return {
+            promptHtml: `<span class="key-cap">F</span> INSPECT ${clue.label}`,
+            canTrigger: true,
+            onTrigger: () => {
+              this.sound.playEchoStatic();
+              this.showEchoLog(
+                clue.header,
+                'Encrypted reference to Echo-09. Locate the abandoned Research Terminal in Research Wing first.',
+                'UNLINKED RECORD',
+                4.8,
+                false
+              );
+            },
+          };
+        }
+        return {
+          promptHtml: `<span class="key-cap">F</span> INSPECT ${clue.label}`,
+          canTrigger: true,
+          onTrigger: () => {
+            this.discoverProjectEchoClue(clue.id);
+          },
+        };
+      });
+    }
+
+    // 7c. Legacy Quest Dossiers (kept for future extensibility)
+    for (const d of this.facility.questDossiers) {
+      if (d.collected) continue;
+      consider(d.id, d.x, d.z, 2.3, () => ({
+        promptHtml: `<span class="key-cap">F</span> INSPECT ${d.label}`,
+        canTrigger: true,
+        onTrigger: () => {
+          d.collected = true;
+          d.mesh.visible = false;
+          d.light.visible = false;
+          this.addPoints(200);
+          this.sound.playQuestStep();
+          this.showToast(d.clueText);
+        },
+      }));
     }
 
     // 7b. Ordered Sequence Switches (Medium Easter Egg: Cryo Conduits I->II->III)
     for (const sw of this.facility.questSwitches) {
-      if (Math.hypot(px - sw.x, pz - sw.z) < 2.4) {
+      consider(sw.id, sw.x, sw.z, 2.4, () => {
         if (sw.activated) {
           return {
             promptHtml: `${sw.label} [${sw.symbol}] <span class="cost-tag">[ALIGNED]</span>`,
@@ -5287,39 +5902,37 @@ class ProjectAftermathGame {
             }
           },
         };
-      }
+      });
     }
 
     // 7c. Secret Data / Resonance Nodes (Easy Easter Egg: Project Vortex Recovery)
     for (const core of this.facility.dataCores) {
       if (core.activated) continue;
-      if (Math.hypot(px - core.x, pz - core.z) < 2.3) {
-        return {
-          promptHtml: `<span class="key-cap">F</span> ACTIVATE ${core.label}`,
-          canTrigger: true,
-          onTrigger: () => {
-            core.activated = true;
-            core.mesh.visible = false;
-            core.light.visible = false;
-            this.dataCoresFound += 1;
-            this.sound.playDataCore();
-            this.addPoints(400);
-            this.specialGrenadeType = 'pulse_lure';
-            this.specialGrenades = Math.min(this.maxSpecialGrenades, this.specialGrenades + 1);
-            if (this.dataCoresFound >= this.facility.dataCores.length) {
-              this.sound.playQuestStep();
-              this.showToast('ALL 3 RESONANCE NODES ACTIVE — DECODE BARRACKS VORTEX TERMINAL!');
-            } else {
-              this.showToast(`${core.label} ACTIVATED (${this.dataCoresFound}/${this.facility.dataCores.length})`);
-            }
-          },
-        };
-      }
+      consider(core.id, core.x, core.z, 2.3, () => ({
+        promptHtml: `<span class="key-cap">F</span> ACTIVATE ${core.label}`,
+        canTrigger: true,
+        onTrigger: () => {
+          core.activated = true;
+          core.mesh.visible = false;
+          core.light.visible = false;
+          this.dataCoresFound += 1;
+          this.sound.playDataCore();
+          this.addPoints(400);
+          this.specialGrenadeType = 'pulse_lure';
+          this.specialGrenades = Math.min(this.maxSpecialGrenades, this.specialGrenades + 1);
+          if (this.dataCoresFound >= this.facility.dataCores.length) {
+            this.sound.playQuestStep();
+            this.showToast('ALL 3 RESONANCE NODES ACTIVE — DECODE BARRACKS VORTEX TERMINAL!');
+          } else {
+            this.showToast(`${core.label} ACTIVATED (${this.dataCoresFound}/${this.facility.dataCores.length})`);
+          }
+        },
+      }));
     }
 
     // 7d. Quest Terminals (Easy Easter Egg: Barracks Vortex Terminal)
     for (const term of this.facility.questTerminals) {
-      if (Math.hypot(px - term.x, pz - term.z) < 2.5) {
+      consider(term.id, term.x, term.z, 2.5, () => {
         if (term.activated) {
           return {
             promptHtml: `${term.label} <span class="cost-tag">[DECODED]</span>`,
@@ -5349,31 +5962,30 @@ class ProjectAftermathGame {
             },
           };
         }
-      }
+        return null;
+      });
     }
 
     // 7e. Future Quest Collectibles hook (preserved for future Main Story Quest)
     for (const col of this.facility.questCollectibles) {
       if (!col.unlocked || col.collected) continue;
-      if (Math.hypot(px - col.x, pz - col.z) < 2.4) {
-        return {
-          promptHtml: `<span class="key-cap">F</span> RECOVER ${col.label}`,
-          canTrigger: true,
-          onTrigger: () => {
-            col.collected = true;
-            col.mesh.visible = false;
-            col.light.visible = false;
-            this.addPoints(350);
-            this.sound.playQuestStep();
-            this.showToast(`${col.label} RECOVERED`);
-          },
-        };
-      }
+      consider(col.id, col.x, col.z, 2.4, () => ({
+        promptHtml: `<span class="key-cap">F</span> RECOVER ${col.label}`,
+        canTrigger: true,
+        onTrigger: () => {
+          col.collected = true;
+          col.mesh.visible = false;
+          col.light.visible = false;
+          this.addPoints(350);
+          this.sound.playQuestStep();
+          this.showToast(`${col.label} RECOVERED`);
+        },
+      }));
     }
 
     // 7f. Cryo-Coolant Valves (Medium Quest: Thermal Purge Protocol)
     for (const valve of this.facility.questValves) {
-      if (Math.hypot(px - valve.x, pz - valve.z) < 2.4) {
+      consider(valve.id, valve.x, valve.z, 2.4, () => {
         if (valve.purged) {
           return {
             promptHtml: `${valve.label} PURGED`,
@@ -5411,12 +6023,12 @@ class ProjectAftermathGame {
             }
           },
         };
-      }
+      });
     }
 
     // 7g. Prototype Fabrication / Containment Pedestals (Easy / Medium / Hard Rewards)
     for (const ped of this.facility.prototypePedestals) {
-      if (Math.hypot(px - ped.x, pz - ped.z) < 2.6) {
+      consider(ped.id, ped.x, ped.z, 2.6, () => {
         const rewardDef = WEAPON_DEFS[ped.rewardWeaponId];
         if (ped.state === 'claimed' || this.claimedQuestRewards.has(ped.questId)) {
           return {
@@ -5466,7 +6078,7 @@ class ProjectAftermathGame {
           canTrigger: false,
           onTrigger: () => this.sound.playError(),
         };
-      }
+      });
     }
 
     // 8. Facility Traps (Electric Defense, Automated Turrets, Environmental Traps)
@@ -5633,7 +6245,17 @@ class ProjectAftermathGame {
       });
     }
 
-    return best;
+    if (best !== null) {
+      const chosen = best as InteractionChoice;
+      const keyLabel = formatBindingCode(this.settings.keybinds.interact);
+      if (keyLabel !== 'F') {
+        chosen.promptHtml = chosen.promptHtml
+          .replace(/<span class="key-cap">F<\/span>/g, `<span class="key-cap">${keyLabel}</span>`)
+          .replace(/<span class="key-cap">HOLD E\/F<\/span>/g, `<span class="key-cap">HOLD ${keyLabel}</span>`);
+      }
+      return chosen;
+    }
+    return null;
   }
 
   private unlockPrototypePedestal(ped: FacilityMap['prototypePedestals'][number]): void {
@@ -5657,16 +6279,16 @@ class ProjectAftermathGame {
     if (questId === 'quest_vortex_pulse') {
       this.vortexAmbushTriggered = true;
       this.vortexAmbushCleared = false;
-      this.zombieMgr.spawnStalkerAt(-3.5, -14.0, 0, Math.max(2, this.round), 'quest_vortex_pulse');
-      this.zombieMgr.spawnStalkerAt(3.5, -14.0, 0, Math.max(2, this.round), 'quest_vortex_pulse');
-      this.sound.playStalkerHiss();
-      this.showToast('CONTAINMENT AMBUSH — ELIMINATE THE EXPERIMENTAL STALKERS!');
+      this.zombieMgr.spawnAgileSubjectAt(-3.5, -14.0, 0, Math.max(2, this.round), 'quest_vortex_pulse');
+      this.zombieMgr.spawnAgileSubjectAt(3.5, -14.0, 0, Math.max(2, this.round), 'quest_vortex_pulse');
+      this.sound.playAgileHiss();
+      this.showToast('CONTAINMENT AMBUSH — ELIMINATE THE AGILE TEST SUBJECTS!');
     } else if (questId === 'quest_cryo_override') {
       this.cryoBossTriggered = true;
       this.cryoBossCleared = false;
-      this.zombieMgr.spawnHeavySubjectAt(17.5, -21.5, 0, Math.max(3, this.round), 'quest_cryo_override');
-      this.sound.playHeavyGroan();
-      this.showToast('CRYO WARD BREACH — NEUTRALIZE THE HEAVY CONTAINMENT SUBJECT!');
+      this.zombieMgr.spawnArmoredUnitAt(17.5, -21.5, 0, Math.max(3, this.round), 'quest_cryo_override');
+      this.sound.playArmoredGroan();
+      this.showToast('CRYO WARD BREACH — NEUTRALIZE THE ARMORED CONTAINMENT UNIT!');
     }
   }
 
@@ -5692,87 +6314,206 @@ class ProjectAftermathGame {
     }
   }
 
-  private getQuestStates(): QuestRuntimeState[] {
-    const buildStageStatuses = (questId: string, flags: boolean[]): { stages: QuestStageStatus[]; stepIndex: number; activeLabel: string } => {
-      const def = PROTOTYPE_QUEST_DEFS[questId];
-      let firstUndone = flags.findIndex((f) => !f);
-      if (firstUndone === -1) firstUndone = flags.length;
-      const stages: QuestStageStatus[] = def.steps.map((s, idx) => ({
-        id: s.id,
-        label: s.label,
-        zone: s.zone,
-        status: flags[idx] ? 'done' : idx === firstUndone ? 'active' : 'locked',
-        teleportPos: s.teleportPos,
-      }));
-      const activeLabel =
-        firstUndone >= def.steps.length
-          ? `COMPLETE — ${WEAPON_DEFS[def.rewardWeaponId].name.toUpperCase()} CLAIMED`
-          : def.steps[firstUndone].label;
-      return { stages, stepIndex: firstUndone, activeLabel };
+  private showEchoLog(head: string, body: string, meta: string, duration = 6.5, isComplete = false): void {
+    this.elEchoHead.textContent = head;
+    this.elEchoBody.textContent = body;
+    this.elEchoMeta.textContent = meta;
+    this.elEchoLog.classList.toggle('complete', isComplete);
+    this.elEchoLog.classList.add('visible');
+    this.echoLogTimer = duration;
+  }
+
+  private getProjectEchoState(): ProjectEchoRuntimeState {
+    const term = this.facility.projectEcho.terminal;
+    return {
+      started: this.echoStarted,
+      completed: this.echoCompleted,
+      rewardGranted: this.echoRewardGranted,
+      cluesFoundCount: this.echoCluesFound.size,
+      totalClues: this.facility.projectEcho.clues.length,
+      cluesFoundIds: Array.from(this.echoCluesFound),
+      clues: this.facility.projectEcho.clues.map((c) => ({
+        id: c.id,
+        label: c.label,
+        zone: c.zone,
+        found: this.echoCluesFound.has(c.id),
+        x: c.teleportPos.x,
+        z: c.teleportPos.z,
+        yaw: c.teleportPos.yaw,
+      })),
+      terminalPos: { x: term.x, z: term.z + 1.55, yaw: 0 },
     };
+  }
 
-    const states: QuestRuntimeState[] = [];
+  private startProjectEcho(silent = false): void {
+    if (this.echoStarted) return;
+    this.echoStarted = true;
+    this.facility.projectEcho.terminal.updateScreen('active', this.echoCluesFound.size);
+    if (!silent) {
+      this.sound.playEchoStatic();
+      this.showEchoLog(
+        'RESEARCH TERMINAL // CORRUPTED TRANSMISSION',
+        '"...Echo resonance test interrupted... archive fragmented across Research Wing, Military Barracks, and Power Station..."',
+        `PROJECT ECHO STARTED — CLUES ${this.echoCluesFound.size}/3`,
+        7.0,
+        false
+      );
+      this.showToast('PROJECT ECHO ACTIVATED (0/3 CLUES)');
+    }
+    this.updateHUD();
+  }
 
-    // 1. EASY EASTER EGG (5 stages) — Project Vortex Recovery -> Vortex Pulse Pistol
-    const vDef = PROTOTYPE_QUEST_DEFS.quest_vortex_pulse;
-    const vDossier = this.facility.questDossiers.find((d) => d.id === 'dossier_vortex')?.collected ?? false;
-    const vNodesDone = this.dataCoresFound >= this.facility.dataCores.length;
-    const vTerm = this.facility.questTerminals.find((t) => t.questId === vDef.id)?.activated ?? false;
-    const vClaimed = this.claimedQuestRewards.has(vDef.id);
-    const vFlags = [vDossier, vNodesDone, vTerm, this.vortexAmbushCleared || vClaimed, vClaimed];
-    const vRes = buildStageStatuses(vDef.id, vFlags);
-    states.push({
-      id: vDef.id,
-      title: vDef.title,
-      difficulty: vDef.difficulty,
-      rewardWeaponId: vDef.rewardWeaponId,
-      discovered: vDossier || this.dataCoresFound > 0 || vTerm || vClaimed,
-      stepIndex: vRes.stepIndex,
-      totalSteps: vDef.steps.length,
-      progressCount: vRes.stepIndex,
-      progressTarget: vDef.steps.length,
-      statusLabel: vRes.activeLabel,
-      completed: this.vortexAmbushCleared || vClaimed,
-      rewardClaimed: vClaimed,
-      stages: vRes.stages,
-    });
+  private discoverProjectEchoClue(clueId: ProjectEchoClueId, silent = false): boolean {
+    const clue = this.facility.projectEcho.clues.find((c) => c.id === clueId);
+    if (!clue) return false;
+    if (!this.echoStarted) {
+      this.echoStarted = true;
+    }
+    if (this.echoCluesFound.has(clueId)) return false;
 
-    // 2. MEDIUM EASTER EGG (8 stages) — Thermal Purge Protocol -> Cryo-Vortex Projector
-    const cDef = PROTOTYPE_QUEST_DEFS.quest_cryo_override;
-    const cSchem = this.facility.questDossiers.find((d) => d.id === 'dossier_cryo')?.collected ?? false;
-    const vAlpha = this.facility.questValves.find((v) => v.id === 'valve_power')?.purged ?? false;
-    const vBeta = this.facility.questValves.find((v) => v.id === 'valve_research')?.purged ?? false;
-    const vGamma = this.facility.questValves.find((v) => v.id === 'valve_barracks')?.purged ?? false;
-    const cClaimed = this.claimedQuestRewards.has(cDef.id);
-    const cFlags = [
-      this.powerOn,
-      cSchem,
-      vAlpha,
-      vBeta,
-      vGamma,
-      this.cryoSequenceComplete || cClaimed,
-      this.cryoBossCleared || cClaimed,
-      cClaimed,
+    this.echoCluesFound.add(clueId);
+    // Dim the clue indicator to subtle emerald once logged
+    clue.indicatorMat.color.setHex(0x3ce882);
+    clue.indicatorMat.emissive.setHex(0x1f9e52);
+    clue.indicatorMat.emissiveIntensity = 0.7;
+
+    const foundCount = this.echoCluesFound.size;
+    const total = this.facility.projectEcho.clues.length;
+    this.facility.projectEcho.terminal.updateScreen(this.echoCompleted ? 'complete' : 'active', foundCount);
+
+    if (!silent) {
+      this.sound.playEchoClue();
+      const nextHint =
+        foundCount >= total
+          ? `PROJECT ECHO: ${foundCount}/${total} CLUES — RETURN TO RESEARCH TERMINAL`
+          : `PROJECT ECHO: ${foundCount}/${total} CLUES DISCOVERED`;
+      this.showEchoLog(clue.header, clue.message, nextHint, 7.0, false);
+      this.showToast(nextHint);
+    }
+    this.updateHUD();
+    return true;
+  }
+
+  private completeProjectEcho(forceAllClues = false): void {
+    if (this.echoCompleted) return;
+    if (forceAllClues) {
+      this.echoStarted = true;
+      for (const c of this.facility.projectEcho.clues) {
+        if (!this.echoCluesFound.has(c.id)) {
+          this.discoverProjectEchoClue(c.id, true);
+        }
+      }
+    }
+    if (!this.echoStarted || this.echoCluesFound.size < this.facility.projectEcho.clues.length) {
+      return;
+    }
+
+    this.echoCompleted = true;
+    this.claimedQuestRewards.add('quest_project_echo');
+    this.facility.projectEcho.terminal.updateScreen('complete', this.echoCluesFound.size);
+
+    if (!this.echoRewardGranted) {
+      this.echoRewardGranted = true;
+      this.addPoints(500);
+    }
+
+    this.sound.playEchoComplete();
+    this.showEchoLog(
+      'PROJECT ECHO // ARCHIVE RESTORED',
+      'FINAL LOG: Dr. Vance and Col. Harrow tripped the main breaker at 03:17 to contain the Echo resonance anomaly before evacuating.',
+      'PROJECT ECHO COMPLETED • +500 BONUS POINTS',
+      8.5,
+      true
+    );
+    this.showToast('PROJECT ECHO COMPLETED • +500 BONUS POINTS');
+    this.updateHUD();
+  }
+
+  private resetProjectEcho(silent = false): void {
+    this.echoStarted = false;
+    this.echoCluesFound.clear();
+    this.echoCompleted = false;
+    this.echoRewardGranted = false;
+    this.echoLogTimer = 0;
+    this.claimedQuestRewards.delete('quest_project_echo');
+    this.elEchoLog.classList.remove('visible', 'complete');
+
+    const term = this.facility?.projectEcho?.terminal;
+    if (term) {
+      term.updateScreen('corrupted', 0);
+    }
+    const clueColors: Record<ProjectEchoClueId, number> = {
+      echo_clue_research: 0x45d8ff,
+      echo_clue_barracks: 0xf4b242,
+      echo_clue_power: 0xff8f38,
+    };
+    if (this.facility?.projectEcho?.clues) {
+      for (const c of this.facility.projectEcho.clues) {
+        const col = clueColors[c.id];
+        c.indicatorMat.color.setHex(col);
+        c.indicatorMat.emissive.setHex(col);
+        c.indicatorMat.emissiveIntensity = 1.6;
+      }
+    }
+    if (!silent) {
+      this.showToast('PROJECT ECHO RESET');
+      this.updateHUD();
+    }
+  }
+
+  private getQuestStates(): QuestRuntimeState[] {
+    const def = PROTOTYPE_QUEST_DEFS.quest_project_echo;
+    const foundResearch = this.echoCluesFound.has('echo_clue_research');
+    const foundBarracks = this.echoCluesFound.has('echo_clue_barracks');
+    const foundPower = this.echoCluesFound.has('echo_clue_power');
+    const cluesCount = this.echoCluesFound.size;
+    const totalClues = this.facility.projectEcho.clues.length;
+
+    const flags = [this.echoStarted, foundResearch, foundBarracks, foundPower, this.echoCompleted];
+    const stages: QuestStageStatus[] = def.steps.map((s, idx) => ({
+      id: s.id,
+      label: s.label,
+      zone: s.zone,
+      status: flags[idx]
+        ? 'done'
+        : idx === 0
+          ? 'active'
+          : idx >= 1 && idx <= 3
+            ? this.echoStarted
+              ? 'active'
+              : 'locked'
+            : cluesCount >= totalClues
+              ? 'active'
+              : 'locked',
+      teleportPos: s.teleportPos,
+    }));
+
+    const statusLabel = this.echoCompleted
+      ? 'COMPLETED — ARCHIVE RESTORED (+500 PTS)'
+      : !this.echoStarted
+        ? 'ACCESS RESEARCH TERMINAL (RESEARCH WING)'
+        : cluesCount >= totalClues
+          ? `RETURN TO RESEARCH TERMINAL (${cluesCount}/${totalClues})`
+          : `INVESTIGATE FACILITY CLUES (${cluesCount}/${totalClues})`;
+
+    return [
+      {
+        id: def.id,
+        title: def.title,
+        difficulty: def.difficulty,
+        rewardWeaponId: def.rewardWeaponId,
+        rewardLabel: def.rewardLabel,
+        discovered: this.echoStarted || this.echoCompleted,
+        stepIndex: cluesCount,
+        totalSteps: totalClues,
+        progressCount: cluesCount,
+        progressTarget: totalClues,
+        statusLabel,
+        completed: this.echoCompleted,
+        rewardClaimed: this.echoRewardGranted,
+        stages,
+      },
     ];
-    const cRes = buildStageStatuses(cDef.id, cFlags);
-    states.push({
-      id: cDef.id,
-      title: cDef.title,
-      difficulty: cDef.difficulty,
-      rewardWeaponId: cDef.rewardWeaponId,
-      discovered: cSchem || vAlpha || vBeta || vGamma || cClaimed,
-      stepIndex: cRes.stepIndex,
-      totalSteps: cDef.steps.length,
-      progressCount: cRes.stepIndex,
-      progressTarget: cDef.steps.length,
-      statusLabel: cRes.activeLabel,
-      completed: this.cryoBossCleared || cClaimed,
-      rewardClaimed: cClaimed,
-      stages: cRes.stages,
-    });
-
-    // NOTE: Hard Main Story Easter Egg is intentionally reserved for a future development stage.
-    return states;
   }
 
   private relocateOrdnanceLocker(): void {
@@ -5809,6 +6550,12 @@ class ProjectAftermathGame {
     if (this.screen !== 'playing' || this.devPanelOpen) return;
 
     this.timeSurvived += dt;
+    if (this.echoLogTimer > 0) {
+      this.echoLogTimer = Math.max(0, this.echoLogTimer - dt);
+      if (this.echoLogTimer === 0) {
+        this.elEchoLog.classList.remove('visible');
+      }
+    }
     this.updateAtmosphere(dt);
     this.updateDoorsAndMachines(dt);
     this.updatePlayer(dt);
@@ -5865,6 +6612,7 @@ class ProjectAftermathGame {
         wallLos
       );
     }
+    this.bossMgr?.update(dt);
     this.updateDebugProjectileVisuals();
     this.updateHUD();
 
@@ -5886,124 +6634,17 @@ class ProjectAftermathGame {
     }
     const ab = this.specialAtmoBlend;
 
-    // Fog & backdrop shift: cold industrial darkness <-> smoky dark ember-crimson haze
-    // Ease fog density when outside in Exterior Security Grounds so distant buildings & checkpoint remain clearly readable
-    const curZone = this.facility.getZoneAt(this.camera.position.x, this.camera.position.z);
-    this.sound.updateZoneAmbience(curZone, this.powerOn, dt);
-    const isExterior = curZone === 'exterior';
-    const isWarmIndustrial =
-      curZone === 'power' || curZone === 'reactor' || curZone === 'tunnels' || curZone === 'service_tunnel' || curZone === 'warehouse';
-    const isClinicalResearch =
-      curZone === 'research' || curZone === 'containment' || curZone === 'archives' || curZone === 'testing' || curZone === 'aux_research';
-    const indoorFog = gfx.viewDistance === 'far' ? 0.038 : gfx.viewDistance === 'medium' ? 0.045 : 0.052;
-    const exteriorFog = gfx.viewDistance === 'far' ? 0.017 : gfx.viewDistance === 'medium' ? 0.022 : 0.028;
-    const baseFogDensity = isExterior ? exteriorFog : indoorFog;
-    const specialFogDensity = isExterior ? 0.036 : gfx.viewDistance === 'near' ? 0.064 : 0.068;
-    const zoneFogHex = isExterior
-      ? 0x0d1522
-      : isWarmIndustrial
-      ? 0x100c09
-      : isClinicalResearch
-      ? 0x080e12
-      : 0x090c10;
-    const zoneHemiHex = isExterior
-      ? 0x7392b8
-      : isWarmIndustrial
-      ? 0x726456
-      : isClinicalResearch
-      ? 0x5c7888
-      : 0x5a7088;
-    if (this.scene.fog instanceof THREE.FogExp2) {
-      this.atmoTmpCol.setHex(zoneFogHex);
-      this.scene.fog.color.copy(this.atmoTmpCol).lerp(this.atmoSpecialFogCol, ab);
-      this.scene.fog.density = THREE.MathUtils.lerp(baseFogDensity, specialFogDensity, ab);
-    }
-    if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.setHex(isExterior ? 0x0d1626 : zoneFogHex).lerp(this.atmoSpecialBgCol, ab);
-    }
-
-    // Hemisphere & directional tint (boosted on Potato/Low & outdoors so silhouettes & interactables stay 100% readable)
-    const potatoFillBoost = isPotato ? 0.58 : gfx.lightingQuality === 'low' ? 0.24 : 0;
-    const extFillBoost = isExterior ? 0.35 : 0;
-    const baseHemiIntensity = (this.powerOn ? 1.25 : 0.95) + potatoFillBoost + extFillBoost;
-    this.facility.hemiLight.intensity = THREE.MathUtils.lerp(baseHemiIntensity, 0.96 + potatoFillBoost * 0.7, ab);
-    this.facility.hemiLight.color.setHex(zoneHemiHex).lerp(this.atmoSpecialHemiCol, ab);
-    this.facility.hemiLight.groundColor.setHex(isExterior ? 0x222832 : 0x1c2026).lerp(this.atmoSpecialHemiGnd, ab);
-    this.facility.dirLight.color.setHex(isExterior ? 0xd2e4ff : 0xc2d8ee).lerp(this.atmoSpecialDirCol, ab);
-    this.facility.dirLight.intensity = THREE.MathUtils.lerp(1.15 + potatoFillBoost * 0.65 + extFillBoost * 0.8, 0.88 + potatoFillBoost * 0.5, ab);
-
-    // Distance-based culling + strict nearest-N active PointLight budget (prevents WebGL2 shader uniform overflow)
+    // Update zone-specific ambient audio
     const refX = this.camera.position.x;
     const refZ = this.camera.position.z;
-    const maxLightDistSq =
-      isPotato ? 0 : gfx.lightingQuality === 'high' ? 42 * 42 : gfx.lightingQuality === 'medium' ? 28 * 28 : 20 * 20;
-    const maxActiveCeiling = isPotato ? 0 : gfx.lightingQuality === 'high' ? 12 : gfx.lightingQuality === 'medium' ? 8 : 5;
-    const maxActiveProp = isPotato ? 0 : gfx.lightingQuality === 'high' ? 6 : gfx.lightingQuality === 'medium' ? 4 : 2;
-    const doFlicker = !isPotato && gfx.lightingQuality !== 'low';
+    const curZone = this.facility.getZoneAt(refX, refZ);
+    this.sound.updateZoneAmbience(curZone, this.powerOn, dt);
 
-    const ceilingCandidates: Array<{ idx: number; distSq: number }> = [];
-    for (let i = 0; i < this.facility.lights.length; i++) {
-      const fl = this.facility.lights[i];
-      const baseHex = this.powerOn ? fl.postPowerColor : fl.prePowerColor;
-      this.atmoTmpCol.setHex(baseHex).lerp(this.atmoEmberTint, ab * 0.78);
-      fl.fixtureMat.color.copy(this.atmoTmpCol);
-      fl.fixtureMat.emissive.copy(this.atmoTmpCol);
-      fl.light.visible = false;
-      if (isPotato) continue;
-
-      const dx = fl.light.position.x - refX;
-      const dz = fl.light.position.z - refZ;
-      const dSq = dx * dx + dz * dz;
-      if (dSq <= maxLightDistSq) {
-        ceilingCandidates.push({ idx: i, distSq: dSq });
-      }
+    // Phase 4.1: Continuous global lighting, doorway/exterior blending, light-leak prevention & exposure adaptation
+    if (this.lightingCtrl) {
+      this.lightingCtrl.update(dt, refX, refZ, this.powerOn, ab, gfx, t);
     }
-    if (ceilingCandidates.length > maxActiveCeiling) {
-      ceilingCandidates.sort((a, b) => a.distSq - b.distSq);
-    }
-    const ceilingLim = Math.min(maxActiveCeiling, ceilingCandidates.length);
-    for (let k = 0; k < ceilingLim; k++) {
-      const fl = this.facility.lights[ceilingCandidates[k].idx];
-      fl.light.visible = true;
-      const baseHex = this.powerOn ? fl.postPowerColor : fl.prePowerColor;
-      this.atmoTmpCol.setHex(baseHex).lerp(this.atmoEmberTint, ab * 0.78);
-      const targetBase = this.powerOn ? fl.baseIntensity : fl.prePowerIntensity;
-      let dip = 1.0;
-      if (doFlicker) {
-        const noise = Math.sin(t * 17 + fl.flickerPhase) * Math.sin(t * 43 + fl.flickerPhase * 1.7);
-        const flickerBoost = fl.flickerStrength + ab * 0.25;
-        dip = noise > 0.86 - ab * 0.14 ? 1 - Math.min(0.85, flickerBoost) : 1.0;
-      }
-      fl.light.intensity = targetBase * THREE.MathUtils.lerp(1.0, 0.68, ab) * dip;
-      fl.light.color.copy(this.atmoTmpCol);
-    }
-
-    // Strict nearest-N culling for secondary prop/interactable PointLights
-    const propLights = this.facility.propLights;
-    if (propLights && propLights.length > 0) {
-      const propDistSq = isPotato ? 0 : gfx.lightingQuality === 'high' ? 20 * 20 : 15 * 15;
-      const propCandidates: Array<{ light: THREE.PointLight; distSq: number }> = [];
-      const wp = new THREE.Vector3();
-      for (let i = 0; i < propLights.length; i++) {
-        const pl = propLights[i];
-        pl.visible = false;
-        if (isPotato || pl.intensity <= 0.05) continue;
-        pl.getWorldPosition(wp);
-        const dx = wp.x - refX;
-        const dz = wp.z - refZ;
-        const dSq = dx * dx + dz * dz;
-        if (dSq <= propDistSq) {
-          propCandidates.push({ light: pl, distSq: dSq });
-        }
-      }
-      if (propCandidates.length > maxActiveProp) {
-        propCandidates.sort((a, b) => a.distSq - b.distSq);
-      }
-      const propLim = Math.min(maxActiveProp, propCandidates.length);
-      for (let k = 0; k < propLim; k++) {
-        propCandidates[k].light.visible = true;
-      }
-    }
+    const extBlend = this.lightingCtrl ? this.lightingCtrl.getExteriorBlend() : curZone === 'exterior' ? 1 : 0;
 
     // Rotate reactor core, data cores & unlocked quest collectibles (skip distant decorative motion on Low/Potato)
     const decoDistSq = isPotato ? 16 * 16 : gfx.effectsQuality === 'low' ? 22 * 22 : 1e9;
@@ -6037,13 +6678,19 @@ class ProjectAftermathGame {
       }
     }
 
-    // Gentle floating dust drift -> glowing drifting embers during Ember Hound rounds
+    // Gentle floating indoor dust drift (softly fades outdoors so exterior mist/ash stay clean)
     if (this.facility.dustPoints.visible) {
       this.facility.dustPoints.rotation.y += dt * (0.012 + ab * 0.028);
       const dustMat = this.facility.dustPoints.material as THREE.PointsMaterial;
-      dustMat.color.setHex(0xaabcc8).lerp(this.atmoSpecialDustCol, ab);
-      dustMat.size = THREE.MathUtils.lerp(0.055, 0.078, ab);
-      dustMat.opacity = THREE.MathUtils.lerp(0.42, 0.72, ab);
+      dustMat.color.copy(this.facility.hemiLight.color).lerp(this.atmoSpecialDustCol, ab);
+      dustMat.size = THREE.MathUtils.lerp(0.052, 0.075, ab);
+      const indoorFactor = 1.0 - extBlend * 0.72;
+      dustMat.opacity = THREE.MathUtils.lerp(0.36, 0.68, ab) * indoorFactor;
+    }
+
+    // Outdoor atmospheric weather (light falling ash & low-lying drifting mist) smoothly blended near exterior portals
+    if (this.exteriorWeather) {
+      this.exteriorWeather.update(dt, refZ, ab, extBlend, this.powerOn);
     }
   }
 
@@ -6433,7 +7080,16 @@ class ProjectAftermathGame {
         this.playerX = rx;
         this.playerZ = rz;
         const floorY = this.facility.getSurfaceHeightAt(rx, rz);
-        this.playerY = THREE.MathUtils.clamp(nextY, floorY + 0.65, 3.85);
+        const flyZone = this.facility.getZoneAt(rx, rz);
+        const maxFlyY =
+          flyZone === 'exterior'
+            ? 18.0
+            : flyZone === 'warehouse'
+            ? 5.6
+            : flyZone === 'security_annex' || flyZone === 'aux_research'
+            ? 4.7
+            : 3.85;
+        this.playerY = THREE.MathUtils.clamp(nextY, floorY + 0.65, maxFlyY);
       }
 
       this.grounded = false;
@@ -6486,10 +7142,22 @@ class ProjectAftermathGame {
           curEntityMinY,
           curEntityMaxY
         );
-        if (Math.abs(rx - tryX) > 0.002) hitSolidX = true;
-        if (Math.abs(rz - tryZ) > 0.002) hitSolidZ = true;
-        this.playerX = rx;
-        this.playerZ = rz;
+        const curFloorY = this.facility.getSurfaceHeightAt(this.playerX, this.playerZ);
+        const curFeetY = Math.max(curFloorY, curEntityMinY);
+        const nextFloorY = this.facility.getSurfaceHeightAt(rx, rz);
+        let finalX = this.playerX;
+        let finalZ = this.playerZ;
+        if (nextFloorY <= curFeetY + 0.65) {
+          finalX = rx;
+          finalZ = rz;
+        } else {
+          if (this.facility.getSurfaceHeightAt(rx, this.playerZ) <= curFeetY + 0.65) finalX = rx;
+          if (this.facility.getSurfaceHeightAt(this.playerX, rz) <= curFeetY + 0.65) finalZ = rz;
+        }
+        if (Math.abs(finalX - tryX) > 0.002) hitSolidX = true;
+        if (Math.abs(finalZ - tryZ) > 0.002) hitSolidZ = true;
+        this.playerX = finalX;
+        this.playerZ = finalZ;
       }
       if (hitSolidX) this.diveDirX = 0;
       if (hitSolidZ) this.diveDirZ = 0;
@@ -6560,7 +7228,8 @@ class ProjectAftermathGame {
       this.playerZ,
       dt,
       this.facility.colliders,
-      this.openDoors
+      this.openDoors,
+      curEntityMinY
     );
     this.playerX = pxResolved;
     this.playerZ = pzResolved;
@@ -7152,6 +7821,8 @@ class ProjectAftermathGame {
   private pickValidHoundSpawnPoint(): { id: string; x: number; z: number } | null {
     const candidates = this.facility.houndSpawns.filter((sp) => {
       if (!this.unlockedZones.has(sp.zone)) return false;
+      // Never spawn directly inside the player
+      if (Math.hypot(sp.x - this.playerX, sp.z - this.playerZ) < 2.2) return false;
       if (!this.navGrid.isPointReachableFrom(sp.x, sp.z, this.playerX, this.playerZ, 0.62)) return false;
       // Avoid overlapping an active pending lightning strike
       for (const st of this.pendingHoundStrikes) {
@@ -7162,9 +7833,9 @@ class ProjectAftermathGame {
 
     if (candidates.length === 0) return null;
 
-    // Prefer locations at least 5.0m away from player (fallback >= 2.8m) and varied from the previous strike
+    // Prefer locations at least 5.0m away from player (fallback >= 3.2m) and varied from the previous strike
     const farPool = candidates.filter((sp) => Math.hypot(sp.x - this.playerX, sp.z - this.playerZ) >= 5.0);
-    const medPool = candidates.filter((sp) => Math.hypot(sp.x - this.playerX, sp.z - this.playerZ) >= 2.8);
+    const medPool = candidates.filter((sp) => Math.hypot(sp.x - this.playerX, sp.z - this.playerZ) >= 3.2);
     let pool = farPool.length > 0 ? farPool : medPool.length > 0 ? medPool : candidates;
 
     // Prefer nearby-to-medium distance (within ~22m) so hounds arrive swiftly from varied directions
@@ -7321,6 +7992,8 @@ class ProjectAftermathGame {
     const aliveCount = this.zombieMgr.getAliveCount();
     const pendingMaterializations = this.getPendingUnmaterializedStrikes();
 
+    const balCfg = this.zombieMgr.balanceConfig;
+
     if (!this.devRoundPaused) {
       if (this.roundTransitionTimer > 0) {
         this.roundTransitionTimer -= dt;
@@ -7330,25 +8003,66 @@ class ProjectAftermathGame {
       } else if (this.roundQueue > 0) {
         if (this.isSpecialRound) {
           // EMBER HOUND SPECIAL ROUND: lightning-strike teleportation ONLY (never through windows)
-          const maxSimultaneousHounds = Math.min(5, 2 + Math.floor(this.specialRoundCount / 2));
+          const houndPlan = computeHoundRoundPlan(this.specialRoundCount, balCfg);
           this.spawnCooldown -= dt;
-          if (this.spawnCooldown <= 0 && aliveCount + pendingMaterializations < maxSimultaneousHounds) {
+          if (this.spawnCooldown <= 0 && aliveCount + pendingMaterializations < houndPlan.maxSimultaneousHounds) {
             const sp = this.pickValidHoundSpawnPoint();
             if (sp) {
               this.queueLightningHoundSpawn(sp.x, sp.z);
               this.roundQueue -= 1;
-              this.spawnCooldown = Math.max(1.35, 2.35 - (this.specialRoundCount - 1) * 0.22);
+              this.spawnCooldown = houndPlan.spawnIntervalSec;
             } else {
               this.spawnCooldown = 0.5;
             }
           }
         } else {
-          // NORMAL ZOMBIE ROUND: classic window-spawning behavior preserved intact
-          const maxSimultaneous = Math.min(20, 8 + this.round * 2);
+          // NORMAL ZOMBIE ROUND: standard zombies remain the majority; gradually introduce Agile Test Subjects & Armored Containment Units
+          const maxSimultaneous = computeMaxSimultaneousNormal(this.round, balCfg);
+          const spawnInterval = computeNormalSpawnInterval(this.round, balCfg);
+          const specialBudget = computeSpecialRoundBudget(
+            this.round,
+            computeNormalRoundTotalEnemies(this.round, balCfg),
+            balCfg
+          );
           this.spawnCooldown -= dt;
           if (this.spawnCooldown <= 0 && aliveCount < maxSimultaneous) {
             const activeWindows = this.facility.windows.filter((w) => this.unlockedZones.has(w.zone));
-            if (activeWindows.length > 0) {
+            const aliveArmored = this.zombieMgr.zombies.filter((z) => z.aiState !== 'DEAD' && z.type === 'armored_unit').length;
+            const aliveAgile = this.zombieMgr.zombies.filter((z) => z.aiState !== 'DEAD' && z.type === 'agile_subject').length;
+            const armoredChance = Math.min(0.30, 0.11 * balCfg.specialEnemyFrequencyMult);
+            const agileChance = Math.min(0.40, 0.18 * balCfg.specialEnemyFrequencyMult);
+            const wantArmored =
+              this.roundArmoredRemaining > 0 &&
+              aliveArmored < Math.max(1, specialBudget.maxSimultaneousArmored) &&
+              (this.roundQueue <= this.roundArmoredRemaining + this.roundAgileRemaining || Math.random() < armoredChance);
+            const wantAgile =
+              !wantArmored &&
+              this.roundAgileRemaining > 0 &&
+              aliveAgile < Math.max(1, specialBudget.maxSimultaneousAgile) &&
+              (this.roundQueue <= this.roundAgileRemaining || Math.random() < agileChance);
+
+            if (wantArmored || wantAgile) {
+              const sp = this.pickValidHoundSpawnPoint();
+              if (sp) {
+                const yaw = Math.atan2(this.playerX - sp.x, this.playerZ - sp.z);
+                if (wantArmored) {
+                  this.zombieMgr.spawnArmoredUnitAt(sp.x, sp.z, yaw, this.round);
+                  this.roundArmoredRemaining -= 1;
+                  this.sound.playArmoredGroan();
+                } else {
+                  this.zombieMgr.spawnAgileSubjectAt(sp.x, sp.z, yaw, this.round);
+                  this.roundAgileRemaining -= 1;
+                  this.sound.playAgileHiss();
+                }
+                this.roundQueue -= 1;
+                this.spawnCooldown = Math.max(0.85, spawnInterval * 1.15);
+              } else if (activeWindows.length > 0) {
+                const win = activeWindows[Math.floor(Math.random() * activeWindows.length)];
+                this.zombieMgr.spawnAtWindow(win, this.round);
+                this.roundQueue -= 1;
+                this.spawnCooldown = spawnInterval;
+              }
+            } else if (activeWindows.length > 0) {
               const sorted = [...activeWindows].sort(
                 (a, b) =>
                   Math.hypot(a.x - this.playerX, a.z - this.playerZ) -
@@ -7358,7 +8072,7 @@ class ProjectAftermathGame {
               const win = pickPool[Math.floor(Math.random() * pickPool.length)];
               this.zombieMgr.spawnAtWindow(win, this.round);
               this.roundQueue -= 1;
-              this.spawnCooldown = Math.max(0.65, 2.2 - this.round * 0.14);
+              this.spawnCooldown = spawnInterval;
             }
           }
         }
@@ -7406,7 +8120,8 @@ class ProjectAftermathGame {
       this.facility.colliders,
       this.openDoors,
       (dmg) => this.onPlayerDamaged(dmg),
-      this.getActiveLureTarget()
+      this.getActiveLureTarget(),
+      this.facility.getSurfaceHeightAt
     );
   }
 
@@ -7490,6 +8205,15 @@ class ProjectAftermathGame {
     document.getElementById('sb-revives')!.textContent = String(this.soloRevivesLeft);
     document.getElementById('sb-time')!.textContent =
       `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    const echoCount = this.echoCluesFound.size;
+    const echoTotal = this.facility.projectEcho.clues.length;
+    this.elSbEchoRow.classList.toggle('completed', this.echoCompleted);
+    this.elSbEchoRow.classList.toggle('active', this.echoStarted && !this.echoCompleted);
+    this.elSbEchoStatus.textContent = this.echoCompleted
+      ? 'COMPLETED'
+      : this.echoStarted
+        ? `IN PROGRESS (${echoCount}/${echoTotal})`
+        : 'NOT DISCOVERED';
   }
 
   private updateHUD(): void {
@@ -7704,18 +8428,25 @@ class ProjectAftermathGame {
       this.elDevPerfBar.classList.remove('visible');
     }
 
-    // Optional subtle HUD quest tracker (press J to toggle; shows only discovered Easy/Medium Easter Eggs)
+    // Optional subtle HUD quest tracker (press J to toggle; shows active PROJECT ECHO progress 0/3..3/3)
     const questStates = this.getQuestStates();
-    const activeQuest =
-      questStates.find((q) => q.discovered && !q.rewardClaimed && q.id === 'quest_cryo_override') ??
-      questStates.find((q) => q.discovered && !q.rewardClaimed);
+    const activeQuest = questStates.find((q) => q.discovered && !q.completed);
     if (activeQuest && this.questTrackerVisible) {
       this.elQuestTracker.classList.add('visible');
-      this.elQuestTitle.textContent = `[${activeQuest.difficulty.toUpperCase()}] ${activeQuest.title} (${activeQuest.stepIndex}/${activeQuest.totalSteps})`;
+      this.elQuestTitle.textContent = `${activeQuest.title} (${activeQuest.progressCount}/${activeQuest.progressTarget})`;
       this.elQuestStep.textContent = activeQuest.statusLabel;
     } else {
       this.elQuestTracker.classList.remove('visible');
     }
+    const echoCount = this.echoCluesFound.size;
+    const echoTotal = this.facility.projectEcho.clues.length;
+    this.elSbEchoRow.classList.toggle('completed', this.echoCompleted);
+    this.elSbEchoRow.classList.toggle('active', this.echoStarted && !this.echoCompleted);
+    this.elSbEchoStatus.textContent = this.echoCompleted
+      ? 'COMPLETED'
+      : this.echoStarted
+        ? `IN PROGRESS (${echoCount}/${echoTotal})`
+        : 'NOT DISCOVERED';
 
     this.elGrenades.textContent = String(this.grenades);
     this.elSpecialCount.textContent = String(this.specialGrenades);
@@ -7809,6 +8540,14 @@ class ProjectAftermathGame {
       ordnanceLockerCost: this.getOrdnanceLockerCost(),
       prototypesOwned: this.loadout.map((w) => w.id).filter((id) => isPrototypeWeapon(id)),
       questsCompleted: Array.from(this.claimedQuestRewards),
+      projectEcho: {
+        started: this.echoStarted,
+        completed: this.echoCompleted,
+        rewardGranted: this.echoRewardGranted,
+        cluesFoundCount: this.echoCluesFound.size,
+        totalClues: this.facility.projectEcho.clues.length,
+        cluesFoundIds: Array.from(this.echoCluesFound),
+      },
       activeProjectiles: this.prototypeProjectiles.length,
       activePowerUps: this.powerUpMgr
         ? this.powerUpMgr.getActiveTimers()
@@ -7830,6 +8569,7 @@ class ProjectAftermathGame {
       specialAttackCooldown: Number(this.specialAttackCooldown.toFixed(2)),
       graphicsPreset: this.settings.graphics.preset,
       fps: Math.round(this.fpsEma),
+      audio: this.sound.getAudioState(),
       player: {
         x: Number(this.playerX.toFixed(2)),
         y: Number(this.playerY.toFixed(2)),
@@ -7915,6 +8655,7 @@ class ProjectAftermathGame {
         specialAttackCooldown: 0,
         graphicsPreset: this.settings.graphics.preset,
         fps: 60,
+        audio: this.sound.getAudioState(),
         player: { x: 0, y: 1.65, z: 3.6, yaw: 0 },
       },
       sim: (seconds: number) => {
@@ -7926,6 +8667,24 @@ class ProjectAftermathGame {
       },
       pause: () => this.pauseGame(),
       resume: () => this.resumeGame(),
+      setAudioMuted: (muted: boolean) => {
+        this.settings.muted = Boolean(muted);
+        this.applySettings();
+        savePlayerSettings(this.settings);
+        this.renderSettingsUI();
+        return this.sound.isMuted();
+      },
+      setAudioVolumes: (master?: number, ambient?: number) => {
+        if (typeof master === 'number' && Number.isFinite(master)) {
+          this.settings.masterVolume = Math.max(0, Math.min(1, master));
+        }
+        if (typeof ambient === 'number' && Number.isFinite(ambient)) {
+          this.settings.ambientVolume = Math.max(0, Math.min(1, ambient));
+        }
+        this.applySettings();
+        savePlayerSettings(this.settings);
+        this.renderSettingsUI();
+      },
       teleportToZone: (zone: ZoneId) => {
         const coords: Record<ZoneId, [number, number, number]> = {
           lab: [0, 3.6, 0],
@@ -8414,6 +9173,67 @@ class ProjectAftermathGame {
         this.updateHUD();
         return ok;
       },
+      getExteriorWeatherState: () => this.exteriorWeather?.getDebugState() ?? null,
+      lighting: {
+        getTelemetry: () => this.lightingCtrl?.getTelemetry() ?? null,
+        getExposureConfig: () => this.lightingCtrl?.getExposureConfig() ?? null,
+        setExposureConfig: (partial: unknown) =>
+          this.lightingCtrl?.setExposureConfig(partial as Partial<ExposureConfig>) ?? null,
+        resetExposureDefaults: () => this.lightingCtrl?.resetExposureDefaults() ?? null,
+        getVisFlags: () =>
+          this.lightingCtrl?.getDebugVisFlags() ?? { activeLights: false, lightingBoundaries: false },
+        setVisFlag: (key: 'activeLights' | 'lightingBoundaries', enabled: boolean) => {
+          this.lightingCtrl?.setDebugVisFlag(key, enabled);
+        },
+        teleportToTransition: (transitionId: string) => this.teleportToLightingTransition(transitionId),
+      },
+      spawnSpecialEnemy: (type: 'armored_unit' | 'agile_subject', x: number, z: number, customHp?: number, customArmor?: number) => {
+        const [rx, rz] = resolveCircleColliders(x, z, 0.48, this.facility.colliders, this.openDoors);
+        const yaw = Math.atan2(this.playerX - rx, this.playerZ - rz);
+        const unit =
+          type === 'armored_unit'
+            ? this.zombieMgr.spawnArmoredUnitAt(rx, rz, yaw, this.round)
+            : this.zombieMgr.spawnAgileSubjectAt(rx, rz, yaw, this.round);
+        if (customHp && customHp > 0) this.zombieMgr.setZombieHealth(unit.id, customHp);
+        if (type === 'armored_unit' && customArmor !== undefined && customArmor >= 0) {
+          this.zombieMgr.setZombieArmor(unit.id, customArmor);
+        }
+        this.updateHUD();
+        return {
+          id: unit.id,
+          type: unit.type,
+          hp: unit.hp,
+          maxHp: unit.maxHp,
+          armor: unit.armor,
+          maxArmor: unit.maxArmor,
+          armorBroken: unit.armorBroken,
+          x: Number(rx.toFixed(2)),
+          z: Number(rz.toFixed(2)),
+        };
+      },
+      breakAllEnemyArmor: () => this.zombieMgr.breakAllArmor(),
+      getBalanceConfig: () => this.zombieMgr.getBalanceConfig(),
+      setBalanceConfig: (partial: any, applyToActive = true) =>
+        this.zombieMgr.setBalanceConfig(partial, this.round, Math.max(1, this.specialRoundCount), applyToActive),
+      resetBalanceConfig: () => this.zombieMgr.resetBalanceConfig(this.round, Math.max(1, this.specialRoundCount)),
+      getRoundPlanSummary: (round: number, isSpecial = false) =>
+        computeRoundPlanSummary(round, isSpecial, Math.max(1, Math.floor(round / 5)), this.zombieMgr.balanceConfig),
+      simulateRound: (round: number, forceSpecial = false) => this.simulateRound(round, forceSpecial),
+      runAiNavigationCheck: () => this.runAiNavigationCheck(),
+      getSpecialEnemies: () =>
+        this.zombieMgr.zombies
+          .filter((z) => z.aiState !== 'DEAD' && (z.type === 'armored_unit' || z.type === 'agile_subject'))
+          .map((z) => ({
+            id: z.id,
+            type: z.type,
+            hp: z.hp,
+            maxHp: z.maxHp,
+            armor: z.armor,
+            maxArmor: z.maxArmor,
+            armorBroken: z.armorBroken,
+            x: Number(z.root.position.x.toFixed(2)),
+            z: Number(z.root.position.z.toFixed(2)),
+          })),
       grantDefibCharge: (count = 1) => {
         this.soloRevivesLeft = Math.min(3, this.soloRevivesLeft + Math.max(1, Math.floor(count)));
         this.updateHUD();
@@ -8468,6 +9288,7 @@ class ProjectAftermathGame {
         };
       },
       getQuestStates: () => this.getQuestStates(),
+      getProjectEchoState: () => this.getProjectEchoState(),
       getQuestInteractables: () => ({
         dataCores: this.facility.dataCores.map((c) => ({
           id: c.id,
@@ -8596,7 +9417,93 @@ class ProjectAftermathGame {
       updateGraphicsSettings: (partial) => this.updateGraphicsSettings(partial),
       autoDetectGraphics: () => this.runAutoDetect(false),
       verifyGameplayIntegrity: () => this.verifyGameplayIntegrity(),
+      boss: {
+        getState: () => this.bossMgr.getStateSnapshot(),
+        startTestEncounter: (options) => this.startDevBossTestEncounter(options),
+        endEncounter: (reason) => this.bossMgr.endEncounter(reason ?? 'aborted'),
+        resetEncounter: () => this.bossMgr.resetEncounter(true),
+        setHealth: (hp) => {
+          const b = this.bossMgr.getActiveBoss();
+          if (!b || !this.bossMgr.hasActiveBoss()) return false;
+          b.health = Math.max(1, Math.min(b.maxHealth, hp));
+          b.phaseMgr.evaluateHealthRatio(b.health / b.maxHealth);
+          return true;
+        },
+        setDamageResistance: (resistance) => {
+          const b = this.bossMgr.getActiveBoss();
+          if (!b || !this.bossMgr.hasActiveBoss()) return false;
+          b.baseResistanceOverride = Math.max(0, Math.min(0.92, resistance));
+          return true;
+        },
+        setPhase: (phaseIndex) => {
+          const b = this.bossMgr.getActiveBoss();
+          if (!b || !this.bossMgr.hasActiveBoss()) return false;
+          return b.phaseMgr.requestPhase(phaseIndex);
+        },
+        triggerAttack: (attackId) => {
+          const b = this.bossMgr.getActiveBoss();
+          if (!b || !this.bossMgr.hasActiveBoss()) return false;
+          return b.attackCtrl.forceTriggerAttack(attackId, b, (this.bossMgr as unknown as { ctx: any }).ctx);
+        },
+        applyTestDamage: (amount, weakSpotId, category) => {
+          const res = this.bossMgr.applyDamage({
+            rawDamage: amount,
+            category: (category ?? 'ar') as BossDamageCategory,
+            weakSpotId: weakSpotId ?? null,
+          });
+          return {
+            hit: res.hit,
+            appliedDamage: res.appliedDamage,
+            weakSpotHit: res.weakSpotHit,
+            killed: res.killed,
+          };
+        },
+        defeatNow: () => {
+          const b = this.bossMgr.getActiveBoss();
+          if (!b || !this.bossMgr.hasActiveBoss()) return false;
+          const res = this.bossMgr.applyDamage({ rawDamage: b.maxHealth * 10, category: 'other' });
+          return res.killed;
+        },
+        setAiPaused: (paused) => this.bossMgr.setAiPaused(paused),
+      },
     };
+  }
+
+  private startDevBossTestEncounter(options?: {
+    x?: number;
+    z?: number;
+    trainingDummy?: boolean;
+    maxHealth?: number;
+  }): boolean {
+    if (!this.bossMgr) return false;
+    let sx = options?.x;
+    let sz = options?.z;
+    if (sx === undefined || sz === undefined) {
+      const fwd = new THREE.Vector3();
+      this.camera.getWorldDirection(fwd);
+      fwd.y = 0;
+      if (fwd.lengthSq() < 0.001) fwd.set(0, 0, -1);
+      fwd.normalize();
+      // Try distances 5.5m -> 3.0m in front of player for a clean walkable spot
+      let foundX = this.playerX + fwd.x * 4.5;
+      let foundZ = this.playerZ + fwd.z * 4.5;
+      for (const dist of [5.5, 4.5, 3.6, 2.8]) {
+        const cx = this.playerX + fwd.x * dist;
+        const cz = this.playerZ + fwd.z * dist;
+        if (this.navGrid.isPointWalkable(cx, cz, 0.78)) {
+          foundX = cx;
+          foundZ = cz;
+          break;
+        }
+      }
+      sx = foundX;
+      sz = foundZ;
+    }
+    const cfg = createDevTestBossConfig({
+      trainingDummy: Boolean(options?.trainingDummy),
+      maxHealth: options?.maxHealth ?? 5000,
+    });
+    return this.bossMgr.startEncounter(cfg, sx, sz);
   }
 
   // =========================================================================
@@ -8717,11 +9624,15 @@ class ProjectAftermathGame {
     this.devInvulnerable = false;
     this.devRoundPaused = false;
     this.zombieMgr.aiPaused = false;
+    if (this.bossMgr?.getActiveBoss()?.config.isDevTestEntity) {
+      this.bossMgr.resetEncounter(true);
+    }
     this.setDebugVisFlag('hitboxes', false);
     this.setDebugVisFlag('projectiles', false);
     this.setDebugVisFlag('spawns', false);
     this.setDebugVisFlag('perfHud', false);
     this.mapDebugVis?.setAllOff();
+    this.lightingCtrl?.hideAllDebugVis();
     this.elDevPanel.classList.remove('visible');
     this.elDevActiveBadge.classList.remove('visible');
 
@@ -8821,8 +9732,7 @@ class ProjectAftermathGame {
       w.repairCooldown = 0;
       for (const m of w.plankMeshes) m.visible = true;
     }
-    this.resetQuestById('quest_vortex_pulse');
-    this.resetQuestById('quest_cryo_override');
+    this.resetProjectEcho(true);
     this.trapMgr?.resetAll();
     this.buildableMgr?.resetAll();
     const loc0 = this.facility.ordnanceLocations[0];
@@ -8921,6 +9831,21 @@ class ProjectAftermathGame {
   }
 
   private completeQuestStageById(questId: string, stageId: string): void {
+    if (questId === 'quest_project_echo') {
+      if (stageId === 'echo_start') {
+        this.startProjectEcho(false);
+      } else if (
+        stageId === 'echo_clue_research' ||
+        stageId === 'echo_clue_barracks' ||
+        stageId === 'echo_clue_power'
+      ) {
+        this.discoverProjectEchoClue(stageId, false);
+      } else if (stageId === 'echo_complete') {
+        this.completeProjectEcho(true);
+      }
+      this.updateHUD();
+      return;
+    }
     if (questId === 'quest_vortex_pulse') {
       if (stageId === 'vortex_dossier' || stageId === 'v_dossier') {
         const d = this.facility.questDossiers.find((x) => x.id === 'dossier_vortex');
@@ -9017,6 +9942,10 @@ class ProjectAftermathGame {
   }
 
   private resetQuestById(questId: string): void {
+    if (questId === 'quest_project_echo') {
+      this.resetProjectEcho(false);
+      return;
+    }
     this.claimedQuestRewards.delete(questId);
     for (const d of this.facility.questDossiers) {
       if (d.questId !== questId) continue;
@@ -9072,7 +10001,8 @@ class ProjectAftermathGame {
     type: DevEnemyType,
     count: number,
     location: DevSpawnLocation,
-    customHp?: number
+    customHp?: number,
+    customArmor?: number
   ): number {
     let spawned = 0;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
@@ -9104,7 +10034,7 @@ class ProjectAftermathGame {
       let sx = this.playerX + fwd.x * 5.0;
       let sz = this.playerZ + fwd.z * 5.0;
 
-      if (location === 'window' && type !== 'ember_hound' && type !== 'heavy_subject' && type !== 'stalker') {
+      if (location === 'window' && type !== 'ember_hound' && type !== 'armored_unit' && type !== 'agile_subject') {
         const win = this.facility.windows[i % this.facility.windows.length];
         const moveType: ZombieMovementType = type === 'sprinter' ? 'sprinter' : type === 'crawler' ? 'crawler' : 'normal';
         const z = this.zombieMgr.spawnAtWindow(win, this.round, moveType);
@@ -9135,12 +10065,13 @@ class ProjectAftermathGame {
       if (type === 'ember_hound') {
         const h = this.zombieMgr.spawnEmberHoundAt(rx, rz, yaw, Math.max(1, this.specialRoundCount));
         if (customHp && customHp > 0) this.zombieMgr.setZombieHealth(h.id, customHp);
-      } else if (type === 'heavy_subject') {
-        const hs = this.zombieMgr.spawnHeavySubjectAt(rx, rz, yaw, this.round);
-        if (customHp && customHp > 0) this.zombieMgr.setZombieHealth(hs.id, customHp);
-      } else if (type === 'stalker') {
-        const st = this.zombieMgr.spawnStalkerAt(rx, rz, yaw, this.round);
-        if (customHp && customHp > 0) this.zombieMgr.setZombieHealth(st.id, customHp);
+      } else if (type === 'armored_unit') {
+        const au = this.zombieMgr.spawnArmoredUnitAt(rx, rz, yaw, this.round);
+        if (customHp && customHp > 0) this.zombieMgr.setZombieHealth(au.id, customHp);
+        if (customArmor !== undefined && customArmor >= 0) this.zombieMgr.setZombieArmor(au.id, customArmor);
+      } else if (type === 'agile_subject') {
+        const ag = this.zombieMgr.spawnAgileSubjectAt(rx, rz, yaw, this.round);
+        if (customHp && customHp > 0) this.zombieMgr.setZombieHealth(ag.id, customHp);
       } else {
         const moveType: ZombieMovementType = type === 'sprinter' ? 'sprinter' : type === 'crawler' ? 'crawler' : 'normal';
         const z = this.zombieMgr.spawnStandardAtPosition(rx, rz, yaw, this.round, this.facility.windows[0], moveType);
@@ -9306,19 +10237,18 @@ class ProjectAftermathGame {
         this.devRoundPaused = true;
         this.zombieMgr.clearAll();
         this.zombieMgr.aiPaused = false;
-        this.spawnDevEnemies('heavy_subject', 1, 'front');
-        this.spawnDevEnemies('stalker', 2, 'front');
-        this.showToast('PRESET: HEAVY CONTAINMENT SUBJECT + 2 EXPERIMENTAL STALKERS');
+        this.spawnDevEnemies('armored_unit', 1, 'front');
+        this.spawnDevEnemies('agile_subject', 2, 'front');
+        this.showToast('PRESET: ARMORED CONTAINMENT UNIT + 2 AGILE TEST SUBJECTS');
         break;
       }
       case 'quest_easy_test': {
         this.unlockAllFacilityDoors();
-        this.resetQuestById('quest_vortex_pulse');
-        this.completeQuestStageById('quest_vortex_pulse', 'vortex_dossier');
-        this.completeQuestStageById('quest_vortex_pulse', 'vortex_relays');
-        this.completeQuestStageById('quest_vortex_pulse', 'vortex_terminal');
-        this.teleportToKeyLocation('barracks');
-        this.showToast('PRESET: EASY QUEST READY AT BARRACKS AMBUSH');
+        this.resetProjectEcho(true);
+        this.startProjectEcho(false);
+        const tp = this.getProjectEchoState().terminalPos;
+        this.teleportToCoords(tp.x, tp.z, tp.yaw);
+        this.showToast('PRESET: PROJECT ECHO ACTIVATED AT RESEARCH TERMINAL');
         break;
       }
       case 'quest_medium_test': {
@@ -9533,7 +10463,31 @@ class ProjectAftermathGame {
       setPrototypeTuning: (partial) => {
         this.prototypeTuning = { ...this.prototypeTuning, ...partial };
       },
-      spawnDevEnemies: (type, count, location, customHp) => this.spawnDevEnemies(type, count, location, customHp),
+      spawnDevEnemies: (type, count, location, customHp, customArmor) =>
+        this.spawnDevEnemies(type, count, location, customHp, customArmor),
+      breakAllEnemyArmor: () => {
+        const broken = this.zombieMgr ? this.zombieMgr.breakAllArmor() : 0;
+        this.updateHUD();
+        return broken;
+      },
+      getSpecialEnemySummary: () => {
+        if (!this.zombieMgr) return { armoredUnits: 0, intactArmor: 0, brokenArmor: 0, agileSubjects: 0 };
+        let armoredUnits = 0;
+        let intactArmor = 0;
+        let brokenArmor = 0;
+        let agileSubjects = 0;
+        for (const z of this.zombieMgr.zombies) {
+          if (z.aiState === 'DEAD') continue;
+          if (z.type === 'armored_unit') {
+            armoredUnits++;
+            if (z.armorBroken) brokenArmor++;
+            else intactArmor++;
+          } else if (z.type === 'agile_subject') {
+            agileSubjects++;
+          }
+        }
+        return { armoredUnits, intactArmor, brokenArmor, agileSubjects };
+      },
       isAiPaused: () => this.zombieMgr ? this.zombieMgr.aiPaused : false,
       setAiPaused: (paused) => {
         if (this.zombieMgr) this.zombieMgr.aiPaused = paused;
@@ -9957,6 +10911,13 @@ class ProjectAftermathGame {
       triggerQuestEncounter: (qId) => this.triggerQuestEncounter(qId),
       completeQuest: (qId) => this.completeQuestById(qId),
       resetQuest: (qId) => this.resetQuestById(qId),
+      getProjectEchoState: () => this.getProjectEchoState(),
+      startProjectEcho: () => this.startProjectEcho(false),
+      completeProjectEchoClue: (clueId) => {
+        this.discoverProjectEchoClue(clueId, false);
+      },
+      resetProjectEcho: () => this.resetProjectEcho(false),
+      completeProjectEcho: () => this.completeProjectEcho(true),
       getDiagnosticsSnapshot: () => {
         const cur = this.loadout[this.activeSlot] ?? null;
         const st = cur ? this.getStatsFor(cur) : null;
@@ -10086,12 +11047,209 @@ class ProjectAftermathGame {
           postFxActive: this.graphicsPipeline ? this.graphicsPipeline.isPostProcessingActive() : false,
         };
       },
+      getLightingTelemetry: () => this.lightingCtrl?.getTelemetry() ?? null,
+      getExposureConfig: () => this.lightingCtrl?.getExposureConfig() ?? null,
+      setExposureConfig: (partial) => this.lightingCtrl?.setExposureConfig(partial) ?? null,
+      resetExposureDefaults: () => this.lightingCtrl?.resetExposureDefaults() ?? null,
+      getLightingVisFlags: () =>
+        this.lightingCtrl?.getDebugVisFlags() ?? { activeLights: false, lightingBoundaries: false },
+      setLightingVisFlag: (key: keyof LightingDebugVisFlags, enabled: boolean) => {
+        this.lightingCtrl?.setDebugVisFlag(key, enabled);
+      },
+      teleportToLightingTransition: (transitionId: string) => {
+        this.teleportToLightingTransition(transitionId);
+      },
+      getBossState: () => this.bossMgr.getStateSnapshot(),
+      startBossTestEncounter: (trainingDummy, maxHealth) =>
+        this.startDevBossTestEncounter({ trainingDummy, maxHealth }),
+      endBossEncounter: (reason) => this.bossMgr.endEncounter(reason ?? 'aborted'),
+      resetBossEncounter: () => this.bossMgr.resetEncounter(true),
+      setBossHealth: (hp) => {
+        const b = this.bossMgr.getActiveBoss();
+        if (!b || !this.bossMgr.hasActiveBoss()) return false;
+        b.health = Math.max(1, Math.min(b.maxHealth, hp));
+        b.phaseMgr.evaluateHealthRatio(b.health / b.maxHealth);
+        return true;
+      },
+      setBossDamageResistance: (resistance) => {
+        const b = this.bossMgr.getActiveBoss();
+        if (!b || !this.bossMgr.hasActiveBoss()) return false;
+        b.baseResistanceOverride = Math.max(0, Math.min(0.92, resistance));
+        return true;
+      },
+      setBossPhase: (phaseIndex) => {
+        const b = this.bossMgr.getActiveBoss();
+        if (!b || !this.bossMgr.hasActiveBoss()) return false;
+        return b.phaseMgr.requestPhase(phaseIndex);
+      },
+      triggerBossAttack: (attackId) => {
+        const b = this.bossMgr.getActiveBoss();
+        if (!b || !this.bossMgr.hasActiveBoss()) return false;
+        return b.attackCtrl.forceTriggerAttack(attackId, b, (this.bossMgr as unknown as { ctx: any }).ctx);
+      },
+      resetBossCooldowns: () => {
+        this.bossMgr.getActiveBoss()?.attackCtrl.resetCooldowns();
+      },
+      applyBossTestDamage: (amount, weakSpotId) => {
+        const res = this.bossMgr.applyDamage({
+          rawDamage: amount,
+          category: 'ar',
+          weakSpotId: weakSpotId ?? null,
+        });
+        return {
+          hit: res.hit,
+          appliedDamage: res.appliedDamage,
+          weakSpotHit: res.weakSpotHit,
+          killed: res.killed,
+        };
+      },
+      defeatBossNow: () => {
+        const b = this.bossMgr.getActiveBoss();
+        if (!b || !this.bossMgr.hasActiveBoss()) return false;
+        const res = this.bossMgr.applyDamage({ rawDamage: b.maxHealth * 10, category: 'other' });
+        return res.killed;
+      },
+      setBossAiPaused: (paused) => this.bossMgr.setAiPaused(paused),
+      setBossWeakSpotHighlight: (enabled) => {
+        this.bossMgr.getActiveBoss()?.setWeakSpotHighlight(enabled);
+      },
+      getBalanceConfig: () => this.zombieMgr.getBalanceConfig(),
+      setBalanceConfig: (partial, applyToActive = true) =>
+        this.zombieMgr.setBalanceConfig(partial, this.round, Math.max(1, this.specialRoundCount), applyToActive),
+      resetBalanceConfig: () => this.zombieMgr.resetBalanceConfig(this.round, Math.max(1, this.specialRoundCount)),
+      getRoundPlanSummary: (round, isSpecial = false) =>
+        computeRoundPlanSummary(round, isSpecial, Math.max(1, Math.floor(round / 5)), this.zombieMgr.balanceConfig),
+      simulateRound: (round, forceSpecial = false) => this.simulateRound(round, forceSpecial),
+      runAiNavigationCheck: () => this.runAiNavigationCheck(),
       runPreset: (presetId, selectedWeaponId, hordeCount) => this.runDevPreset(presetId, selectedWeaponId, hordeCount),
     };
   }
 
+  private simulateRound(round: number, forceSpecial = false): RoundPlanSummary {
+    const targetRound = Math.max(1, Math.min(100, Math.floor(round)));
+    this.zombieMgr.clearAll();
+    this.clearPendingHoundStrikes();
+    this.roundTransitionTimer = 0;
+    if (forceSpecial) {
+      // Sync specialRoundCount so the simulated Hellhound round uses appropriate progression tier
+      this.specialRoundCount = Math.max(0, Math.floor((targetRound - 1) / 5));
+      this.beginRound(targetRound, true);
+    } else {
+      // Prevent automatic special round trigger when explicitly simulating a normal round
+      if (this.nextSpecialRound === targetRound) {
+        this.nextSpecialRound = targetRound + 4;
+      }
+      this.specialRoundCount = Math.max(0, Math.floor((targetRound - 1) / 5));
+      this.beginRound(targetRound, false);
+    }
+    this.updateHUD();
+    return computeRoundPlanSummary(
+      this.round,
+      this.isSpecialRound,
+      Math.max(1, this.specialRoundCount),
+      this.zombieMgr.balanceConfig
+    );
+  }
+
+  private runAiNavigationCheck(): {
+    totalAlive: number;
+    stuckCount: number;
+    invalidGeometryCount: number;
+    crawlersCount: number;
+    houndsCount: number;
+    sprintersCount: number;
+    armoredCount: number;
+    agileCount: number;
+    notes: string[];
+  } {
+    let totalAlive = 0;
+    let stuckCount = 0;
+    let invalidGeometryCount = 0;
+    let crawlersCount = 0;
+    let houndsCount = 0;
+    let sprintersCount = 0;
+    let armoredCount = 0;
+    let agileCount = 0;
+    const notes: string[] = [];
+
+    for (const z of this.zombieMgr.zombies) {
+      if (z.aiState === 'DEAD') continue;
+      totalAlive++;
+      if (z.isCrawler) crawlersCount++;
+      else if (z.type === 'ember_hound') houndsCount++;
+      else if (z.type === 'armored_unit') armoredCount++;
+      else if (z.type === 'agile_subject') agileCount++;
+      else if (z.movementType === 'sprinter') sprintersCount++;
+
+      if (z.totalStuckSeconds >= 1.8) stuckCount++;
+      if (
+        z.entryPhase === 'in_map' &&
+        !this.navGrid.isPointWalkable(z.root.position.x, z.root.position.z, 0.20)
+      ) {
+        invalidGeometryCount++;
+      }
+    }
+
+    if (totalAlive === 0) notes.push('No active enemies on map');
+    else if (stuckCount === 0 && invalidGeometryCount === 0) notes.push('All active enemies navigating cleanly');
+    if (stuckCount > 0) notes.push(`${stuckCount} enemy(s) recovering from obstacle`);
+    if (invalidGeometryCount > 0) notes.push(`${invalidGeometryCount} enemy(s) near solid collider edge`);
+
+    return {
+      totalAlive,
+      stuckCount,
+      invalidGeometryCount,
+      crawlersCount,
+      houndsCount,
+      sprintersCount,
+      armoredCount,
+      agileCount,
+      notes,
+    };
+  }
+
+  private teleportToLightingTransition(transitionId: string): boolean {
+    const pt = LIGHTING_TRANSITION_TEST_POINTS.find((p) => p.id === transitionId);
+    if (!pt) return false;
+    if (pt.doorId) {
+      this.unlockDoorById(pt.doorId);
+      const door = this.facility.doors.find((d) => d.id === pt.doorId);
+      if (door) {
+        door.open = true;
+        door.openProgress = 1;
+        door.mesh.position.y = 3.1;
+      }
+    }
+    this.teleportToCoords(pt.x, pt.z, pt.yaw);
+    this.updateHUD();
+    return true;
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    window.removeEventListener('resize', this.resizeHandler);
+    window.removeEventListener('pagehide', this.pageHideHandler);
+    this.canvas.removeEventListener('webglcontextlost', this.contextLostHandler);
+    this.canvas.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
+    this.clearActiveGrenadesAndExplosions();
+    this.zombieMgr?.dispose();
+    this.lightingCtrl?.dispose();
+    this.graphicsPipeline?.dispose();
+    if (this.facility?.dirLight?.shadow?.map) {
+      this.facility.dirLight.shadow.map.dispose();
+      this.facility.dirLight.shadow.map = null;
+    }
+    this.renderer.dispose();
+  }
+
   private loop = (time: number): void => {
-    requestAnimationFrame(this.loop);
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.loop);
 
     // Optional frame-rate limit (30 / 60 / 120 FPS; 0 = Unlimited)
     const cap = this.settings.graphics.fpsLimit;
@@ -10124,6 +11282,7 @@ class ProjectAftermathGame {
     this.stepSimulation(dt);
     this.updateFpsMonitoring(dt);
     this.devController?.tick(dt);
+    if (this.contextLost) return;
     if (this.graphicsPipeline) {
       this.graphicsPipeline.render();
     } else {

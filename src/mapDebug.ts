@@ -374,6 +374,17 @@ export function runAutomatedMapValidation(facility: FacilityMap): MapValidationR
   for (const tr of facility.traps) addAudit(tr.id, tr.name, 'trap', tr.zone, tr.consoleX, 1.1, tr.consoleZ, 2.5);
   for (const bp of facility.buildableParts) addAudit(bp.id, bp.partName, 'buildable_part', bp.zone, bp.x, bp.y, bp.z, 2.3);
   for (const wb of facility.workbenches) addAudit(wb.id, wb.label, 'workbench', wb.zone, wb.x, 1.0, wb.z, 2.6);
+  // Phase 3: Audit PROJECT ECHO terminal & environmental clues
+  const echoTerm = facility.projectEcho.terminal;
+  addAudit(echoTerm.id, echoTerm.label, 'echo_terminal', echoTerm.zone, echoTerm.x, echoTerm.y, echoTerm.z, 2.6);
+  for (const clue of facility.projectEcho.clues) {
+    addAudit(clue.id, clue.label, 'echo_clue', clue.zone, clue.x, clue.y, clue.z, 2.4);
+  }
+  // Phase 3: Audit ALL movable Ordnance Locker spawn pads (not just initial index 0)
+  for (let oi = 1; oi < facility.ordnanceLocations.length; oi++) {
+    const ol = facility.ordnanceLocations[oi];
+    addAudit(`ordnance_pad_${oi}`, `Ordnance Pad #${oi} (${ol.zone})`, 'ordnance_pad', ol.zone, ol.x, 1.0, ol.z, 2.6);
+  }
 
   const isInsideDoorwayClearance = (x: number, z: number): string | null => {
     for (const d of facility.doors) {
@@ -396,6 +407,54 @@ export function runAutomatedMapValidation(facility: FacilityMap): MapValidationR
     }
     return null;
   };
+
+  // Phase 3: Check ALL solid prop/machine colliders against Doorway Clearance & Window Landing zones
+  for (let i = 0; i < facility.colliders.length; i++) {
+    const c = facility.colliders[i];
+    if (c.kind !== 'prop' && c.kind !== 'machine') continue;
+    if ((c.minY ?? 0) > 0.5) continue; // elevated platform props do not block ground-level doors/windows
+    const cx = (c.minX + c.maxX) * 0.5;
+    const cz = (c.minZ + c.maxZ) * 0.5;
+    for (const d of facility.doors) {
+      const halfSpan = d.width * 0.5 + 0.05;
+      const depth = 1.35;
+      const doorBox: AABB =
+        d.orientation === 'EW'
+          ? { minX: d.x - halfSpan, maxX: d.x + halfSpan, minZ: d.z - depth, maxZ: d.z + depth }
+          : { minX: d.x - depth, maxX: d.x + depth, minZ: d.z - halfSpan, maxZ: d.z + halfSpan };
+      if (aabbOverlapAmount(c, doorBox) > 0.08) {
+        overlappingColliderSet.add(i);
+        pushIssue(
+          'error',
+          'doorway',
+          c.tag || `col_${i}`,
+          facility.getZoneAt(cx, cz),
+          `Solid object "${c.tag || i}" intrudes into doorway clearance zone of "${d.id}".`,
+          cx,
+          1.0,
+          cz
+        );
+      }
+    }
+    for (const w of facility.windows) {
+      const lx = w.x + w.inwardX * 0.95;
+      const lz = w.z + w.inwardZ * 0.95;
+      const winBox: AABB = { minX: lx - 0.82, maxX: lx + 0.82, minZ: lz - 0.82, maxZ: lz + 0.82 };
+      if (aabbOverlapAmount(c, winBox) > 0.08) {
+        overlappingColliderSet.add(i);
+        pushIssue(
+          'error',
+          'doorway',
+          c.tag || `col_${i}`,
+          facility.getZoneAt(cx, cz),
+          `Solid object "${c.tag || i}" intrudes into zombie window landing of "${w.id}".`,
+          cx,
+          1.0,
+          cz
+        );
+      }
+    }
+  }
 
   let accessibleCount = 0;
   for (const item of interactables) {

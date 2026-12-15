@@ -2,22 +2,139 @@ import { WeaponDef, ZoneId } from './types';
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private ambientAudio: HTMLAudioElement | null = null;
   private voHoundStart: HTMLAudioElement | null = null;
   private voHoundClear: HTMLAudioElement | null = null;
   private unlocked = false;
   private muted = false;
+  private paused = false;
+  private masterVolume = 1.0;
+  private ambientVolume = 0.75;
+  private ambientBaseVolume = 0.22;
   private zoneAmbienceTimer = 2.5;
   private lastAmbienceZone: ZoneId | null = null;
 
+  private computeTargetAmbientVolume(): number {
+    if (this.muted) return 0;
+    return Math.max(0, Math.min(1, this.ambientBaseVolume * this.ambientVolume * this.masterVolume));
+  }
+
+  private syncAudioVolumes(): void {
+    const effMaster = this.muted ? 0 : this.masterVolume;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(effMaster, this.ctx.currentTime, 0.02);
+    }
+    if (this.ambientAudio) {
+      this.ambientAudio.muted = this.muted;
+      this.ambientAudio.volume = this.computeTargetAmbientVolume();
+    }
+    if (this.voHoundStart) {
+      this.voHoundStart.muted = this.muted;
+      this.voHoundStart.volume = Math.max(0, Math.min(1, 0.72 * effMaster));
+    }
+    if (this.voHoundClear) {
+      this.voHoundClear.muted = this.muted;
+      this.voHoundClear.volume = Math.max(0, Math.min(1, 0.72 * effMaster));
+    }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = Boolean(muted);
+    this.syncAudioVolumes();
+    if (this.ambientAudio) {
+      if (this.muted) {
+        if (!this.ambientAudio.paused) this.ambientAudio.pause();
+      } else if (this.unlocked && !this.paused && this.ambientAudio.paused) {
+        this.ambientAudio.play().catch(() => {});
+      }
+    }
+  }
+
+  public toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public setMasterVolume(vol: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 1.0));
+    this.syncAudioVolumes();
+  }
+
+  public getMasterVolume(): number {
+    return this.masterVolume;
+  }
+
+  public setAmbientVolume(vol: number): void {
+    this.ambientVolume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.75));
+    this.syncAudioVolumes();
+  }
+
+  public getAmbientVolume(): number {
+    return this.ambientVolume;
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = Boolean(paused);
+    if (this.paused) {
+      if (this.ambientAudio && !this.ambientAudio.paused) {
+        this.ambientAudio.pause();
+      }
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    } else {
+      if (this.unlocked) {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        if (this.ambientAudio && !this.muted && this.ambientAudio.paused) {
+          this.ambientAudio.volume = this.computeTargetAmbientVolume();
+          this.ambientAudio.play().catch(() => {});
+        }
+      }
+    }
+  }
+
+  public isAmbientPlaying(): boolean {
+    return Boolean(this.ambientAudio && !this.ambientAudio.paused && !this.muted && !this.paused);
+  }
+
+  public getAudioState(): {
+    unlocked: boolean;
+    muted: boolean;
+    paused: boolean;
+    masterVolume: number;
+    ambientVolume: number;
+    ambientPlaying: boolean;
+    currentZone: ZoneId | null;
+  } {
+    return {
+      unlocked: this.unlocked,
+      muted: this.muted,
+      paused: this.paused,
+      masterVolume: Number(this.masterVolume.toFixed(2)),
+      ambientVolume: Number(this.ambientVolume.toFixed(2)),
+      ambientPlaying: this.isAmbientPlaying(),
+      currentZone: this.lastAmbienceZone,
+    };
+  }
+
   public unlock(): void {
     if (this.unlocked) {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
-      if (this.ambientAudio && this.ambientAudio.paused && !this.muted) {
-        this.ambientAudio.play().catch(() => {});
+      if (!this.paused) {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        if (this.ambientAudio && this.ambientAudio.paused && !this.muted) {
+          this.ambientAudio.volume = this.computeTargetAmbientVolume();
+          this.ambientAudio.play().catch(() => {});
+        }
       }
       return;
     }
@@ -25,7 +142,10 @@ export class SoundEngine {
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
-      if (this.ctx.state === 'suspended') {
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
+      this.masterGain.connect(this.ctx.destination);
+      if (this.ctx.state === 'suspended' && !this.paused) {
         this.ctx.resume().catch(() => {});
       }
       // Create reusable 1.5s white noise buffer
@@ -38,22 +158,26 @@ export class SoundEngine {
       this.noiseBuffer = buf;
     } catch {
       this.ctx = null;
+      this.masterGain = null;
     }
 
     try {
       this.ambientAudio = new Audio('assets/audio/ambient_bunker.mp3');
       this.ambientAudio.loop = true;
-      this.ambientAudio.volume = 0.32;
-      this.ambientAudio.play().catch(() => {});
+      this.ambientAudio.preload = 'auto';
+      this.ambientAudio.muted = this.muted;
+      this.ambientAudio.volume = this.computeTargetAmbientVolume();
+      if (!this.muted && !this.paused) {
+        this.ambientAudio.play().catch(() => {});
+      }
     } catch {
       this.ambientAudio = null;
     }
 
     try {
       this.voHoundStart = new Audio('assets/audio/vo_hound_start.mp3');
-      this.voHoundStart.volume = 0.72;
       this.voHoundClear = new Audio('assets/audio/vo_hound_clear.mp3');
-      this.voHoundClear.volume = 0.72;
+      this.syncAudioVolumes();
     } catch {
       this.voHoundStart = null;
       this.voHoundClear = null;
@@ -61,11 +185,15 @@ export class SoundEngine {
   }
 
   private ensureCtx(): AudioContext | null {
-    if (this.muted || !this.ctx) return null;
+    if (this.muted || this.paused || !this.ctx) return null;
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private getOutputNode(ctx: AudioContext): AudioNode {
+    return this.masterGain ?? ctx.destination;
   }
 
   private playNoise(duration: number, filterFreq: number, filterType: BiquadFilterType, gainVal: number, delay = 0): void {
@@ -80,7 +208,7 @@ export class SoundEngine {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(gainVal, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.connect(filter).connect(gain).connect(this.getOutputNode(ctx));
     src.start(now);
     src.stop(now + duration + 0.02);
   }
@@ -103,7 +231,7 @@ export class SoundEngine {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(gainVal, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
@@ -246,7 +374,7 @@ export class SoundEngine {
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(0.26, now + 0.04);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
-    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.connect(filter).connect(gain).connect(this.getOutputNode(ctx));
     src.start(now);
     src.stop(now + 0.21);
 
@@ -400,7 +528,7 @@ export class SoundEngine {
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(0.24, now + 0.05);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
-    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.connect(filter).connect(gain).connect(this.getOutputNode(ctx));
     src.start(now);
     src.stop(now + 0.32);
 
@@ -647,6 +775,31 @@ export class SoundEngine {
     this.playTone(783.99, 1046.5, 0.52, 'triangle', 0.22, 0.42);
   }
 
+  public playEchoStatic(): void {
+    // Original abandoned CRT terminal radio static burst + corrupted carrier warble
+    this.playNoise(0.32, 1650, 'bandpass', 0.22);
+    this.playNoise(0.18, 3200, 'highpass', 0.11, 0.14);
+    this.playTone(440, 310, 0.16, 'sawtooth', 0.08, 0.04);
+    this.playTone(920, 640, 0.14, 'sine', 0.10, 0.18);
+    this.playTone(580, 740, 0.20, 'triangle', 0.10, 0.30);
+  }
+
+  public playEchoClue(): void {
+    // Subtle environmental document / telemetry log discovery cue
+    this.playNoise(0.08, 2200, 'bandpass', 0.12);
+    this.playTone(587.33, 659.25, 0.14, 'sine', 0.14, 0.03);
+    this.playTone(880.0, 987.77, 0.22, 'triangle', 0.13, 0.14);
+  }
+
+  public playEchoComplete(): void {
+    // Clean signal lock + warm resolved archive restoration chord for PROJECT ECHO
+    this.playNoise(0.14, 1900, 'bandpass', 0.12);
+    this.playTone(329.63, 440.0, 0.22, 'triangle', 0.16, 0.04);
+    this.playTone(440.0, 554.37, 0.26, 'sine', 0.16, 0.18);
+    this.playTone(554.37, 659.25, 0.32, 'sine', 0.18, 0.32);
+    this.playTone(659.25, 880.0, 0.56, 'triangle', 0.20, 0.46);
+  }
+
   public playPlasmaOvercharge(overclocked = false): void {
     // High-voltage superheated plasma beam discharge
     this.playTone(overclocked ? 1850 : 1420, 260, 0.32, 'sawtooth', 0.26);
@@ -744,7 +897,7 @@ export class SoundEngine {
     this.playTone(upgraded ? 1080 : 820, 150, 0.24, 'sine', 0.20);
   }
 
-  public playHeavyGroan(): void {
+  public playArmoredGroan(): void {
     // Deep armored metallic resonant bellow
     const base = 54 + Math.random() * 14;
     this.playTone(base, base * 0.72, 0.72, 'sawtooth', 0.22);
@@ -752,7 +905,7 @@ export class SoundEngine {
     this.playNoise(0.48, 260, 'lowpass', 0.18);
   }
 
-  public playHeavySlam(): void {
+  public playArmoredSlam(): void {
     // Massive seismic ground slam impact
     this.playNoise(0.65, 220, 'lowpass', 0.56);
     this.playNoise(0.26, 980, 'bandpass', 0.28, 0.02);
@@ -760,28 +913,45 @@ export class SoundEngine {
     this.playTone(58, 18, 0.64, 'sine', 0.38, 0.02);
   }
 
-  public playHeavyDeath(): void {
+  public playArmoredDeath(): void {
     // Heavy armor collapse + reactor vent hiss
     this.playTone(110, 28, 0.65, 'sawtooth', 0.26);
     this.playNoise(0.55, 340, 'lowpass', 0.30);
     this.playNoise(0.45, 2400, 'highpass', 0.16, 0.18);
   }
 
-  public playStalkerHiss(): void {
-    // Sharp bio-mutant predator hiss/chitter
+  public playArmorHit(): void {
+    // Crisp metallic ricochet/clank when bullets strike intact containment armor
+    const pitch = 1480 + Math.random() * 340;
+    this.playTone(pitch, pitch * 0.62, 0.09, 'triangle', 0.20);
+    this.playTone(pitch * 1.48, pitch * 1.15, 0.06, 'sine', 0.14, 0.01);
+    this.playNoise(0.06, 3600, 'bandpass', 0.18);
+  }
+
+  public playArmorBreak(): void {
+    // Heavy metallic plate shatter + pressurized hiss when containment armor breaks
+    this.playNoise(0.32, 2800, 'bandpass', 0.38);
+    this.playNoise(0.26, 480, 'lowpass', 0.34, 0.02);
+    this.playTone(920, 220, 0.24, 'sawtooth', 0.24);
+    this.playTone(1640, 680, 0.18, 'triangle', 0.20, 0.03);
+    this.playNoise(0.36, 4200, 'highpass', 0.16, 0.12);
+  }
+
+  public playAgileHiss(): void {
+    // Sharp agile test subject chitter/hiss
     this.playNoise(0.22, 3200, 'bandpass', 0.20);
     this.playTone(920, 1480, 0.12, 'sawtooth', 0.11);
     this.playTone(1320, 640, 0.16, 'triangle', 0.10, 0.08);
   }
 
-  public playStalkerLunge(): void {
+  public playAgileLunge(): void {
     // Rapid slashing lunge shriek + air tear
     this.playNoise(0.18, 2400, 'bandpass', 0.28);
     this.playTone(680, 220, 0.16, 'sawtooth', 0.22);
     this.playTone(1480, 520, 0.12, 'square', 0.10);
   }
 
-  public playStalkerDeath(): void {
+  public playAgileDeath(): void {
     this.playTone(840, 180, 0.32, 'sawtooth', 0.18);
     this.playNoise(0.24, 2100, 'bandpass', 0.18, 0.03);
   }
@@ -848,45 +1018,167 @@ export class SoundEngine {
     this.playNoise(0.45, 1600, 'bandpass', 0.16, 0.05);
   }
 
+  public playBossSpawn(): void {
+    // Deep industrial horn + heavy mechanical deployment slam
+    this.playTone(95, 52, 0.95, 'sawtooth', 0.24);
+    this.playTone(142, 74, 0.85, 'triangle', 0.20, 0.06);
+    this.playNoise(0.45, 380, 'lowpass', 0.30, 0.04);
+    this.playTone(440, 220, 0.35, 'square', 0.09, 0.14);
+  }
+
+  public playBossHit(weakSpot: boolean, resisted: boolean): void {
+    if (weakSpot) {
+      this.playTone(1180, 1620, 0.08, 'triangle', 0.22);
+      this.playTone(720, 460, 0.09, 'sine', 0.16, 0.01);
+      this.playNoise(0.05, 3200, 'bandpass', 0.14);
+    } else if (resisted) {
+      this.playTone(820, 420, 0.07, 'square', 0.11);
+      this.playNoise(0.06, 2600, 'bandpass', 0.15);
+    } else {
+      this.playTone(210, 95, 0.08, 'triangle', 0.18);
+      this.playNoise(0.05, 900, 'lowpass', 0.14);
+    }
+  }
+
+  public playBossPhaseTransition(phaseIndex: number): void {
+    const pitchBoost = 1 + Math.min(3, phaseIndex) * 0.12;
+    this.playTone(120 * pitchBoost, 58, 0.72, 'sawtooth', 0.28);
+    this.playTone(260 * pitchBoost, 620 * pitchBoost, 0.42, 'triangle', 0.20, 0.05);
+    this.playTone(520 * pitchBoost, 310 * pitchBoost, 0.48, 'sine', 0.18, 0.28);
+    this.playNoise(0.42, 1200, 'bandpass', 0.26, 0.06);
+  }
+
+  public playBossTelegraph(kind: 'slam' | 'lunge' | 'projectile' | 'sweep'): void {
+    if (kind === 'slam') {
+      this.playTone(160, 420, 0.48, 'sawtooth', 0.20);
+      this.playTone(90, 180, 0.50, 'triangle', 0.22, 0.04);
+    } else if (kind === 'lunge') {
+      this.playTone(240, 680, 0.36, 'sawtooth', 0.20);
+      this.playNoise(0.28, 1800, 'bandpass', 0.18, 0.05);
+    } else if (kind === 'projectile') {
+      this.playTone(420, 980, 0.34, 'sine', 0.18);
+      this.playTone(620, 1240, 0.28, 'triangle', 0.14, 0.06);
+    } else {
+      this.playTone(300, 140, 0.32, 'sawtooth', 0.18);
+      this.playNoise(0.24, 1400, 'bandpass', 0.20, 0.02);
+    }
+  }
+
+  public playBossAttackExecute(kind: 'slam' | 'lunge' | 'projectile' | 'sweep'): void {
+    if (kind === 'slam') {
+      this.playTone(110, 32, 0.46, 'triangle', 0.38);
+      this.playNoise(0.38, 420, 'lowpass', 0.36);
+      this.playNoise(0.20, 1600, 'bandpass', 0.20, 0.02);
+    } else if (kind === 'lunge') {
+      this.playNoise(0.24, 980, 'bandpass', 0.30);
+      this.playTone(320, 92, 0.26, 'sawtooth', 0.26);
+    } else if (kind === 'projectile') {
+      this.playTone(880, 260, 0.16, 'sawtooth', 0.20);
+      this.playNoise(0.10, 2600, 'highpass', 0.14);
+    } else {
+      this.playNoise(0.22, 1900, 'bandpass', 0.28);
+      this.playTone(460, 150, 0.20, 'sawtooth', 0.22);
+    }
+  }
+
+  public playBossDefeat(): void {
+    this.playTone(260, 48, 0.95, 'sawtooth', 0.28);
+    this.playNoise(0.55, 620, 'lowpass', 0.30, 0.04);
+    this.playTone(392, 523.25, 0.22, 'triangle', 0.18, 0.35);
+    this.playTone(523.25, 659.25, 0.26, 'sine', 0.20, 0.52);
+    this.playTone(659.25, 783.99, 0.42, 'triangle', 0.22, 0.70);
+  }
+
+  private playMetallicCreak(scale = 1.0): void {
+    const ambScale = this.ambientVolume * scale;
+    if (ambScale <= 0.01) return;
+    const baseFreq = 118 + Math.random() * 68;
+    const endFreq = baseFreq * (0.62 + Math.random() * 0.22);
+    const dur = 0.75 + Math.random() * 0.55;
+    // Subtle groaning steel bulkhead stress + faint high metallic resonance
+    this.playTone(baseFreq, endFreq, dur, 'triangle', 0.016 * ambScale);
+    this.playTone(baseFreq * 2.7, endFreq * 2.5, dur * 0.72, 'sine', 0.008 * ambScale, 0.06);
+    this.playNoise(dur * 0.65, 1650 + Math.random() * 550, 'bandpass', 0.009 * ambScale, 0.04);
+  }
+
+  private playFacilityEcho(scale = 1.0): void {
+    const ambScale = this.ambientVolume * scale;
+    if (ambScale <= 0.01) return;
+    const freq = 240 + Math.random() * 190;
+    // Soft hollow industrial knock/pipe resonance with 2 decaying corridor reflections
+    this.playTone(freq, freq * 0.72, 0.22, 'sine', 0.015 * ambScale, 0);
+    this.playNoise(0.18, 720, 'bandpass', 0.011 * ambScale, 0.01);
+    this.playTone(freq * 0.96, freq * 0.68, 0.26, 'sine', 0.009 * ambScale, 0.24);
+    this.playTone(freq * 0.92, freq * 0.64, 0.30, 'sine', 0.005 * ambScale, 0.50);
+  }
+
   /**
-   * Subtle, zone-specific environmental audio cues (electrical hums, lab HVAC,
-   * exterior night wind, industrial vents, and distant alarms when power is off).
+   * Subtle, zone-specific environmental audio cues layered softly over
+   * `ambient_bunker.mp3` (metallic creaks, distant facility echoes,
+   * electrical hums, lab HVAC, and exterior night wind).
    */
   public updateZoneAmbience(zone: ZoneId, powerOn: boolean, dt: number): void {
-    if (!this.unlocked || this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    if (!this.unlocked || this.muted || this.paused) return;
 
-    // Slightly lower bunker drone volume outdoors so open-air wind stands out
+    // Keep bunker ambience softly mixed across all underground sectors and attenuated outdoors
+    const isDeepUnderground =
+      zone === 'tunnels' || zone === 'service_tunnel' || zone === 'reactor' || zone === 'containment';
+    this.ambientBaseVolume = zone === 'exterior' ? 0.10 : isDeepUnderground ? 0.25 : 0.22;
+
     if (this.ambientAudio) {
-      const targetVol = zone === 'exterior' ? 0.18 : 0.30;
-      if (Math.abs(this.ambientAudio.volume - targetVol) > 0.01) {
-        this.ambientAudio.volume += (targetVol - this.ambientAudio.volume) * Math.min(1, dt * 2.5);
+      if (this.ambientAudio.paused) {
+        this.ambientAudio.play().catch(() => {});
+      }
+      const targetVol = this.computeTargetAmbientVolume();
+      if (Math.abs(this.ambientAudio.volume - targetVol) > 0.005) {
+        this.ambientAudio.volume = Math.max(
+          0,
+          Math.min(1, this.ambientAudio.volume + (targetVol - this.ambientAudio.volume) * Math.min(1, dt * 2.5))
+        );
       }
     }
 
+    if (!this.ctx || this.ctx.state !== 'running' || this.ambientVolume <= 0.01) return;
+
     if (this.lastAmbienceZone !== zone) {
       this.lastAmbienceZone = zone;
-      this.zoneAmbienceTimer = Math.min(this.zoneAmbienceTimer, 1.4);
+      this.zoneAmbienceTimer = Math.min(this.zoneAmbienceTimer, 1.8);
     }
 
     this.zoneAmbienceTimer -= dt;
     if (this.zoneAmbienceTimer > 0) return;
 
-    // Schedule next subtle cue 5.5 - 10.5 seconds later
-    this.zoneAmbienceTimer = 5.5 + Math.random() * 5.0;
+    // Schedule next subtle environmental cue 6.0 - 11.5 seconds later so combat SFX always dominate
+    this.zoneAmbienceTimer = 6.0 + Math.random() * 5.5;
+    const ambScale = this.ambientVolume;
+
+    if (zone === 'exterior') {
+      // Soft open-air night wind gust + distant perimeter beacon when unpowered
+      this.playNoise(1.35, 380, 'lowpass', 0.028 * ambScale);
+      if (!powerOn && Math.random() < 0.35) {
+        this.playTone(520, 480, 0.32, 'sine', 0.014 * ambScale, 0.25);
+      }
+      return;
+    }
+
+    // All underground sectors receive subtle metallic creaks & distant facility echoes
+    const roll = Math.random();
+    if (roll < 0.30) {
+      this.playMetallicCreak(isDeepUnderground ? 1.15 : 0.95);
+      return;
+    }
+    if (roll < 0.56) {
+      this.playFacilityEcho(isDeepUnderground ? 1.15 : 0.95);
+      return;
+    }
 
     if (zone === 'power' || zone === 'reactor' || zone === 'tunnels' || zone === 'service_tunnel') {
       // Low 60Hz/120Hz electrical transformer hum or steam pipe hiss
       if (powerOn && Math.random() < 0.65) {
-        this.playTone(60, 62, 1.4, 'sine', 0.032);
-        this.playTone(120, 118, 1.2, 'triangle', 0.016, 0.05);
+        this.playTone(60, 62, 1.4, 'sine', 0.024 * ambScale);
+        this.playTone(120, 118, 1.2, 'triangle', 0.012 * ambScale, 0.05);
       } else {
-        this.playNoise(0.85, 1100, 'bandpass', 0.028);
-      }
-    } else if (zone === 'exterior') {
-      // Soft open-air night wind gust + distant perimeter beacon when unpowered
-      this.playNoise(1.35, 380, 'lowpass', 0.034);
-      if (!powerOn && Math.random() < 0.35) {
-        this.playTone(520, 480, 0.32, 'sine', 0.018, 0.25);
+        this.playNoise(0.85, 1100, 'bandpass', 0.020 * ambScale);
       }
     } else if (
       zone === 'lab' ||
@@ -898,18 +1190,14 @@ export class SoundEngine {
     ) {
       // Clean-room ventilation airflow or subtle telemetry console blip
       if (powerOn && Math.random() < 0.5) {
-        this.playTone(880, 880, 0.06, 'sine', 0.015);
-        this.playTone(1174, 1174, 0.05, 'sine', 0.012, 0.12);
+        this.playTone(880, 880, 0.06, 'sine', 0.012 * ambScale);
+        this.playTone(1174, 1174, 0.05, 'sine', 0.010 * ambScale, 0.12);
       } else {
-        this.playNoise(1.05, 620, 'bandpass', 0.022);
+        this.playNoise(1.05, 620, 'bandpass', 0.018 * ambScale);
       }
     } else {
-      // Barracks / Ops / Security Annex / Warehouse / Loading Bay: ventilation & distant creak
-      if (Math.random() < 0.45) {
-        this.playTone(92, 64, 0.65, 'triangle', 0.022);
-      } else {
-        this.playNoise(0.95, 480, 'lowpass', 0.024);
-      }
+      // Barracks / Ops / Security Annex / Warehouse / Loading Bay: ventilation draft
+      this.playNoise(0.95, 480, 'lowpass', 0.019 * ambScale);
     }
   }
 }

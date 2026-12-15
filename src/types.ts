@@ -258,6 +258,9 @@ export interface PlayerSettings {
   adsSensitivity: number;
   invertY: boolean;
   fov: number;
+  masterVolume: number;
+  ambientVolume: number;
+  muted: boolean;
   keybinds: KeybindConfig;
   graphics: GraphicsSettings;
 }
@@ -432,6 +435,63 @@ export interface PrototypePedestalState {
   ringMesh: THREE.Mesh;
   light: THREE.PointLight;
   collider: AABB;
+}
+
+export type ProjectEchoClueId = 'echo_clue_research' | 'echo_clue_barracks' | 'echo_clue_power';
+
+export interface ProjectEchoTerminalDef {
+  id: string;
+  label: string;
+  zone: ZoneId;
+  x: number;
+  y: number;
+  z: number;
+  facing: number;
+  screenMat: THREE.MeshStandardMaterial;
+  screenCanvas: HTMLCanvasElement;
+  screenTexture: THREE.CanvasTexture;
+  ledMat: THREE.MeshStandardMaterial;
+  light: THREE.PointLight;
+  updateScreen: (mode: 'corrupted' | 'active' | 'complete', cluesFound: number) => void;
+}
+
+export interface ProjectEchoClueDef {
+  id: ProjectEchoClueId;
+  label: string;
+  category: string;
+  header: string;
+  message: string;
+  zone: ZoneId;
+  x: number;
+  y: number;
+  z: number;
+  teleportPos: { x: number; z: number; yaw: number };
+  indicatorMat: THREE.MeshStandardMaterial;
+  mesh: THREE.Group;
+}
+
+export interface ProjectEchoMapObjects {
+  terminal: ProjectEchoTerminalDef;
+  clues: ProjectEchoClueDef[];
+}
+
+export interface ProjectEchoRuntimeState {
+  started: boolean;
+  completed: boolean;
+  rewardGranted: boolean;
+  cluesFoundCount: number;
+  totalClues: number;
+  cluesFoundIds: ProjectEchoClueId[];
+  clues: Array<{
+    id: ProjectEchoClueId;
+    label: string;
+    zone: ZoneId;
+    found: boolean;
+    x: number;
+    z: number;
+    yaw: number;
+  }>;
+  terminalPos: { x: number; z: number; yaw: number };
 }
 
 export interface OrdnanceLockerState {
@@ -714,6 +774,14 @@ export interface GameHandle {
     ordnanceLockerCost: number;
     prototypesOwned: WeaponId[];
     questsCompleted: string[];
+    projectEcho?: {
+      started: boolean;
+      completed: boolean;
+      rewardGranted: boolean;
+      cluesFoundCount: number;
+      totalClues: number;
+      cluesFoundIds: ProjectEchoClueId[];
+    };
     activeProjectiles: number;
     activePowerUps: ActivePowerUpTimers;
     droppedPowerUpsCount: number;
@@ -733,11 +801,22 @@ export interface GameHandle {
     specialAttackCooldown: number;
     graphicsPreset: GraphicsPresetId;
     fps: number;
+    audio?: {
+      unlocked: boolean;
+      muted: boolean;
+      paused: boolean;
+      masterVolume: number;
+      ambientVolume: number;
+      ambientPlaying: boolean;
+      currentZone: ZoneId | null;
+    };
     player: { x: number; y: number; z: number; yaw: number };
   };
   sim(seconds: number): void;
   pause(): void;
   resume(): void;
+  setAudioMuted?(muted: boolean): boolean;
+  setAudioVolumes?(master?: number, ambient?: number): void;
   teleportToZone?(zone: ZoneId): void;
   setPlayerPose?(x: number, z: number, yaw?: number, pitch?: number): void;
   setStance?(stance: PlayerStance): void;
@@ -883,7 +962,7 @@ export interface GameHandle {
   getQuestStates?(): Array<{
     id: string;
     title: string;
-    rewardWeaponId: WeaponId;
+    rewardWeaponId: WeaponId | null;
     discovered: boolean;
     stepIndex: number;
     totalSteps: number;
@@ -893,6 +972,7 @@ export interface GameHandle {
     completed: boolean;
     rewardClaimed: boolean;
   }>;
+  getProjectEchoState?(): ProjectEchoRuntimeState;
   getQuestInteractables?(): {
     dataCores: Array<{ id: string; label: string; zone: ZoneId; x: number; z: number; activated: boolean }>;
     terminals: Array<{ id: string; questId: string; label: string; zone: ZoneId; x: number; z: number; activated: boolean }>;
@@ -936,6 +1016,109 @@ export interface GameHandle {
   updateGraphicsSettings?(partial: Partial<GraphicsSettings>): GraphicsSettings;
   autoDetectGraphics?(): HardwareDetectionResult;
   verifyGameplayIntegrity?(): GameplayIntegrityReport;
+  getExteriorWeatherState?(): {
+    visible: boolean;
+    particleQuality: ParticleQuality;
+    activeAshCount: number;
+    maxAshCount: number;
+    activeMistCount: number;
+    maxMistCount: number;
+    cameraNearExterior: boolean;
+  } | null;
+  spawnSpecialEnemy?(
+    type: 'armored_unit' | 'agile_subject',
+    x: number,
+    z: number,
+    customHp?: number,
+    customArmor?: number
+  ): {
+    id: number;
+    type: string;
+    hp: number;
+    maxHp: number;
+    armor: number;
+    maxArmor: number;
+    armorBroken: boolean;
+    x: number;
+    z: number;
+  };
+  breakAllEnemyArmor?(): number;
+  getSpecialEnemies?(): Array<{
+    id: number;
+    type: string;
+    hp: number;
+    maxHp: number;
+    armor: number;
+    maxArmor: number;
+    armorBroken: boolean;
+    x: number;
+    z: number;
+  }>;
+  boss?: {
+    getState(): {
+      status: 'idle' | 'active' | 'victory' | 'defeat' | 'aborted';
+      active: boolean;
+      hudVisible: boolean;
+      bossId: string | null;
+      name: string | null;
+      health: number;
+      maxHealth: number;
+      healthRatio: number;
+      phaseIndex: number;
+      phaseCount: number;
+      phaseName: string | null;
+      isTransitioning: boolean;
+      attackState: string;
+      activeAttackId: string | null;
+      attackCooldowns: Record<string, number>;
+      damageResistance: number;
+      totalDamageDealt: number;
+      weakSpotHits: number;
+      rewardsGranted: string[];
+      position: { x: number; y: number; z: number } | null;
+      trainingDummy: boolean;
+    };
+    startTestEncounter(options?: { x?: number; z?: number; trainingDummy?: boolean; maxHealth?: number }): boolean;
+    endEncounter(reason?: 'aborted' | 'defeat'): void;
+    resetEncounter(): void;
+    setHealth(hp: number): boolean;
+    setDamageResistance(resistance: number): boolean;
+    setPhase(phaseIndex: number): boolean;
+    triggerAttack(attackId: string): boolean;
+    applyTestDamage(amount: number, weakSpotId?: string, category?: WeaponCategory | 'melee' | 'explosive'): {
+      hit: boolean;
+      appliedDamage: number;
+      weakSpotHit: boolean;
+      killed: boolean;
+    };
+    defeatNow(): boolean;
+    setAiPaused(paused: boolean): void;
+  };
+  getBalanceConfig?(): unknown;
+  setBalanceConfig?(partial: unknown, applyToActive?: boolean): unknown;
+  resetBalanceConfig?(): unknown;
+  getRoundPlanSummary?(round: number, isSpecial?: boolean): unknown;
+  simulateRound?(round: number, forceSpecial?: boolean): unknown;
+  runAiNavigationCheck?(): {
+    totalAlive: number;
+    stuckCount: number;
+    invalidGeometryCount: number;
+    crawlersCount: number;
+    houndsCount: number;
+    sprintersCount: number;
+    armoredCount: number;
+    agileCount: number;
+    notes: string[];
+  };
+  lighting?: {
+    getTelemetry(): unknown;
+    getExposureConfig(): unknown;
+    setExposureConfig(partial: unknown): unknown;
+    resetExposureDefaults(): unknown;
+    getVisFlags(): { activeLights: boolean; lightingBoundaries: boolean };
+    setVisFlag(key: 'activeLights' | 'lightingBoundaries', enabled: boolean): void;
+    teleportToTransition(transitionId: string): boolean;
+  };
 }
 
 declare global {

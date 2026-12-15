@@ -427,6 +427,9 @@ export class GraphicsPipelineController {
           }
         }
         this.renderer.shadowMap.needsUpdate = true;
+      } else if (dirLight.shadow.map) {
+        dirLight.shadow.map.dispose();
+        dirLight.shadow.map = null;
       }
     }
 
@@ -438,15 +441,11 @@ export class GraphicsPipelineController {
     }
 
     // 4. Tone Mapping & Post-Processing (Bloom + live FXAA)
-    if (g.effectsQuality === 'off') {
-      this.renderer.toneMapping = THREE.NoToneMapping;
-      this.renderer.toneMappingExposure = 1.12;
-    } else if (g.effectsQuality === 'low') {
+    // All presets use exposure-aware tone mapping (ACESFilmic on Ultra/Med, lightweight Linear on Low/Potato)
+    if (g.effectsQuality === 'off' || g.effectsQuality === 'low') {
       this.renderer.toneMapping = THREE.LinearToneMapping;
-      this.renderer.toneMappingExposure = 1.18;
     } else {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.22;
     }
 
     const wantBloom = g.effectsQuality === 'high';
@@ -460,6 +459,8 @@ export class GraphicsPipelineController {
         this.fxaaPass.enabled = g.antiAliasing;
       }
     } else {
+      // Free Bloom + EffectComposer fullscreen render targets immediately when switching off High effects
+      this.disposeComposer();
       this.renderer.setRenderTarget(null);
     }
 
@@ -491,6 +492,56 @@ export class GraphicsPipelineController {
         geo.setDrawRange(0, Math.floor(totalPts * frac));
       }
     }
+  }
+
+  public disposeComposer(): void {
+    if (this.bloomPass) {
+      this.bloomPass.dispose();
+      this.bloomPass = null;
+    }
+    if (this.fxaaPass) {
+      this.fxaaPass.dispose?.();
+      this.fxaaPass = null;
+    }
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+    }
+  }
+
+  public onContextRestored(
+    g: GraphicsSettings,
+    dirLight: THREE.DirectionalLight | null,
+    dustPoints: THREE.Points | null,
+    width: number,
+    height: number
+  ): void {
+    // Discard stale FBOs & shadow maps from the lost WebGL context and rebuild cleanly
+    this.disposeComposer();
+    if (dirLight && dirLight.shadow.map) {
+      dirLight.shadow.map.dispose();
+      dirLight.shadow.map = null;
+    }
+    // Re-upload cached materials/textures on the restored context
+    this.scene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (!m) continue;
+        m.needsUpdate = true;
+        const std = m as THREE.MeshStandardMaterial;
+        if (std.map) std.map.needsUpdate = true;
+        if (std.normalMap) std.normalMap.needsUpdate = true;
+        if (std.roughnessMap) std.roughnessMap.needsUpdate = true;
+      }
+    });
+    this.applySettings(g, dirLight, dustPoints, width, height);
+  }
+
+  public dispose(): void {
+    this.disposeComposer();
+    this.materialCache.clear();
   }
 
   public onResize(width: number, height: number, g: GraphicsSettings): void {

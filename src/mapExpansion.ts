@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AABB, HoundSpawnPoint, TrapKind, WallBuyDef, ZoneId } from './types';
 import type { FacilityLight, SupportSurface } from './map';
+import { buildExteriorArchitecture } from './exteriorArchitecture';
 
 export interface ExpansionBuildContext {
   scene: THREE.Scene;
@@ -335,7 +336,7 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     scene.add(line);
   }
 
-  // Helper: Concrete perimeter wall + chain-link security fence above it (prevents out-of-bounds escapes)
+  // Helper: Concrete perimeter wall + chain-link security fence with coping, pilasters & angled barbed-wire outriggers
   const addPerimeterFenceWall = (x1: number, z1: number, x2: number, z2: number) => {
     addWall(x1, z1, x2, z2, 0, 2.6, true);
     const dx = x2 - x1;
@@ -346,6 +347,24 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     const cx = (x1 + x2) * 0.5;
     const cz = (z1 + z2) * 0.5;
 
+    // Concrete wall top coping cap & grounded base curb
+    const coping = new THREE.Mesh(
+      new THREE.BoxGeometry(isEW ? len + 0.1 : 0.68, 0.16, isEW ? 0.68 : len + 0.1),
+      concreteBarrierMat
+    );
+    coping.position.set(cx, 2.64, cz);
+    coping.castShadow = true;
+    coping.receiveShadow = true;
+    scene.add(coping);
+
+    const baseCurb = new THREE.Mesh(
+      new THREE.BoxGeometry(isEW ? len : 0.72, 0.34, isEW ? 0.72 : len),
+      concreteBarrierMat
+    );
+    baseCurb.position.set(cx, 0.17, cz);
+    baseCurb.receiveShadow = true;
+    scene.add(baseCurb);
+
     // Chain-link mesh panel (y = 2.6..4.8)
     const meshPanel = new THREE.Mesh(
       new THREE.BoxGeometry(isEW ? len : 0.06, 2.2, isEW ? 0.06 : len),
@@ -354,7 +373,7 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     meshPanel.position.set(cx, 3.7, cz);
     scene.add(meshPanel);
 
-    // Top barbed-wire rail
+    // Top structural rail + angled barbed-wire outrigger rails
     const topRail = new THREE.Mesh(
       new THREE.BoxGeometry(isEW ? len : 0.14, 0.12, isEW ? 0.14 : len),
       trimMat
@@ -362,15 +381,55 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     topRail.position.set(cx, 4.82, cz);
     scene.add(topRail);
 
-    // Steel fence posts every 3.5m
+    // Steel fence posts + concrete wall buttress pilasters every ~3.5m + 45° security outriggers
     const posts = Math.max(2, Math.round(len / 3.5) + 1);
+    const inwardSign = isEW ? (cz > 25 ? -1 : 1) : (cx > 0 ? -1 : 1);
     for (let i = 0; i < posts; i++) {
       const t = i / (posts - 1);
       const px = x1 + dx * t;
       const pz = z1 + dz * t;
+      // Concrete buttress pilaster reinforcing the lower wall
+      const pilaster = new THREE.Mesh(
+        new THREE.BoxGeometry(isEW ? 0.38 : 0.76, 2.70, isEW ? 0.76 : 0.38),
+        concreteBarrierMat
+      );
+      pilaster.position.set(px, 1.35, pz);
+      pilaster.castShadow = true;
+      pilaster.receiveShadow = true;
+      scene.add(pilaster);
+
+      // Vertical fence post
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.3, 0.14), trimMat);
       post.position.set(px, 3.7, pz);
       scene.add(post);
+
+      // Angled 45° Cold War barbed-wire outrigger arm leaning inward
+      const outrigger = new THREE.Mesh(
+        new THREE.BoxGeometry(isEW ? 0.08 : 0.65, 0.08, isEW ? 0.65 : 0.08),
+        trimMat
+      );
+      outrigger.position.set(
+        px + (isEW ? 0 : inwardSign * 0.24),
+        5.05,
+        pz + (isEW ? inwardSign * 0.24 : 0)
+      );
+      if (isEW) outrigger.rotation.x = -inwardSign * 0.68;
+      else outrigger.rotation.z = inwardSign * 0.68;
+      scene.add(outrigger);
+    }
+
+    // Horizontal barbed-wire strands strung along the outriggers
+    for (const s of [0.22, 0.42]) {
+      const wire = new THREE.Mesh(
+        new THREE.BoxGeometry(isEW ? len : 0.035, 0.035, isEW ? 0.035 : len),
+        propSteelMat
+      );
+      wire.position.set(
+        cx + (isEW ? 0 : inwardSign * s),
+        4.94 + s * 0.68,
+        cz + (isEW ? inwardSign * s : 0)
+      );
+      scene.add(wire);
     }
   };
 
@@ -386,9 +445,11 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     scene.add(ceil);
     staticSolidMeshes.push(ceil);
 
-    // Exterior roof parapet cap
+    // Exterior roof parapet cap (casts crisp moonlight shadow onto Exterior Security Grounds)
     const cap = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.5, 0.35, sz + 0.5), extCladdingMat);
     cap.position.set(cx, roofY + 0.18, cz);
+    cap.castShadow = true;
+    cap.receiveShadow = true;
     scene.add(cap);
   };
 
@@ -521,38 +582,72 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     });
   };
 
-  // Helper: Tall Exterior Floodlight Tower (dim amber/red when Power OFF -> bright stadium cool-white when Power ON)
+  // Helper: Tall Exterior Floodlight Tower (concrete pedestal, disconnect box & twin angled hooded stadium lamps)
   const addFloodlightTower = (x: number, z: number, aimX: number, aimZ: number) => {
     const poleH = 7.4;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.20, poleH, 8), trimMat);
-    pole.position.set(x, poleH * 0.5, z);
+    const aimYaw = Math.atan2(aimX - x, aimZ - z);
+
+    // Concrete foundation pedestal & bolted steel flange
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.56, 0.62), concreteBarrierMat);
+    plinth.position.set(x, 0.28, z);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    scene.add(plinth);
+    const flange = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.46), trimMat);
+    flange.position.set(x, 0.60, z);
+    scene.add(flange);
+
+    // Tapered steel mast
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.19, poleH - 0.56, 8), trimMat);
+    pole.position.set(x, 0.56 + (poleH - 0.56) * 0.5, z);
+    pole.castShadow = true;
     scene.add(pole);
     staticSolidMeshes.push(pole);
 
-    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.16, 0.22), trimMat);
-    crossBar.position.set(x, poleH, z);
-    crossBar.rotation.y = Math.atan2(aimX - x, aimZ - z);
-    scene.add(crossBar);
+    // Pole-mounted weatherproof electrical disconnect box
+    const jbox = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.22), propSteelMat);
+    jbox.position.set(x + Math.sin(aimYaw) * 0.20, 1.55, z + Math.cos(aimYaw) * 0.20);
+    jbox.rotation.y = aimYaw;
+    scene.add(jbox);
+
+    // Top structural cross-arm + twin angled hooded reflector housings
+    const headGroup = new THREE.Group();
+    headGroup.position.set(x, poleH, z);
+    headGroup.rotation.y = aimYaw;
+
+    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.16, 0.20), trimMat);
+    headGroup.add(crossBar);
 
     const lampMat = new THREE.MeshStandardMaterial({
       color: 0xd94828,
       emissive: 0xd94828,
-      emissiveIntensity: 1.4,
+      emissiveIntensity: 1.5,
     });
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.28, 0.26), lampMat);
-    lamp.position.set(x, poleH - 0.12, z);
-    lamp.rotation.y = crossBar.rotation.y;
-    scene.add(lamp);
+    for (const lx of [-0.52, 0.52]) {
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.30, 0.34), trimMat);
+      housing.position.set(lx, -0.06, 0.14);
+      housing.rotation.x = 0.28;
+      headGroup.add(housing);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.22), propSteelMat);
+      visor.position.set(lx, 0.09, 0.28);
+      visor.rotation.x = 0.28;
+      headGroup.add(visor);
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.20, 0.06), lampMat);
+      lens.position.set(lx, -0.08, 0.31);
+      lens.rotation.x = 0.28;
+      headGroup.add(lens);
+    }
+    scene.add(headGroup);
 
-    const pt = new THREE.PointLight(0xd94828, 12, 28, 1.35);
-    pt.position.set(x + (aimX - x) * 0.08, poleH - 0.5, z + (aimZ - z) * 0.08);
+    const pt = new THREE.PointLight(0xd94828, 12, 24, 1.4);
+    pt.position.set(x + (aimX - x) * 0.14, poleH - 0.55, z + (aimZ - z) * 0.14);
     scene.add(pt);
 
     lights.push({
       light: pt,
       fixtureMat: lampMat,
-      baseIntensity: 36,
-      prePowerIntensity: 12,
+      baseIntensity: 34,
+      prePowerIntensity: 11,
       prePowerColor: 0xd94828,
       postPowerColor: 0xd8ecff,
       flickerPhase: Math.random() * 100,
@@ -593,13 +688,6 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
   // SECTOR 12: EXTERIOR SECURITY GROUNDS (x: -24..24, z: 7..45)
   // Playable open-air military security yard & checkpoint
   // ============================================================
-  // Bunker Exterior Upper Facade Parapet (above z = 7 wall)
-  const bunkerFacade = new THREE.Mesh(new THREE.BoxGeometry(48.5, 1.35, 0.65), extCladdingMat);
-  bunkerFacade.position.set(0, 4.88, 7.0);
-  scene.add(bunkerFacade);
-  addWallSign(0, 4.9, 7.38, 0, 'PROJECT AFTERMATH — BUNKER ENTRY', 'RESTRICTED RESEARCH COMPLEX', '#e6a832');
-  addWallSign(-10.2, 4.9, 7.38, 0, 'LOADING BAY AIRLOCK', 'SUB-LEVEL ACCESS', '#6cb8ff');
-
   // West Perimeter: shared with Security Annex (z: 7..31) + fenced perimeter (z: 31..45)
   addDoorWall('door_exterior_annex', 'SECURITY ANNEX', 1250, false, ['exterior', 'security_annex'], -24, 7, -24, 31, 18.0);
   addWall(-24, 7, -24, 31, 4.2, 5.2, false);
@@ -620,36 +708,29 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
   addDoorWall('door_exterior_aux_e', 'AUXILIARY RESEARCH E', 1750, true, ['exterior', 'aux_research'], 0, 45, 18, 45, 9.0);
   addWall(-18, 45, 18, 45, 4.2, 5.2, false);
   addPerimeterFenceWall(18, 45, 24, 45);
-  addWallSign(0, 4.85, 44.65, Math.PI, 'AUXILIARY RESEARCH BUILDING', 'BIO-CONTAINMENT ANNEX', '#6beeff');
 
   // Central Elevated Security Checkpoint Command Deck (y = 1.75m) with dual flanking stairs
   addWalkablePlatform('plat_checkpoint_deck', -6.5, 6.5, 27.0, 30.5, 1.75, ['N', 'S']);
   addWalkableStairs('stairs_checkpoint_w', -10.0, -6.5, 27.4, 30.1, 0.0, 1.75, 'x', 8);
   addWalkableStairs('stairs_checkpoint_e', 6.5, 10.0, 27.4, 30.1, 1.75, 0.0, 'x', 8);
-  // Armored guard canopy roof over the checkpoint deck (visual only, high clearance y = 4.6m)
-  const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.25, 4.4), extCladdingMat);
-  canopyRoof.position.set(0, 4.65, 28.75);
-  scene.add(canopyRoof);
-  for (const px of [-6.2, 6.2]) {
-    for (const pz of [27.2, 30.3]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.9, 0.22), trimMat);
-      col.position.set(px, 3.2, pz);
-      scene.add(col);
-    }
-  }
   addWorkstation('checkpoint_console_c', 0.0, 1.75, 28.75, Math.PI, screenAmberMat, true);
-  addWallSign(0, 4.65, 26.5, Math.PI, 'MILITARY CHECKPOINT 04', 'CLEARANCE REQUIRED', '#e6a832');
-  addWallSign(0, 4.65, 31.0, 0, 'MILITARY CHECKPOINT 04', 'EVACUATION ZONE', '#ff5244');
 
-  // Overhead Security Boom Arms anchored to Checkpoint Pillars extending over West & East vehicle lanes (y = 2.75m -> unobstructed passage)
-  for (const side of [-1, 1]) {
-    const pivot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), hazardNosingMat);
-    pivot.position.set(side * 6.45, 2.75, 28.75);
-    scene.add(pivot);
-    const boom = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.14, 0.14), redAccentMat);
-    boom.position.set(side * 10.1, 2.75, 28.75);
-    scene.add(boom);
-  }
+  // Phase 1 Exterior Architecture & Building Facades (North Bunker, Security Annex, Warehouse, Aux Research & Checkpoint 04)
+  buildExteriorArchitecture({
+    scene,
+    texLoader,
+    staticSolidMeshes,
+    lights,
+    trimMat,
+    propSteelMat,
+    redAccentMat,
+    hazardNosingMat,
+    conduitMat: ctx.conduitMat,
+    extCladdingMat,
+    concreteBarrierMat,
+    makeSignTexture,
+    loadTileTexture,
+  });
 
   // Abandoned Military Transport Trucks
   addMilitaryTruck('truck_west', -16.5, 22.0, 'NS', false);
@@ -734,22 +815,21 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
   addCatwalkGuardrail('rail_annex_e_s', -35.68, 12.05, -35.68, 14.5, 1.65);
   addCatwalkGuardrail('rail_annex_s_e', -37.35, 14.42, -35.6, 14.42, 1.65);
 
-  // Surveillance, Armory & Guard Room Props
+  // Surveillance, Armory & Guard Room Props (Phase 3: central floor kept open; reception counter & racks in interiorDesign.ts)
   addWorkstation('annex_cctv_console', -40.2, 1.65, 10.2, Math.PI / 2, screenBlueMat, true);
-  addWorkstation('annex_access_desk', -31.0, 0, 19.0, Math.PI, screenGreenMat, true);
   addLockerBank('annex_armory_se1', -25.1, 0, 26.2, -Math.PI / 2, 2.2, 2.15, true);
   addLockerBank('annex_armory_sw1', -41.1, 0, 26.2, Math.PI / 2, 2.0, 2.15, true);
-  addShelvingRack('annex_armory_rack_ne', -25.0, 12.2, -Math.PI / 2, 2.4, 2.2, true);
-  addMessTable('annex_guard_table', -36.8, 22.0, Math.PI / 2, true);
-  addElectricalCabinet('annex_sec_cab_n', -26.2, 7.9, 0, true);
-  addFloorMarking(-31.0, 19.0, 4.4, 3.6, 0x6cb8ff, 0.28);
+  addShelvingRack('annex_armory_rack_se', -25.1, 22.4, -Math.PI / 2, 2.4, 2.2, true);
+  addMessTable('annex_guard_table', -38.8, 22.8, Math.PI / 2, true);
+  addElectricalCabinet('annex_sec_cab_n', -25.0, 7.9, 0, true);
+  addFloorMarking(-33.0, 19.0, 5.2, 4.4, 0x6cb8ff, 0.24);
   addWallSign(-24.3, 3.0, 12.0, -Math.PI / 2, 'SECURITY ANNEX', 'SURVEILLANCE & ARMORY', '#6cb8ff');
 
   addWallBuy('wb_valkyrie', 'valkyrie_sniper', 2000, -28.0, 30.65, Math.PI, 'security_annex');
   ordnanceLocations.push({ x: -39.5, z: 27.5, facing: Math.PI / 2, zone: 'security_annex' });
 
-  addCeilingLight(-33.0, 14.0, 8.0, 22, 0xd63c28, 0x9acaff, 0.28, 19.0, 5.0);
-  addCeilingLight(-33.0, 24.5, 8.0, 22, 0xd63c28, 0x9acaff, 0.26, 19.0, 5.0);
+  addCeilingLight(-33.0, 14.0, 8.0, 22, 0xd63c28, 0xc8d8e6, 0.28, 19.0, 5.0);
+  addCeilingLight(-33.0, 24.5, 8.0, 22, 0xd63c28, 0xffcb7e, 0.26, 19.0, 5.0);
 
   // ============================================================
   // SECTOR 14: INDUSTRIAL WAREHOUSE (x: 24..44, z: -13..35)
@@ -843,11 +923,11 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
     scene.add(topBar);
   }
 
-  // Central Containment Pods, Lab Equipment Desk, Medical Gurney & Bio-Containment Floor Markings
+  // Central Containment Pods, Lab Equipment Desk, Medical Gurney & Bio-Containment Floor Markings (Phase 3 perimeter organization)
   addContainmentTube(-1.8, 52.5, 'aux_containment_pod_w');
   addContainmentTube(1.8, 52.5, 'aux_containment_pod_e');
-  addWorkstation('aux_lab_console_w', -14.8, 0, 49.0, Math.PI / 2, screenBlueMat, true);
-  addLabEquipmentDesk('aux_lab_desk_sw', -14.0, 55.4, Math.PI / 2, true);
+  addWorkstation('aux_lab_console_w', -17.1, 0, 48.2, Math.PI / 2, screenBlueMat, true);
+  addLabEquipmentDesk('aux_lab_desk_sw', -14.8, 45.8, 0, true);
   addMedicalGurney('aux_gurney_ne', 14.5, 48.2, 0, true);
   addFloorMarking(0, 52.5, 8.6, 5.2, 0x6beeff, 0.34);
   addLockerBank('aux_records_sw', -6.8, 0, 60.2, Math.PI, 2.2, 2.1, true);

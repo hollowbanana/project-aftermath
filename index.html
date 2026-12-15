@@ -152,25 +152,77 @@
       display: none;
       flex-direction: column;
       gap: 2px;
-      background: rgba(11, 13, 18, 0.84);
-      border: 1px solid rgba(192, 92, 255, 0.45);
-      border-left: 3px solid #c05cff;
-      padding: 5px 10px;
-      max-width: 280px;
+      background: rgba(8, 16, 13, 0.88);
+      border: 1px solid rgba(60, 232, 130, 0.42);
+      border-left: 3px solid #3ce882;
+      padding: 6px 10px;
+      max-width: 290px;
     }
     #hud-quest-tracker.visible { display: flex; }
     #hud-quest-title {
       font-size: 10px;
       font-weight: 700;
       letter-spacing: 0.14em;
-      color: #d980ff;
+      color: #5ef29a;
       text-transform: uppercase;
     }
     #hud-quest-step {
       font-family: 'SpaceMono', monospace;
       font-size: 11px;
       color: var(--text-main);
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
+    }
+    #echo-terminal-log {
+      position: absolute;
+      top: 76px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      width: min(500px, 86vw);
+      background: rgba(6, 16, 12, 0.92);
+      border: 1px solid rgba(66, 232, 128, 0.55);
+      border-left: 3px solid #42e880;
+      padding: 10px 14px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), inset 0 0 18px rgba(60, 232, 130, 0.08);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      z-index: 18;
+    }
+    #echo-terminal-log.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    #echo-terminal-log.complete {
+      border-color: rgba(78, 242, 200, 0.72);
+      border-left-color: #4ef2c8;
+      background: rgba(6, 18, 18, 0.94);
+    }
+    #echo-terminal-head {
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #4ef29a;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+    #echo-terminal-log.complete #echo-terminal-head {
+      color: #4ef2c8;
+    }
+    #echo-terminal-body {
+      font-family: 'SpaceMono', monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #dcf7e6;
+      letter-spacing: 0.02em;
+    }
+    #echo-terminal-meta {
+      margin-top: 5px;
+      font-family: 'SpaceMono', monospace;
+      font-size: 10px;
+      letter-spacing: 0.10em;
+      color: #f2c14e;
+      text-transform: uppercase;
     }
     #hud-weapon-name.prototype {
       color: #ffd84d;
@@ -1073,6 +1125,40 @@
       border: 1px solid var(--border-steel);
       padding: 10px 12px;
     }
+    .sb-echo-row {
+      margin-top: 12px;
+      padding: 9px 12px;
+      background: rgba(10, 18, 16, 0.90);
+      border: 1px solid rgba(66, 232, 128, 0.28);
+      border-left: 3px solid #3c5448;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      letter-spacing: 0.10em;
+    }
+    .sb-echo-row.active {
+      border-left-color: #f2c14e;
+    }
+    .sb-echo-row.completed {
+      border-color: rgba(78, 242, 200, 0.55);
+      border-left-color: #4ef2c8;
+      box-shadow: inset 0 0 14px rgba(78, 242, 200, 0.10);
+    }
+    .sb-echo-row .k {
+      color: #8ea69a;
+    }
+    .sb-echo-row .v {
+      font-weight: 700;
+      color: #7d8f88;
+    }
+    .sb-echo-row.active .v {
+      color: #f2c14e;
+    }
+    .sb-echo-row.completed .v {
+      color: #4ef2c8;
+    }
     .sb-cell .k {
       font-size: 10px;
       letter-spacing: 0.14em;
@@ -1777,6 +1863,171 @@
     .dev-preset-btn strong { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #ffd57a; }
     .dev-preset-btn span { font-size: 11px; color: var(--text-dim); line-height: 1.3; }
     .dev-empty { font-family: 'SpaceMono', monospace; font-size: 11px; color: var(--text-dim); padding: 8px 4px; }
+
+    /* Dedicated Boss Encounter HUD (hidden during ordinary rounds) */
+    #boss-hud {
+      display: none;
+      position: absolute;
+      top: 78px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(640px, calc(100vw - 48px));
+      background: linear-gradient(180deg, rgba(14, 17, 23, 0.94), rgba(9, 11, 16, 0.90));
+      border: 1px solid rgba(217, 56, 41, 0.55);
+      border-top: 3px solid var(--accent-red);
+      padding: 10px 16px 11px;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.72), 0 0 18px rgba(217, 56, 41, 0.18);
+      z-index: 14;
+      pointer-events: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    #boss-hud.visible { display: block; }
+    #boss-hud.damage-flash {
+      border-color: #ff9c5c;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.75), 0 0 26px rgba(255, 130, 64, 0.48);
+    }
+    #boss-hud.phase-flash {
+      border-color: #38d6f0;
+      box-shadow: 0 10px 34px rgba(0, 0, 0, 0.78), 0 0 30px rgba(56, 214, 240, 0.52);
+    }
+    .boss-hud-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 6px;
+      flex-wrap: wrap;
+    }
+    .boss-hud-identity {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+    }
+    #boss-hud-name {
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #f3f6fa;
+      text-transform: uppercase;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+    }
+    #boss-hud-phase {
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #ffd066;
+      background: rgba(230, 168, 50, 0.16);
+      border: 1px solid rgba(230, 168, 50, 0.45);
+      padding: 2px 7px;
+      text-transform: uppercase;
+    }
+    #boss-hud-hp-text {
+      font-family: 'SpaceMono', monospace;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #d7e2ec;
+    }
+    .boss-hp-track {
+      position: relative;
+      width: 100%;
+      height: 14px;
+      background: rgba(5, 7, 11, 0.92);
+      border: 1px solid rgba(154, 168, 178, 0.35);
+      overflow: hidden;
+    }
+    #boss-hp-trail {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 100%;
+      background: linear-gradient(90deg, rgba(255, 200, 110, 0.75), rgba(255, 240, 200, 0.85));
+      transition: width 0.28s ease-out;
+    }
+    #boss-hp-fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 100%;
+      background: linear-gradient(90deg, #a61c14, #e63946 65%, #ff6b4a);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      transition: width 0.10s linear;
+    }
+    #boss-hud.damage-flash #boss-hp-fill {
+      filter: brightness(1.38);
+    }
+    .boss-hud-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 5px;
+      min-height: 15px;
+    }
+    #boss-hud-sub {
+      font-family: 'SpaceMono', monospace;
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: var(--text-dim);
+      text-transform: uppercase;
+    }
+    #boss-hud-alert {
+      font-family: 'SpaceMono', monospace;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #ff9c5c;
+      text-transform: uppercase;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    #boss-hud-alert.visible { opacity: 1; }
+
+    #boss-result-banner {
+      position: absolute;
+      top: 162px;
+      left: 50%;
+      transform: translateX(-50%) scale(0.95);
+      opacity: 0;
+      pointer-events: none;
+      background: rgba(10, 13, 18, 0.94);
+      border: 1px solid rgba(230, 168, 50, 0.65);
+      border-left: 4px solid var(--accent-amber);
+      padding: 12px 26px;
+      text-align: center;
+      z-index: 15;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.78);
+    }
+    #boss-result-banner.show {
+      opacity: 1;
+      transform: translateX(-50%) scale(1);
+    }
+    #boss-result-banner.victory {
+      border-color: rgba(69, 209, 120, 0.7);
+      border-left-color: #45d178;
+    }
+    #boss-result-banner.defeat {
+      border-color: rgba(217, 56, 41, 0.75);
+      border-left-color: #e63946;
+    }
+    #boss-result-title {
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: #f3f6fa;
+      text-transform: uppercase;
+    }
+    #boss-result-sub {
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: #b4c2ce;
+      margin-top: 3px;
+      text-transform: uppercase;
+    }
   </style>
 </head>
 <body>
@@ -1812,6 +2063,30 @@
 
     <div id="dev-active-badge">DEVELOPER SANDBOX ACTIVE • PRESS F9 FOR PANEL</div>
 
+    <!-- Dedicated Boss Encounter HUD (only visible during active boss encounters) -->
+    <div id="boss-hud">
+      <div class="boss-hud-top">
+        <div class="boss-hud-identity">
+          <span id="boss-hud-name">TRAINING TITAN</span>
+          <span id="boss-hud-phase">PHASE 1 / 3</span>
+        </div>
+        <span id="boss-hud-hp-text">5000 / 5000</span>
+      </div>
+      <div class="boss-hp-track">
+        <div id="boss-hp-trail"></div>
+        <div id="boss-hp-fill"></div>
+      </div>
+      <div class="boss-hud-meta">
+        <span id="boss-hud-sub">TEST ENCOUNTER TARGET</span>
+        <span id="boss-hud-alert">INCOMING ATTACK</span>
+      </div>
+    </div>
+
+    <div id="boss-result-banner">
+      <div id="boss-result-title">ENCOUNTER CLEARED</div>
+      <div id="boss-result-sub">REWARDS REGISTERED</div>
+    </div>
+
     <div id="pointer-hint">CLICK VIEWPORT TO LOCK AIM</div>
 
     <div id="round-banner">
@@ -1842,6 +2117,11 @@
     </div>
 
     <div id="status-toast"></div>
+    <div id="echo-terminal-log">
+      <div id="echo-terminal-head">RESEARCH TERMINAL // SIGNAL DETECTED</div>
+      <div id="echo-terminal-body"></div>
+      <div id="echo-terminal-meta"></div>
+    </div>
     <div id="interact-prompt"></div>
     <div id="powerup-bar"></div>
 
@@ -1915,6 +2195,10 @@
         <div class="sb-cell"><div class="k">GRENADE KILLS</div><div class="v" id="sb-grenade-kills">0</div></div>
         <div class="sb-cell"><div class="k">DEFIB CHARGES</div><div class="v" id="sb-revives">0</div></div>
         <div class="sb-cell"><div class="k">TIME SURVIVED</div><div class="v" id="sb-time">00:00</div></div>
+      </div>
+      <div class="sb-echo-row" id="sb-echo-row">
+        <span class="k">PROJECT ECHO</span>
+        <span class="v" id="sb-echo-status">NOT DISCOVERED</span>
       </div>
     </div>
   </div>
@@ -2042,6 +2326,29 @@
               <label for="opt-invert-y">Invert Mouse Y</label>
               <div class="setting-ctrl">
                 <button id="opt-invert-y" class="kb-btn">OFF</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-section-title">AUDIO &amp; ATMOSPHERE</div>
+          <div class="slider-grid">
+            <div class="setting-row">
+              <label for="opt-master-vol">Master Volume</label>
+              <div class="setting-ctrl">
+                <input id="opt-master-vol" type="range" min="0" max="1" step="0.05" value="1.0">
+                <span class="setting-val" id="val-master-vol">100%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-ambient-vol">Ambient Bunker Mix</label>
+              <div class="setting-ctrl">
+                <input id="opt-ambient-vol" type="range" min="0" max="1" step="0.05" value="0.75">
+                <span class="setting-val" id="val-ambient-vol">75%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mute-audio">Mute All Audio</label>
+              <div class="setting-ctrl">
+                <button id="opt-mute-audio" class="kb-btn">OFF</button>
               </div>
             </div>
           </div>

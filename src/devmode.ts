@@ -8,6 +8,8 @@ import {
   LastShotTelemetry,
   MeleeWeaponId,
   PowerUpType,
+  ProjectEchoClueId,
+  ProjectEchoRuntimeState,
   PrototypeTuningConfig,
   SpecialGrenadeId,
   StimId,
@@ -25,8 +27,21 @@ import {
   MapDebugVisFlags,
   MapValidationReport,
 } from './mapDebug';
+import {
+  BalanceConfigPatch,
+  BalanceEnemyKey,
+  EnemyBalanceConfig,
+  EnemyMultiplierConfig,
+  RoundPlanSummary,
+} from './balance';
+import {
+  ExposureConfig,
+  LIGHTING_TRANSITION_TEST_POINTS,
+  LightingDebugVisFlags,
+  LightingTelemetry,
+} from './lighting';
 
-export type DevTabId = 'weapons' | 'zombies' | 'rounds' | 'player' | 'map' | 'mapdebug' | 'quests' | 'graphics' | 'diagnostics' | 'presets' | string;
+export type DevTabId = 'weapons' | 'zombies' | 'balancing' | 'rounds' | 'player' | 'map' | 'mapdebug' | 'quests' | 'graphics' | 'diagnostics' | 'presets' | string;
 
 export type DevWeaponFilter =
   | 'all'
@@ -39,7 +54,7 @@ export type DevWeaponFilter =
   | 'prototype'
   | 'overclocked';
 
-export type DevEnemyType = 'standard' | 'sprinter' | 'crawler' | 'ember_hound' | 'heavy_subject' | 'stalker';
+export type DevEnemyType = 'standard' | 'sprinter' | 'crawler' | 'ember_hound' | 'armored_unit' | 'agile_subject';
 
 export type DevSpawnLocation =
   | 'front'
@@ -137,7 +152,9 @@ export interface DevBridge {
   setPrototypeTuning(partial: Partial<PrototypeTuningConfig>): void;
 
   // Zombies
-  spawnDevEnemies(type: DevEnemyType, count: number, location: DevSpawnLocation, customHp?: number): number;
+  spawnDevEnemies(type: DevEnemyType, count: number, location: DevSpawnLocation, customHp?: number, customArmor?: number): number;
+  breakAllEnemyArmor(): number;
+  getSpecialEnemySummary(): { armoredUnits: number; intactArmor: number; brokenArmor: number; agileSubjects: number };
   isAiPaused(): boolean;
   setAiPaused(paused: boolean): void;
   clearAllEnemies(): void;
@@ -238,6 +255,11 @@ export interface DevBridge {
   triggerQuestEncounter(questId: string): void;
   completeQuest(questId: string): void;
   resetQuest(questId: string): void;
+  getProjectEchoState(): ProjectEchoRuntimeState;
+  startProjectEcho(): void;
+  completeProjectEchoClue(clueId: ProjectEchoClueId): void;
+  resetProjectEcho(): void;
+  completeProjectEcho(): void;
 
   // Developer Movement Modes (Flight & Noclip — Dev Mode Only)
   getDevMovementState(): { flightMode: boolean; noclipMode: boolean; flightSpeed: number; noclipSpeed: number };
@@ -291,6 +313,72 @@ export interface DevBridge {
     activeParticles: number;
     pixelRatio: number;
     postFxActive: boolean;
+  };
+
+  // Phase 4.1 Global Lighting & Environmental Transitions (Dev Mode)
+  getLightingTelemetry(): LightingTelemetry | null;
+  getExposureConfig(): ExposureConfig | null;
+  setExposureConfig(partial: Partial<ExposureConfig>): ExposureConfig | null;
+  resetExposureDefaults(): ExposureConfig | null;
+  getLightingVisFlags(): LightingDebugVisFlags;
+  setLightingVisFlag(key: keyof LightingDebugVisFlags, enabled: boolean): void;
+  teleportToLightingTransition(transitionId: string): void;
+
+  // Boss Encounter Framework (Developer-Only Test Controls)
+  getBossState(): {
+    status: string;
+    active: boolean;
+    hudVisible: boolean;
+    bossId: string | null;
+    name: string | null;
+    health: number;
+    maxHealth: number;
+    healthRatio: number;
+    phaseIndex: number;
+    phaseCount: number;
+    phaseName: string | null;
+    isTransitioning: boolean;
+    attackState: string;
+    activeAttackId: string | null;
+    attackCooldowns: Record<string, number>;
+    damageResistance: number;
+    totalDamageDealt: number;
+    weakSpotHits: number;
+    rewardsGranted: string[];
+    position: { x: number; y: number; z: number } | null;
+    trainingDummy: boolean;
+    elapsedTime: number;
+    aiPaused: boolean;
+  };
+  startBossTestEncounter(trainingDummy: boolean, maxHealth?: number): boolean;
+  endBossEncounter(reason?: 'aborted' | 'defeat'): void;
+  resetBossEncounter(): void;
+  setBossHealth(hp: number): boolean;
+  setBossDamageResistance(resistance: number): boolean;
+  setBossPhase(phaseIndex: number): boolean;
+  triggerBossAttack(attackId: string): boolean;
+  resetBossCooldowns(): void;
+  applyBossTestDamage(amount: number, weakSpotId?: string): { hit: boolean; appliedDamage: number; weakSpotHit: boolean; killed: boolean };
+  defeatBossNow(): boolean;
+  setBossAiPaused(paused: boolean): void;
+  setBossWeakSpotHighlight(enabled: boolean): void;
+
+  // Enemy Balancing & Round Simulation (Developer Mode)
+  getBalanceConfig(): EnemyBalanceConfig;
+  setBalanceConfig(partial: BalanceConfigPatch, applyToActive?: boolean): EnemyBalanceConfig;
+  resetBalanceConfig(): EnemyBalanceConfig;
+  getRoundPlanSummary(round: number, isSpecial?: boolean): RoundPlanSummary;
+  simulateRound(round: number, forceSpecial?: boolean): RoundPlanSummary;
+  runAiNavigationCheck(): {
+    totalAlive: number;
+    stuckCount: number;
+    invalidGeometryCount: number;
+    crawlersCount: number;
+    houndsCount: number;
+    sprintersCount: number;
+    armoredCount: number;
+    agileCount: number;
+    notes: string[];
   };
 
   // Presets
@@ -350,7 +438,8 @@ export class DevModeController {
   private zombieCount = 5;
   private zombieLocation: DevSpawnLocation = 'front';
   private zombieCustomHp = '';
-  private lastSpawnConfig: { type: DevEnemyType; count: number; location: DevSpawnLocation; customHp?: number } | null = null;
+  private zombieCustomArmor = '';
+  private lastSpawnConfig: { type: DevEnemyType; count: number; location: DevSpawnLocation; customHp?: number; customArmor?: number } | null = null;
 
   // Persistent Horde preset count
   private presetHordeCount = 15;
@@ -441,6 +530,8 @@ export class DevModeController {
         this.refreshLiveGraphicsMetrics();
       } else if (this.activeTab === 'weapons') {
         this.refreshWeaponQuickSummary();
+      } else if (this.activeTab === 'boss') {
+        this.refreshLiveBossTelemetry();
       }
     }
   }
@@ -495,6 +586,8 @@ export class DevModeController {
     const coreTabs: Array<{ id: DevTabId; label: string }> = [
       { id: 'weapons', label: 'WEAPONS' },
       { id: 'zombies', label: 'ZOMBIES' },
+      { id: 'balancing', label: 'BALANCING' },
+      { id: 'boss', label: 'BOSS FRAMEWORK' },
       { id: 'rounds', label: 'ROUNDS' },
       { id: 'player', label: 'PLAYER' },
       { id: 'map', label: 'MAP & TRAPS' },
@@ -527,6 +620,12 @@ export class DevModeController {
         break;
       case 'zombies':
         this.renderZombiesTab();
+        break;
+      case 'balancing':
+        this.renderBalancingTab();
+        break;
+      case 'boss':
+        this.renderBossTab();
         break;
       case 'rounds':
         this.renderRoundsTab();
@@ -776,6 +875,8 @@ export class DevModeController {
   private renderZombiesTab(): void {
     const aiPaused = this.bridge.isAiPaused();
     const alive = this.bridge.getAliveEnemyCount();
+    const special = this.bridge.getSpecialEnemySummary();
+    const visFlags = this.bridge.getDebugVisFlags();
     const wrap = document.createElement('div');
     wrap.className = 'dev-section-stack';
 
@@ -790,8 +891,8 @@ export class DevModeController {
             <option value="sprinter" ${this.zombieType === 'sprinter' ? 'selected' : ''}>Sprinter</option>
             <option value="crawler" ${this.zombieType === 'crawler' ? 'selected' : ''}>Crawler</option>
             <option value="ember_hound" ${this.zombieType === 'ember_hound' ? 'selected' : ''}>Ember Hound</option>
-            <option value="heavy_subject" ${this.zombieType === 'heavy_subject' ? 'selected' : ''}>Heavy Containment Subject</option>
-            <option value="stalker" ${this.zombieType === 'stalker' ? 'selected' : ''}>Experimental Stalker</option>
+            <option value="armored_unit" ${this.zombieType === 'armored_unit' ? 'selected' : ''}>Armored Containment Unit</option>
+            <option value="agile_subject" ${this.zombieType === 'agile_subject' ? 'selected' : ''}>Agile Test Subject</option>
           </select>
         </label>
         <label class="dev-inline-field">LOCATION
@@ -819,6 +920,7 @@ export class DevModeController {
         </label>
         <label class="dev-inline-field">COUNT <input type="number" id="dz-count" min="1" max="30" value="${this.zombieCount}"></label>
         <label class="dev-inline-field">CUSTOM HP (OPTIONAL) <input type="number" id="dz-hp" min="1" max="99999" placeholder="Round Default" value="${this.zombieCustomHp}"></label>
+        <label class="dev-inline-field">CUSTOM ARMOR (ARMORED UNIT) <input type="number" id="dz-armor" min="0" max="99999" placeholder="Round Default" value="${this.zombieCustomArmor}"></label>
       </div>
       <div class="dev-row-wrap" style="margin-top:10px;">
         <button class="dev-btn accent" id="dz-spawn">SPAWN SELECTED</button>
@@ -827,9 +929,18 @@ export class DevModeController {
         <button class="dev-btn" id="dz-spawn-15">+15 HORDE</button>
       </div>
       <div class="dev-row-wrap" style="margin-top:8px;">
+        <button class="dev-btn" id="dz-quick-armored">+1 ARMORED UNIT</button>
+        <button class="dev-btn" id="dz-quick-agile">+1 AGILE SUBJECT</button>
+        <button class="dev-btn" id="dz-break-armor">BREAK ALL ARMOR (${special.intactArmor} INTACT)</button>
+        <button class="dev-btn ${visFlags.hitboxes ? 'on' : ''}" id="dz-hitboxes">${visFlags.hitboxes ? 'HITBOXES: ON (RED=HEAD / CYAN=CORE)' : 'SHOW HITBOXES (ARMOR &amp; WEAK POINTS)'}</button>
+      </div>
+      <div class="dev-row-wrap" style="margin-top:8px;">
         <button class="dev-btn ${aiPaused ? 'on' : ''}" id="dz-ai-toggle">${aiPaused ? 'RESUME ZOMBIE AI' : 'PAUSE ZOMBIE AI'}</button>
         <button class="dev-btn" id="dz-reset-last">RESET SPAWNED ENEMIES</button>
         <button class="dev-btn danger" id="dz-clear-all">CLEAR ALL ENEMIES</button>
+      </div>
+      <div style="margin-top:8px;font-size:11px;color:#9ab0c4;">
+        ACTIVE SPECIALS — ARMORED UNITS: <strong>${special.armoredUnits}</strong> (Intact: ${special.intactArmor} / Broken: ${special.brokenArmor}) &nbsp;|&nbsp; AGILE TEST SUBJECTS: <strong>${special.agileSubjects}</strong>
       </div>
     `;
     wrap.appendChild(card);
@@ -840,16 +951,23 @@ export class DevModeController {
       this.zombieLocation = (document.getElementById('dz-loc') as HTMLSelectElement).value as DevSpawnLocation;
       this.zombieCount = Math.max(1, Math.min(30, parseInt((document.getElementById('dz-count') as HTMLInputElement).value, 10) || 1));
       this.zombieCustomHp = (document.getElementById('dz-hp') as HTMLInputElement).value.trim();
+      this.zombieCustomArmor = (document.getElementById('dz-armor') as HTMLInputElement).value.trim();
       const hpNum = this.zombieCustomHp ? Math.max(1, parseInt(this.zombieCustomHp, 10) || 0) : undefined;
-      return { type: this.zombieType, count: this.zombieCount, location: this.zombieLocation, customHp: hpNum };
+      const armorNum = this.zombieCustomArmor !== '' ? Math.max(0, parseInt(this.zombieCustomArmor, 10) || 0) : undefined;
+      return { type: this.zombieType, count: this.zombieCount, location: this.zombieLocation, customHp: hpNum, customArmor: armorNum };
     };
 
-    const doSpawn = (countOverride?: number) => {
+    const doSpawn = (countOverride?: number, typeOverride?: DevEnemyType) => {
       const cfg = readForm();
+      const type = typeOverride ?? cfg.type;
       const count = countOverride ?? cfg.count;
-      this.lastSpawnConfig = { ...cfg, count };
-      const spawned = this.bridge.spawnDevEnemies(cfg.type, count, cfg.location, cfg.customHp);
-      this.log('info', 'ZOMBIES', `Spawned ${spawned}x ${cfg.type} at ${cfg.location}${cfg.customHp ? ` (HP=${cfg.customHp})` : ''}`);
+      this.lastSpawnConfig = { ...cfg, type, count };
+      const spawned = this.bridge.spawnDevEnemies(type, count, cfg.location, cfg.customHp, cfg.customArmor);
+      this.log(
+        'info',
+        'ZOMBIES',
+        `Spawned ${spawned}x ${type} at ${cfg.location}${cfg.customHp ? ` (HP=${cfg.customHp})` : ''}${cfg.customArmor !== undefined ? ` (ARMOR=${cfg.customArmor})` : ''}`
+      );
       this.renderActiveTab();
     };
 
@@ -857,6 +975,17 @@ export class DevModeController {
     document.getElementById('dz-spawn-1')?.addEventListener('click', () => doSpawn(1));
     document.getElementById('dz-spawn-5')?.addEventListener('click', () => doSpawn(5));
     document.getElementById('dz-spawn-15')?.addEventListener('click', () => doSpawn(15));
+    document.getElementById('dz-quick-armored')?.addEventListener('click', () => doSpawn(1, 'armored_unit'));
+    document.getElementById('dz-quick-agile')?.addEventListener('click', () => doSpawn(1, 'agile_subject'));
+    document.getElementById('dz-break-armor')?.addEventListener('click', () => {
+      const broken = this.bridge.breakAllEnemyArmor();
+      this.log('info', 'ZOMBIES', `Shattered containment armor on ${broken} Armored Containment Unit(s).`);
+      this.renderActiveTab();
+    });
+    document.getElementById('dz-hitboxes')?.addEventListener('click', () => {
+      this.bridge.setDebugVisFlag('hitboxes', !this.bridge.getDebugVisFlags().hitboxes);
+      this.renderActiveTab();
+    });
     document.getElementById('dz-ai-toggle')?.addEventListener('click', () => {
       this.bridge.setAiPaused(!this.bridge.isAiPaused());
       this.renderActiveTab();
@@ -868,7 +997,8 @@ export class DevModeController {
           this.lastSpawnConfig.type,
           this.lastSpawnConfig.count,
           this.lastSpawnConfig.location,
-          this.lastSpawnConfig.customHp
+          this.lastSpawnConfig.customHp,
+          this.lastSpawnConfig.customArmor
         );
       }
       this.renderActiveTab();
@@ -1611,88 +1741,94 @@ export class DevModeController {
   // TAB 6: DEDICATED QUEST TESTING (EASY / MEDIUM)
   // =========================================================================
   private renderQuestsTab(): void {
-    const quests = this.bridge.getQuests();
+    const echo = this.bridge.getProjectEchoState();
     const wrap = document.createElement('div');
     wrap.className = 'dev-section-stack';
 
-    for (const q of quests) {
-      const card = document.createElement('div');
-      card.className = 'dev-card';
-      const diffBadge = q.difficulty.toUpperCase();
-      card.innerHTML = `
-        <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
-          <div>
-            <div class="dev-card-title" style="margin:0;">[${diffBadge}] ${q.title} — ${q.stepIndex}/${q.totalSteps}</div>
-            <div class="dq-status">Reward: ${WEAPON_DEFS[q.rewardWeaponId].name} • ${q.statusLabel}</div>
-          </div>
-          <div class="dev-row-wrap">
-            <button class="dev-btn sm accent" data-q-adv="${q.id}">ADVANCE STAGE</button>
-            <button class="dev-btn sm" data-q-enc="${q.id}">TEST ENCOUNTER</button>
-            <button class="dev-btn sm" data-q-comp="${q.id}">COMPLETE ALL</button>
-            <button class="dev-btn sm danger" data-q-reset="${q.id}">RESET</button>
-          </div>
+    const statusText = echo.completed
+      ? 'COMPLETED (+500 PTS AWARDED)'
+      : echo.started
+        ? echo.cluesFoundCount >= echo.totalClues
+          ? `READY TO COMPLETE (${echo.cluesFoundCount}/${echo.totalClues}) — RETURN TO TERMINAL`
+          : `ACTIVE — CLUES ${echo.cluesFoundCount}/${echo.totalClues}`
+        : 'INACTIVE (NOT STARTED)';
+    const statusColor = echo.completed ? '#4ef2c8' : echo.started ? '#f4a236' : '#8899aa';
+
+    const echoCard = document.createElement('div');
+    echoCard.className = 'dev-card';
+    echoCard.innerHTML = `
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div class="dev-card-title" style="margin:0;">[EASY] PROJECT ECHO — ${echo.cluesFoundCount}/${echo.totalClues} CLUES</div>
+          <div class="dq-status" style="color:${statusColor};">Status: ${statusText} • Reward: +500 PTS &amp; Match Record</div>
         </div>
-        <div class="dev-section-stack" style="gap:4px;">
-          ${q.stages
-            .map(
-              (st, idx) => `
-            <div class="dev-quest-row" style="padding:5px 8px;">
-              <div>
-                <div class="dq-title" style="font-size:12px;">${idx + 1}. ${st.label} <span style="opacity:0.7;">[${st.zone.toUpperCase()}]</span></div>
-                <div class="dq-status" style="font-size:11px;color:${st.status === 'done' ? '#45d178' : st.status === 'active' ? '#f4a236' : '#8899aa'};">${st.status.toUpperCase()}</div>
-              </div>
-              <div class="dev-row-wrap">
-                <button class="dev-btn sm" data-tp-x="${st.teleportPos.x}" data-tp-z="${st.teleportPos.z}" data-tp-yaw="${st.teleportPos.yaw ?? 0}">TP</button>
-                <button class="dev-btn sm accent" data-q-stage="${q.id}::${st.id}">TRIGGER</button>
-              </div>
+        <div class="dev-row-wrap">
+          <button class="dev-btn sm accent" id="dev-echo-start">START PROJECT ECHO</button>
+          <button class="dev-btn sm" id="dev-echo-tp-term">TP TERMINAL</button>
+          <button class="dev-btn sm" id="dev-echo-complete">COMPLETE QUEST</button>
+          <button class="dev-btn sm danger" id="dev-echo-reset">RESET QUEST</button>
+        </div>
+      </div>
+      <div class="dev-section-stack" style="gap:4px;">
+        ${echo.clues
+          .map(
+            (clue, idx) => `
+          <div class="dev-quest-row" style="padding:5px 8px;">
+            <div>
+              <div class="dq-title" style="font-size:12px;">${idx + 1}. ${clue.label} <span style="opacity:0.7;">[${clue.zone.toUpperCase()}]</span></div>
+              <div class="dq-status" style="font-size:11px;color:${clue.found ? '#45d178' : '#f4a236'};">${clue.found ? 'DISCOVERED' : 'PENDING'}</div>
             </div>
-          `
-            )
-            .join('')}
-        </div>
-      `;
-      wrap.appendChild(card);
-    }
+            <div class="dev-row-wrap">
+              <button class="dev-btn sm" data-tp-x="${clue.x}" data-tp-z="${clue.z}" data-tp-yaw="${clue.yaw}">TP</button>
+              <button class="dev-btn sm accent" data-echo-clue="${clue.id}" ${clue.found ? 'disabled' : ''}>${clue.found ? 'DONE' : 'COMPLETE CLUE'}</button>
+            </div>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+    wrap.appendChild(echoCard);
+
+    const medCard = document.createElement('div');
+    medCard.className = 'dev-card';
+    medCard.innerHTML = `
+      <div class="dev-card-title" style="margin-bottom:4px;">[MEDIUM] OPTIONAL EASTER EGG — NOT IMPLEMENTED YET</div>
+      <div class="dq-status">Intentionally disabled/reserved for a later update. Only PROJECT ECHO (Easy Easter Egg) is active in this build.</div>
+    `;
+    wrap.appendChild(medCard);
 
     const futureCard = document.createElement('div');
     futureCard.className = 'dev-card';
     futureCard.innerHTML = `
       <div class="dev-card-title" style="margin-bottom:4px;">[HARD] MAIN STORY EASTER EGG — RESERVED</div>
-      <div class="dq-status">Reserved for a future development stage. Only Easy and Medium Easter Eggs are active in this build.</div>
+      <div class="dq-status">Intentionally unrevealed and reserved for a future development stage.</div>
     `;
     wrap.appendChild(futureCard);
 
     this.bodyEl.appendChild(wrap);
 
-    wrap.querySelectorAll('[data-q-adv]').forEach((el) => {
-      el.addEventListener('click', () => {
-        this.bridge.advanceQuestStage((el as HTMLElement).dataset.qAdv!);
-        this.renderActiveTab();
-      });
+    wrap.querySelector('#dev-echo-start')?.addEventListener('click', () => {
+      this.bridge.startProjectEcho();
+      this.renderActiveTab();
     });
-    wrap.querySelectorAll('[data-q-enc]').forEach((el) => {
-      el.addEventListener('click', () => {
-        this.bridge.triggerQuestEncounter((el as HTMLElement).dataset.qEnc!);
-        this.bridge.closeDevPanel();
-      });
+    wrap.querySelector('#dev-echo-tp-term')?.addEventListener('click', () => {
+      const tp = echo.terminalPos;
+      this.bridge.teleportToCoords(tp.x, tp.z, tp.yaw);
     });
-    wrap.querySelectorAll('[data-q-comp]').forEach((el) => {
-      el.addEventListener('click', () => {
-        this.bridge.completeQuest((el as HTMLElement).dataset.qComp!);
-        this.renderActiveTab();
-      });
+    wrap.querySelector('#dev-echo-complete')?.addEventListener('click', () => {
+      this.bridge.completeProjectEcho();
+      this.renderActiveTab();
     });
-    wrap.querySelectorAll('[data-q-reset]').forEach((el) => {
-      el.addEventListener('click', () => {
-        this.bridge.resetQuest((el as HTMLElement).dataset.qReset!);
-        this.renderActiveTab();
-      });
+    wrap.querySelector('#dev-echo-reset')?.addEventListener('click', () => {
+      this.bridge.resetProjectEcho();
+      this.renderActiveTab();
     });
-    wrap.querySelectorAll('[data-q-stage]').forEach((el) => {
+    wrap.querySelectorAll('[data-echo-clue]').forEach((el) => {
       el.addEventListener('click', () => {
-        const [qid, sid] = ((el as HTMLElement).dataset.qStage || '').split('::');
-        if (qid && sid) {
-          this.bridge.completeQuestStage(qid, sid);
+        const cid = (el as HTMLElement).dataset.echoClue as ProjectEchoClueId;
+        if (cid) {
+          this.bridge.completeProjectEchoClue(cid);
           this.renderActiveTab();
         }
       });
@@ -1808,6 +1944,55 @@ export class DevModeController {
     `;
     wrap.appendChild(indCard);
 
+    // Phase 4.1: Global Lighting, Exposure Adaptation & Transition Testing Card
+    const expCfg = this.bridge.getExposureConfig();
+    const lightVis = this.bridge.getLightingVisFlags();
+    const pwrOn = this.bridge.isPowerOn();
+    const extTransitions = LIGHTING_TRANSITION_TEST_POINTS.filter((p) => p.category === 'interior_exterior');
+    const roomTransitions = LIGHTING_TRANSITION_TEST_POINTS.filter((p) => p.category === 'room_to_room');
+
+    const lightingCard = document.createElement('div');
+    lightingCard.className = 'dev-card';
+    lightingCard.innerHTML = `
+      <div class="dev-card-title">GLOBAL LIGHTING, EXPOSURE &amp; TRANSITION TESTING</div>
+      <div class="dev-diag-grid" id="dg-lighting-grid" style="margin-bottom:10px;"></div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;">
+        <button class="dev-btn ${pwrOn ? 'on' : ''}" id="dl-toggle-power">FACILITY POWER: ${pwrOn ? 'ON' : 'OFF'}</button>
+        <button class="dev-btn ${expCfg?.enabled ? 'on' : ''}" id="dl-toggle-autoexp">AUTO EXPOSURE: ${expCfg?.enabled ? 'ON' : 'OFF'}</button>
+        <button class="dev-btn ${lightVis.activeLights ? 'on' : ''}" id="dl-vis-lights">ACTIVE LIGHTS VIS: ${lightVis.activeLights ? 'ON' : 'OFF'}</button>
+        <button class="dev-btn ${lightVis.lightingBoundaries ? 'on' : ''}" id="dl-vis-bounds">LIGHTING BOUNDARIES: ${lightVis.lightingBoundaries ? 'ON' : 'OFF'}</button>
+        <button class="dev-btn" id="dl-reset-exp">RESET EXPOSURE</button>
+      </div>
+      ${
+        expCfg
+          ? `
+      <div class="dev-grid-2" style="margin-bottom:10px;">
+        <label class="dev-inline-field">ADAPTATION SPEED (<span id="dl-val-speed">${expCfg.adaptationSpeed.toFixed(2)}</span>)
+          <input type="range" id="dl-exp-speed" min="0.20" max="4.00" step="0.05" value="${expCfg.adaptationSpeed.toFixed(2)}">
+        </label>
+        <label class="dev-inline-field">MIN EXPOSURE (<span id="dl-val-min">${expCfg.minExposure.toFixed(2)}</span>)
+          <input type="range" id="dl-exp-min" min="0.70" max="1.20" step="0.02" value="${expCfg.minExposure.toFixed(2)}">
+        </label>
+        <label class="dev-inline-field">MAX EXPOSURE (<span id="dl-val-max">${expCfg.maxExposure.toFixed(2)}</span>)
+          <input type="range" id="dl-exp-max" min="1.20" max="1.80" step="0.02" value="${expCfg.maxExposure.toFixed(2)}">
+        </label>
+        <label class="dev-inline-field">MANUAL EXPOSURE (<span id="dl-val-manual">${expCfg.manualExposure.toFixed(2)}</span>)
+          <input type="range" id="dl-exp-manual" min="0.70" max="1.80" step="0.02" value="${expCfg.manualExposure.toFixed(2)}">
+        </label>
+      </div>`
+          : ''
+      }
+      <div class="dev-card-title" style="margin-top:4px;font-size:11px;">INTERIOR ↔ EXTERIOR TRANSITION TEST POINTS</div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;">
+        ${extTransitions.map((tp) => `<button class="dev-btn sm accent" data-dl-trans="${tp.id}">${tp.label}</button>`).join('')}
+      </div>
+      <div class="dev-card-title" style="margin-top:4px;font-size:11px;">ROOM-TO-ROOM DEPARTMENT TRANSITION TEST POINTS</div>
+      <div class="dev-row-wrap">
+        ${roomTransitions.map((tp) => `<button class="dev-btn sm" data-dl-trans="${tp.id}">${tp.label}</button>`).join('')}
+      </div>
+    `;
+    wrap.appendChild(lightingCard);
+
     // Stress tests & Integrity verification
     const stressCard = document.createElement('div');
     stressCard.className = 'dev-card';
@@ -1828,6 +2013,71 @@ export class DevModeController {
     wrap.appendChild(stressCard);
 
     this.bodyEl.appendChild(wrap);
+
+    // Bind Phase 4.1 Lighting events
+    document.getElementById('dl-toggle-power')?.addEventListener('click', () => {
+      const next = !this.bridge.isPowerOn();
+      this.bridge.setPower(next);
+      this.log('info', 'LIGHTING', `Facility Power toggled ${next ? 'ON' : 'OFF'}`);
+      this.renderActiveTab();
+    });
+    document.getElementById('dl-toggle-autoexp')?.addEventListener('click', () => {
+      const cur = this.bridge.getExposureConfig();
+      if (cur) {
+        this.bridge.setExposureConfig({ enabled: !cur.enabled });
+        this.log('info', 'LIGHTING', `Auto Exposure ${!cur.enabled ? 'ENABLED' : 'MANUAL OVERRIDE'}`);
+        this.renderActiveTab();
+      }
+    });
+    document.getElementById('dl-vis-lights')?.addEventListener('click', () => {
+      const cur = this.bridge.getLightingVisFlags();
+      this.bridge.setLightingVisFlag('activeLights', !cur.activeLights);
+      this.log('info', 'LIGHTING', `Active Light Sources visualizer ${!cur.activeLights ? 'ON' : 'OFF'}`);
+      this.renderActiveTab();
+    });
+    document.getElementById('dl-vis-bounds')?.addEventListener('click', () => {
+      const cur = this.bridge.getLightingVisFlags();
+      this.bridge.setLightingVisFlag('lightingBoundaries', !cur.lightingBoundaries);
+      this.log('info', 'LIGHTING', `Lighting Boundaries visualizer ${!cur.lightingBoundaries ? 'ON' : 'OFF'}`);
+      this.renderActiveTab();
+    });
+    document.getElementById('dl-reset-exp')?.addEventListener('click', () => {
+      this.bridge.resetExposureDefaults();
+      this.log('info', 'LIGHTING', 'Reset exposure adaptation to default parameters.');
+      this.renderActiveTab();
+    });
+    document.getElementById('dl-exp-speed')?.addEventListener('input', (ev) => {
+      const v = parseFloat((ev.target as HTMLInputElement).value);
+      this.bridge.setExposureConfig({ adaptationSpeed: v });
+      const lbl = document.getElementById('dl-val-speed');
+      if (lbl) lbl.textContent = v.toFixed(2);
+    });
+    document.getElementById('dl-exp-min')?.addEventListener('input', (ev) => {
+      const v = parseFloat((ev.target as HTMLInputElement).value);
+      this.bridge.setExposureConfig({ minExposure: v });
+      const lbl = document.getElementById('dl-val-min');
+      if (lbl) lbl.textContent = v.toFixed(2);
+    });
+    document.getElementById('dl-exp-max')?.addEventListener('input', (ev) => {
+      const v = parseFloat((ev.target as HTMLInputElement).value);
+      this.bridge.setExposureConfig({ maxExposure: v });
+      const lbl = document.getElementById('dl-val-max');
+      if (lbl) lbl.textContent = v.toFixed(2);
+    });
+    document.getElementById('dl-exp-manual')?.addEventListener('input', (ev) => {
+      const v = parseFloat((ev.target as HTMLInputElement).value);
+      this.bridge.setExposureConfig({ manualExposure: v, enabled: false });
+      const lbl = document.getElementById('dl-val-manual');
+      if (lbl) lbl.textContent = v.toFixed(2);
+    });
+    wrap.querySelectorAll('[data-dl-trans]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const tid = (el as HTMLElement).dataset.dlTrans || '';
+        this.bridge.teleportToLightingTransition(tid);
+        this.log('info', 'LIGHTING', `Teleported to lighting transition test point: ${tid}`);
+        this.bridge.closeDevPanel();
+      });
+    });
 
     // Bind events
     wrap.querySelectorAll('[data-dg-preset]').forEach((el) => {
@@ -1909,15 +2159,28 @@ export class DevModeController {
 
   private refreshLiveGraphicsMetrics(): void {
     const gridEl = document.getElementById('dg-metrics-grid');
-    if (!gridEl) return;
-    const m = this.bridge.getGraphicsMetrics();
-    const g = this.bridge.getGraphicsSettings();
-    gridEl.innerHTML = `
-      <div class="dd-cell"><b>FPS &amp; FRAME TIME</b><span>${m.fps} FPS (${m.frameMs.toFixed(1)} ms) • Cap: ${g.fpsLimit === 0 ? 'UNLIMITED' : g.fpsLimit + ' FPS'}</span></div>
-      <div class="dd-cell"><b>RENDER PIPELINE</b><span>Preset: ${g.preset.toUpperCase()} • DPR: ${m.pixelRatio.toFixed(2)} • Post-FX: ${m.postFxActive ? 'BLOOM+FXAA' : 'DIRECT'}</span></div>
-      <div class="dd-cell"><b>GPU DRAW CALLS</b><span>Calls: ${m.drawCalls} • Triangles: ${m.triangles.toLocaleString()}</span></div>
-      <div class="dd-cell"><b>LIGHTS &amp; PARTICLES</b><span>Active Lights: ${m.activeLights}/${m.totalLights} • Dynamic VFX: ${m.activeParticles} • Zombies: ${this.bridge.getAliveEnemyCount()}</span></div>
-    `;
+    if (gridEl) {
+      const m = this.bridge.getGraphicsMetrics();
+      const g = this.bridge.getGraphicsSettings();
+      gridEl.innerHTML = `
+        <div class="dd-cell"><b>FPS &amp; FRAME TIME</b><span>${m.fps} FPS (${m.frameMs.toFixed(1)} ms) • Cap: ${g.fpsLimit === 0 ? 'UNLIMITED' : g.fpsLimit + ' FPS'}</span></div>
+        <div class="dd-cell"><b>RENDER PIPELINE</b><span>Preset: ${g.preset.toUpperCase()} • DPR: ${m.pixelRatio.toFixed(2)} • Post-FX: ${m.postFxActive ? 'BLOOM+FXAA' : 'DIRECT'}</span></div>
+        <div class="dd-cell"><b>GPU DRAW CALLS</b><span>Calls: ${m.drawCalls} • Triangles: ${m.triangles.toLocaleString()}</span></div>
+        <div class="dd-cell"><b>LIGHTS &amp; PARTICLES</b><span>Active Lights: ${m.activeLights}/${m.totalLights} • Dynamic VFX: ${m.activeParticles} • Zombies: ${this.bridge.getAliveEnemyCount()}</span></div>
+      `;
+    }
+    const lightEl = document.getElementById('dg-lighting-grid');
+    if (lightEl) {
+      const lt = this.bridge.getLightingTelemetry();
+      if (lt) {
+        lightEl.innerHTML = `
+          <div class="dd-cell"><b>EXPOSURE ADAPTATION</b><span>Cur: ${lt.currentExposure.toFixed(3)} → Target: ${lt.targetExposure.toFixed(3)} • Env Lum: ${lt.envLuminance.toFixed(2)}</span></div>
+          <div class="dd-cell"><b>ZONE &amp; TRANSITION</b><span>${lt.zone.toUpperCase()} (${lt.department.toUpperCase()}) • Exterior Blend: ${Math.round(lt.exteriorBlend * 100)}%</span></div>
+          <div class="dd-cell"><b>ATMOSPHERE &amp; BOUNCE</b><span>Fog: ${lt.fogDensity.toFixed(4)} (${lt.fogColorHex}) • Hemi: ${lt.hemiIntensity.toFixed(2)} • Dir: ${lt.dirIntensity.toFixed(2)}</span></div>
+          <div class="dd-cell"><b>LIGHT BUDGET &amp; IBL</b><span>Ceiling: ${lt.activeCeilingLights}/${lt.totalCeilingLights} (Spill: ${lt.spillingLights}) • Props: ${lt.activePropLights} • IBL: ${lt.envMapIntensity.toFixed(2)}</span></div>
+        `;
+      }
+    }
   }
 
   // =========================================================================
@@ -2053,7 +2316,7 @@ export class DevModeController {
 
     const presets: Array<{ id: string; title: string; desc: string }> = [
       { id: 'dual_wield_test', title: 'Dual-Wield Explosive Test', desc: 'Triggers Emergency Protocol with Overclocked Explosive Dual Pistols (LMB=Left, RMB=Right) + targets.' },
-      { id: 'special_enemies_test', title: 'Special Enemies Test', desc: 'Spawns 1 Heavy Containment Subject + 2 Experimental Stalkers ahead with full loadout.' },
+      { id: 'special_enemies_test', title: 'Special Enemies Test', desc: 'Spawns 1 Armored Containment Unit + 2 Agile Test Subjects ahead with full loadout.' },
       { id: 'quest_easy_test', title: 'Easy Quest Preset (Vortex)', desc: 'Unlocks path & prepares Project Vortex Recovery (5 stages) for instant testing.' },
       { id: 'quest_medium_test', title: 'Medium Quest Preset (Cryo)', desc: 'Powers facility & prepares Thermal Purge Protocol (8 stages) for Cryo-Vortex Projector.' },
       { id: 'traps_buildables_test', title: 'Traps & Buildables Test', desc: 'Powers facility, unlocks all 16 sectors, grants 20,000 pts, crafts all 3 buildables, teleports to Reactor.' },
@@ -2079,5 +2342,365 @@ export class DevModeController {
       });
       grid.appendChild(btn);
     }
+  }
+
+  // =========================================================================
+  // TAB: BOSS ENCOUNTER FRAMEWORK (DEVELOPER-ONLY TESTING)
+  // =========================================================================
+  private refreshLiveBossTelemetry(): void {
+    const el = document.getElementById('db-telemetry-grid');
+    if (!el) return;
+    const s = this.bridge.getBossState();
+    const posStr = s.position ? `${s.position.x}, ${s.position.y}, ${s.position.z}` : 'N/A';
+    const cdEntries = Object.entries(s.attackCooldowns)
+      .map(([k, v]) => `${k}:${v.toFixed(1)}s`)
+      .join(' | ');
+    el.innerHTML = `
+      <div class="dd-cell"><b>ENCOUNTER STATUS</b><span>${s.status.toUpperCase()} • HUD: ${s.hudVisible ? 'VISIBLE' : 'HIDDEN'} • AI: ${s.aiPaused ? 'PAUSED' : 'ACTIVE'}</span></div>
+      <div class="dd-cell"><b>ACTIVE ENTITY</b><span>${s.name || 'NONE'} ${s.trainingDummy ? '(TRAINING TARGET)' : ''}</span></div>
+      <div class="dd-cell"><b>HEALTH &amp; RESIST</b><span>${s.health} / ${s.maxHealth} (${Math.round(s.healthRatio * 100)}%) • RESIST ${Math.round(s.damageResistance * 100)}%</span></div>
+      <div class="dd-cell"><b>PHASE</b><span>${s.active ? `Phase ${s.phaseIndex + 1}/${s.phaseCount} — ${s.phaseName || ''}${s.isTransitioning ? ' [TRANSITIONING]' : ''}` : 'N/A'}</span></div>
+      <div class="dd-cell"><b>ATTACK STATE</b><span>${s.attackState.toUpperCase()} ${s.activeAttackId ? `(${s.activeAttackId})` : ''} • ${cdEntries || 'No cooldowns'}</span></div>
+      <div class="dd-cell"><b>DAMAGE &amp; REWARDS</b><span>Total DMG: ${s.totalDamageDealt} • Weak-Spot Hits: ${s.weakSpotHits} • Rewards: ${s.rewardsGranted.join(', ') || 'None'} • Pos: (${posStr})</span></div>
+    `;
+  }
+
+  private renderBossTab(): void {
+    const s = this.bridge.getBossState();
+    const wrap = document.createElement('div');
+    wrap.className = 'dev-section-stack';
+
+    const statusCard = document.createElement('div');
+    statusCard.className = 'dev-card';
+    statusCard.innerHTML = `
+      <div class="dev-card-title">BOSS ENCOUNTER FRAMEWORK — DEVELOPER TEST SUITE</div>
+      <div class="dev-grid-2" id="db-telemetry-grid" style="margin-bottom:10px;"></div>
+      <div class="dev-row-wrap">
+        <button class="dev-btn accent" id="db-start-boss">START TEST ENCOUNTER</button>
+        <button class="dev-btn" id="db-spawn-dummy">SPAWN TRAINING TARGET</button>
+        <button class="dev-btn ${s.aiPaused ? 'on' : ''}" id="db-toggle-ai">BOSS AI: ${s.aiPaused ? 'PAUSED' : 'ACTIVE'}</button>
+        <button class="dev-btn danger" id="db-end-encounter">END ENCOUNTER</button>
+        <button class="dev-btn" id="db-reset-encounter">RESET ENCOUNTER &amp; REWARDS</button>
+      </div>
+    `;
+    wrap.appendChild(statusCard);
+
+    const hpCard = document.createElement('div');
+    hpCard.className = 'dev-card';
+    hpCard.innerHTML = `
+      <div class="dev-card-title">HEALTH, RESISTANCE &amp; DAMAGE REGISTRATION</div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;">
+        <label class="dev-inline-field">SET HEALTH <input type="number" id="db-hp-input" min="1" max="50000" value="${s.active ? s.health : 5000}"></label>
+        <button class="dev-btn" id="db-apply-hp">APPLY HP</button>
+        <button class="dev-btn sm" id="db-hp-100">100%</button>
+        <button class="dev-btn sm" id="db-hp-60">60% (P2)</button>
+        <button class="dev-btn sm" id="db-hp-25">25% (P3)</button>
+        <button class="dev-btn sm" id="db-hp-50">50 HP</button>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;">
+        <label class="dev-inline-field">DAMAGE RESISTANCE (%) <input type="number" id="db-res-input" min="0" max="90" step="5" value="${Math.round(s.damageResistance * 100)}"></label>
+        <button class="dev-btn" id="db-apply-res">SET RESISTANCE</button>
+        <button class="dev-btn sm" id="db-ws-on">WEAK-SPOT GLOW ON</button>
+        <button class="dev-btn sm" id="db-ws-off">WEAK-SPOT GLOW OFF</button>
+      </div>
+      <div class="dev-row-wrap">
+        <button class="dev-btn" id="db-dmg-body">TEST BODY DMG (250)</button>
+        <button class="dev-btn accent" id="db-dmg-visor">TEST VISOR WEAK-SPOT (250)</button>
+        <button class="dev-btn accent" id="db-dmg-core">TEST CORE WEAK-SPOT (250)</button>
+        <button class="dev-btn danger" id="db-defeat-now">TEST DEFEAT &amp; REWARDS</button>
+      </div>
+    `;
+    wrap.appendChild(hpCard);
+
+    const phaseCard = document.createElement('div');
+    phaseCard.className = 'dev-card';
+    phaseCard.innerHTML = `
+      <div class="dev-card-title">PHASE TRANSITIONS &amp; ATTACK TELEGRAPH TESTING</div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;">
+        <button class="dev-btn" id="db-phase-0">SET PHASE 1</button>
+        <button class="dev-btn accent" id="db-phase-1">SET PHASE 2</button>
+        <button class="dev-btn danger" id="db-phase-2">SET PHASE 3</button>
+        <button class="dev-btn" id="db-reset-cds">RESET ATTACK COOLDOWNS</button>
+      </div>
+      <div class="dev-row-wrap">
+        <button class="dev-btn" id="db-atk-sweep">TEST HEAVY SWEEP</button>
+        <button class="dev-btn" id="db-atk-slam">TEST SEISMIC SLAM</button>
+        <button class="dev-btn" id="db-atk-barrage">TEST PLASMA VOLLEY</button>
+        <button class="dev-btn" id="db-atk-lunge">TEST ARMORED CHARGE</button>
+      </div>
+    `;
+    wrap.appendChild(phaseCard);
+
+    this.bodyEl.appendChild(wrap);
+    this.refreshLiveBossTelemetry();
+
+    document.getElementById('db-start-boss')?.addEventListener('click', () => {
+      const ok = this.bridge.startBossTestEncounter(false, 5000);
+      this.log(ok ? 'info' : 'warn', 'BOSS', ok ? 'Started Developer Test Boss Encounter.' : 'Encounter already active (duplicate blocked).');
+      this.renderActiveTab();
+    });
+    document.getElementById('db-spawn-dummy')?.addEventListener('click', () => {
+      const ok = this.bridge.startBossTestEncounter(true, 5000);
+      this.log(ok ? 'info' : 'warn', 'BOSS', ok ? 'Spawned passive Boss Training Target.' : 'Encounter already active (duplicate blocked).');
+      this.renderActiveTab();
+    });
+    document.getElementById('db-toggle-ai')?.addEventListener('click', () => {
+      const cur = this.bridge.getBossState();
+      this.bridge.setBossAiPaused(!cur.aiPaused);
+      this.log('info', 'BOSS', `Boss AI ${!cur.aiPaused ? 'paused' : 'resumed'}.`);
+      this.renderActiveTab();
+    });
+    document.getElementById('db-end-encounter')?.addEventListener('click', () => {
+      this.bridge.endBossEncounter('aborted');
+      this.log('info', 'BOSS', 'Ended active boss test encounter.');
+      this.renderActiveTab();
+    });
+    document.getElementById('db-reset-encounter')?.addEventListener('click', () => {
+      this.bridge.resetBossEncounter();
+      this.log('info', 'BOSS', 'Reset boss encounter manager & cleared reward history.');
+      this.renderActiveTab();
+    });
+
+    document.getElementById('db-apply-hp')?.addEventListener('click', () => {
+      const val = Math.max(1, parseInt((document.getElementById('db-hp-input') as HTMLInputElement).value, 10) || 1000);
+      this.bridge.setBossHealth(val);
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-hp-100')?.addEventListener('click', () => {
+      const st = this.bridge.getBossState();
+      if (st.active) this.bridge.setBossHealth(st.maxHealth);
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-hp-60')?.addEventListener('click', () => {
+      const st = this.bridge.getBossState();
+      if (st.active) this.bridge.setBossHealth(Math.round(st.maxHealth * 0.60));
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-hp-25')?.addEventListener('click', () => {
+      const st = this.bridge.getBossState();
+      if (st.active) this.bridge.setBossHealth(Math.round(st.maxHealth * 0.25));
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-hp-50')?.addEventListener('click', () => {
+      this.bridge.setBossHealth(50);
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-apply-res')?.addEventListener('click', () => {
+      const pct = Math.max(0, Math.min(90, parseFloat((document.getElementById('db-res-input') as HTMLInputElement).value) || 0));
+      this.bridge.setBossDamageResistance(pct / 100);
+      this.log('info', 'BOSS', `Set boss base damage resistance to ${pct}%.`);
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-ws-on')?.addEventListener('click', () => this.bridge.setBossWeakSpotHighlight(true));
+    document.getElementById('db-ws-off')?.addEventListener('click', () => this.bridge.setBossWeakSpotHighlight(false));
+
+    document.getElementById('db-dmg-body')?.addEventListener('click', () => {
+      const r = this.bridge.applyBossTestDamage(250);
+      this.log('info', 'BOSS', `Body test hit: ${r.appliedDamage} dmg (killed=${r.killed})`);
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-dmg-visor')?.addEventListener('click', () => {
+      const r = this.bridge.applyBossTestDamage(250, 'head_visor');
+      this.log('info', 'BOSS', `Visor weak-spot hit: ${r.appliedDamage} dmg (ws=${r.weakSpotHit}, killed=${r.killed})`);
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-dmg-core')?.addEventListener('click', () => {
+      const r = this.bridge.applyBossTestDamage(250, 'reactor_core');
+      this.log('info', 'BOSS', `Core weak-spot hit: ${r.appliedDamage} dmg (ws=${r.weakSpotHit}, killed=${r.killed})`);
+      this.refreshLiveBossTelemetry();
+    });
+    document.getElementById('db-defeat-now')?.addEventListener('click', () => {
+      this.bridge.defeatBossNow();
+      this.log('info', 'BOSS', 'Triggered boss defeat & reward verification.');
+      this.refreshLiveBossTelemetry();
+    });
+
+    document.getElementById('db-phase-0')?.addEventListener('click', () => { this.bridge.setBossPhase(0); this.refreshLiveBossTelemetry(); });
+    document.getElementById('db-phase-1')?.addEventListener('click', () => { this.bridge.setBossPhase(1); this.refreshLiveBossTelemetry(); });
+    document.getElementById('db-phase-2')?.addEventListener('click', () => { this.bridge.setBossPhase(2); this.refreshLiveBossTelemetry(); });
+    document.getElementById('db-reset-cds')?.addEventListener('click', () => { this.bridge.resetBossCooldowns(); this.refreshLiveBossTelemetry(); });
+
+    document.getElementById('db-atk-sweep')?.addEventListener('click', () => { this.bridge.triggerBossAttack('sweeping_strike'); this.refreshLiveBossTelemetry(); });
+    document.getElementById('db-atk-slam')?.addEventListener('click', () => { this.bridge.triggerBossAttack('ground_slam'); this.refreshLiveBossTelemetry(); });
+    document.getElementById('db-atk-barrage')?.addEventListener('click', () => { this.bridge.triggerBossAttack('energy_barrage'); this.refreshLiveBossTelemetry(); });
+    document.getElementById('db-atk-lunge')?.addEventListener('click', () => { this.bridge.triggerBossAttack('charge_lunge'); this.refreshLiveBossTelemetry(); });
+  }
+
+  // =========================================================================
+  // TAB: ENEMY BALANCING & ROUND SIMULATOR
+  // =========================================================================
+  private renderBalancingTab(): void {
+    const cfg = this.bridge.getBalanceConfig();
+    const rs = this.bridge.getRoundState();
+    const preview = this.bridge.getRoundPlanSummary(rs.round, rs.isSpecial);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'dev-section-stack';
+
+    // 1. Round Simulator & Quick Test Scenarios
+    const simCard = document.createElement('div');
+    simCard.className = 'dev-card';
+    simCard.innerHTML = `
+      <div class="dev-card-title">ROUND SIMULATOR — ACTIVE: ROUND ${rs.round}${rs.isSpecial ? ' (EMBER HOUNDS)' : ''} • QUEUE ${rs.queue}</div>
+      <div class="dev-row-wrap">
+        <button class="dev-btn sm" data-sim-r="1">R1 (Early)</button>
+        <button class="dev-btn sm" data-sim-r="3">R3 (Early)</button>
+        <button class="dev-btn sm accent" data-sim-r="5" data-sim-sp="1">R5 (Hellhounds)</button>
+        <button class="dev-btn sm" data-sim-r="7">R7 (Mid + Armored)</button>
+        <button class="dev-btn sm" data-sim-r="10">R10 (Mid-Late)</button>
+        <button class="dev-btn sm" data-sim-r="15">R15 (Late)</button>
+        <button class="dev-btn sm" data-sim-r="20">R20 (Endgame)</button>
+      </div>
+      <div class="dev-row-wrap" style="margin-top:8px;">
+        <label class="dev-inline-field">SIMULATE ROUND <input type="number" id="bal-sim-round" min="1" max="100" value="${rs.round}"></label>
+        <button class="dev-btn accent" id="bal-sim-normal">SIMULATE NORMAL</button>
+        <button class="dev-btn" id="bal-sim-hound">TRIGGER HELLHOUND ROUND</button>
+        <button class="dev-btn" id="bal-spawn-crawlers">TEST CRAWLERS (+3)</button>
+        <button class="dev-btn" id="bal-nav-check">AI NAV &amp; COLLISION CHECK</button>
+      </div>
+      <div id="bal-round-preview" style="margin-top:8px;font-size:11px;color:#9ab0c4;line-height:1.45;">
+        WAVE PLAN (R${preview.round}): Total <strong>${preview.totalEnemies}</strong> • Max Active <strong>${preview.maxSimultaneous}</strong> • Spawn <strong>${preview.spawnIntervalSec}s</strong><br>
+        Standard: <strong>${preview.standardHp} HP</strong> / ${preview.standardSpeed} m/s / ${preview.standardDamage} dmg &nbsp;|&nbsp;
+        Sprinter: <strong>${Math.round(preview.sprinterChance * 100)}%</strong> (Cap ${preview.maxSimultaneousSprinters}) / ${preview.sprinterSpeed} m/s / ${preview.sprinterDamage} dmg<br>
+        Armored: <strong>${preview.armoredCount}</strong> (Cap ${preview.maxSimultaneousArmored}) • ${preview.armoredHp} HP + ${preview.armoredArmor} ARM • ${preview.armoredSpeed} m/s &nbsp;|&nbsp;
+        Agile: <strong>${preview.agileCount}</strong> (Cap ${preview.maxSimultaneousAgile}) • ${preview.agileHp} HP • ${preview.agileSpeed} m/s<br>
+        Ember Hound (SR#${preview.specialRoundIndex}): <strong>${preview.houndHp} HP</strong> / ${preview.houndSpeed} m/s / ${preview.houndDamage} dmg &nbsp;|&nbsp;
+        Crawler: ${preview.crawlerSpeed} m/s / ${preview.crawlerDamage} dmg
+      </div>
+      <div id="bal-nav-result" style="margin-top:6px;font-size:11px;color:#7de6b8;"></div>
+    `;
+    wrap.appendChild(simCard);
+
+    // 2. Global Round Scaling & Spawn Frequency Controls
+    const globalCard = document.createElement('div');
+    globalCard.className = 'dev-card';
+    globalCard.innerHTML = `
+      <div class="dev-card-title">ROUND SCALING, SPAWN FREQUENCY &amp; SPECIAL CAPS</div>
+      <div class="dev-grid-2">
+        <label class="dev-inline-field">Round Difficulty Scale (0.25–3.0) <input type="number" step="0.05" min="0.25" max="3.0" id="bal-diff-scale" value="${cfg.roundDifficultyScale}"></label>
+        <label class="dev-inline-field">Spawn Frequency Mult (0.25–3.0) <input type="number" step="0.05" min="0.25" max="3.0" id="bal-spawn-freq" value="${cfg.spawnFrequencyMult}"></label>
+        <label class="dev-inline-field">Max Simultaneous Enemies (4–32) <input type="number" step="1" min="4" max="32" id="bal-max-sim" value="${cfg.maxSimultaneousEnemies}"></label>
+        <label class="dev-inline-field">Special Enemy Freq Mult (0–3.0) <input type="number" step="0.1" min="0" max="3.0" id="bal-special-freq" value="${cfg.specialEnemyFrequencyMult}"></label>
+        <label class="dev-inline-field">Max Simultaneous Sprinters (0–12) <input type="number" step="1" min="0" max="12" id="bal-max-sprint" value="${cfg.maxSimultaneousSprintersCap}"></label>
+        <label class="dev-inline-field">Hellhound Wave Scale (0.4–2.5) <input type="number" step="0.1" min="0.4" max="2.5" id="bal-hound-wave" value="${cfg.houndWaveScale}"></label>
+        <label class="dev-inline-field">Max Simultaneous Hounds (1–8) <input type="number" step="1" min="1" max="8" id="bal-max-hounds" value="${cfg.maxSimultaneousHoundsCap}"></label>
+        <label class="dev-inline-field">Crawler Transform Mult (0–2.5) <input type="number" step="0.1" min="0" max="2.5" id="bal-crawler-chance" value="${cfg.crawlerTransformChanceMult}"></label>
+      </div>
+    `;
+    wrap.appendChild(globalCard);
+
+    // 3. Per-Enemy Multipliers Matrix
+    const enemyCard = document.createElement('div');
+    enemyCard.className = 'dev-card';
+    const enemyRows: Array<{ key: BalanceEnemyKey; label: string; hasArmor?: boolean }> = [
+      { key: 'standard', label: 'Standard Zombie' },
+      { key: 'sprinter', label: 'Sprinter' },
+      { key: 'armored_unit', label: 'Heavy Containment Subject', hasArmor: true },
+      { key: 'agile_subject', label: 'Experimental Stalker' },
+      { key: 'ember_hound', label: 'Ember Hound (Hellhound)' },
+      { key: 'crawler', label: 'Crawler' },
+    ];
+    let rowsHtml = '';
+    for (const row of enemyRows) {
+      const m = cfg.enemies[row.key];
+      rowsHtml += `
+        <div class="dev-row-wrap" style="margin-bottom:6px;padding:6px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:4px;">
+          <div style="width:100%;font-size:11px;font-weight:700;color:#e6eef6;margin-bottom:4px;">${row.label}</div>
+          <label class="dev-inline-field">HP× <input type="number" step="0.1" min="0.2" max="4.0" id="bal-${row.key}-hp" value="${m.healthMult}"></label>
+          <label class="dev-inline-field">DMG× <input type="number" step="0.1" min="0.2" max="4.0" id="bal-${row.key}-dmg" value="${m.damageMult}"></label>
+          <label class="dev-inline-field">SPD× <input type="number" step="0.05" min="0.25" max="2.5" id="bal-${row.key}-spd" value="${m.speedMult}"></label>
+          ${row.hasArmor ? `<label class="dev-inline-field">ARMOR× <input type="number" step="0.1" min="0.1" max="4.0" id="bal-${row.key}-arm" value="${m.armorMult ?? 1.0}"></label>` : ''}
+        </div>
+      `;
+    }
+    enemyCard.innerHTML = `
+      <div class="dev-card-title">PER-ENEMY LIVE MULTIPLIERS (HEALTH / DAMAGE / SPEED / ARMOR)</div>
+      ${rowsHtml}
+      <div class="dev-row-wrap" style="margin-top:8px;">
+        <button class="dev-btn accent" id="bal-apply-all">APPLY BALANCING LIVE</button>
+        <button class="dev-btn danger" id="bal-reset-all">RESET TO DEFAULTS</button>
+      </div>
+    `;
+    wrap.appendChild(enemyCard);
+
+    this.bodyEl.appendChild(wrap);
+
+    // Wire Simulator Buttons
+    simCard.querySelectorAll<HTMLButtonElement>('[data-sim-r]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetR = parseInt(btn.dataset.simR || '1', 10);
+        const forceSp = btn.dataset.simSp === '1';
+        const res = this.bridge.simulateRound(targetR, forceSp);
+        this.log('info', 'BALANCE', `Simulated Round ${res.round}${res.isSpecialRound ? ' (Ember Hounds)' : ''}: ${res.totalEnemies} enemies, HP=${res.standardHp}`);
+        this.renderActiveTab();
+      });
+    });
+
+    document.getElementById('bal-sim-normal')?.addEventListener('click', () => {
+      const r = Math.max(1, parseInt((document.getElementById('bal-sim-round') as HTMLInputElement).value, 10) || 1);
+      const res = this.bridge.simulateRound(r, false);
+      this.log('info', 'BALANCE', `Simulated Normal Round ${res.round} (${res.totalEnemies} enemies, Armored=${res.armoredCount}, Agile=${res.agileCount})`);
+      this.renderActiveTab();
+    });
+
+    document.getElementById('bal-sim-hound')?.addEventListener('click', () => {
+      const r = Math.max(5, parseInt((document.getElementById('bal-sim-round') as HTMLInputElement).value, 10) || 5);
+      const res = this.bridge.simulateRound(r, true);
+      this.log('info', 'BALANCE', `Simulated Hellhound Round ${res.round} (${res.totalEnemies} Ember Hounds via lightning teleport)`);
+      this.renderActiveTab();
+    });
+
+    document.getElementById('bal-spawn-crawlers')?.addEventListener('click', () => {
+      const spawned = this.bridge.spawnDevEnemies('crawler', 3, 'front');
+      this.log('info', 'BALANCE', `Spawned ${spawned} Crawlers for collision, hitbox & round-tracking test.`);
+    });
+
+    document.getElementById('bal-nav-check')?.addEventListener('click', () => {
+      const check = this.bridge.runAiNavigationCheck();
+      const out = document.getElementById('bal-nav-result');
+      if (out) {
+        out.textContent = `ALIVE: ${check.totalAlive} (Sprinters ${check.sprintersCount}, Crawlers ${check.crawlersCount}, Armored ${check.armoredCount}, Agile ${check.agileCount}, Hounds ${check.houndsCount}) • STUCK: ${check.stuckCount} • INVALID POS: ${check.invalidGeometryCount} — ${check.notes.join(' | ')}`;
+      }
+      this.log(check.stuckCount > 0 || check.invalidGeometryCount > 0 ? 'warn' : 'info', 'AI_NAV', `AI Nav Check: alive=${check.totalAlive}, stuck=${check.stuckCount}, invalid=${check.invalidGeometryCount}`);
+    });
+
+    // Wire Apply / Reset Balancing
+    document.getElementById('bal-apply-all')?.addEventListener('click', () => {
+      const readNum = (id: string, fb: number) => {
+        const v = parseFloat((document.getElementById(id) as HTMLInputElement)?.value);
+        return Number.isFinite(v) ? v : fb;
+      };
+      const enemies: Partial<Record<BalanceEnemyKey, Partial<EnemyMultiplierConfig>>> = {};
+      for (const row of enemyRows) {
+        enemies[row.key] = {
+          healthMult: readNum(`bal-${row.key}-hp`, 1.0),
+          damageMult: readNum(`bal-${row.key}-dmg`, 1.0),
+          speedMult: readNum(`bal-${row.key}-spd`, 1.0),
+          ...(row.hasArmor ? { armorMult: readNum(`bal-${row.key}-arm`, 1.0) } : {}),
+        };
+      }
+      this.bridge.setBalanceConfig(
+        {
+          roundDifficultyScale: readNum('bal-diff-scale', 1.0),
+          spawnFrequencyMult: readNum('bal-spawn-freq', 1.0),
+          maxSimultaneousEnemies: readNum('bal-max-sim', 20),
+          specialEnemyFrequencyMult: readNum('bal-special-freq', 1.0),
+          maxSimultaneousSprintersCap: readNum('bal-max-sprint', 5),
+          houndWaveScale: readNum('bal-hound-wave', 1.0),
+          maxSimultaneousHoundsCap: readNum('bal-max-hounds', 4),
+          crawlerTransformChanceMult: readNum('bal-crawler-chance', 1.0),
+          enemies,
+        },
+        true
+      );
+      this.log('info', 'BALANCE', 'Applied live enemy balancing & round scaling configuration.');
+      this.renderActiveTab();
+    });
+
+    document.getElementById('bal-reset-all')?.addEventListener('click', () => {
+      this.bridge.resetBalanceConfig();
+      this.log('info', 'BALANCE', 'Reset all enemy balancing & round scaling parameters to defaults.');
+      this.renderActiveTab();
+    });
   }
 }

@@ -137,7 +137,7 @@ export class TrapManager {
             nearestId = z.id;
             nearestPos = new THREE.Vector3(
               z.root.position.x,
-              z.root.position.y + (z.isCrawler ? 0.35 : z.type === 'heavy_subject' ? 1.55 : 1.15),
+              z.root.position.y + (z.isCrawler ? 0.35 : z.type === 'armored_unit' ? 1.55 : 1.15),
               z.root.position.z
             );
           }
@@ -192,8 +192,8 @@ export class TrapManager {
               : zx >= t.hazardMinX && zx <= t.hazardMaxX && zz >= t.hazardMinZ && zz <= t.hazardMaxZ;
           if (!inside) continue;
 
-          // Heavy subjects take strong sustained damage; standard zombies get fried rapidly
-          const applied = z.type === 'heavy_subject' ? Math.round(tickDmg * 0.65) : tickDmg;
+          // Armored Containment Units take strong sustained damage; standard zombies get fried rapidly
+          const applied = z.type === 'armored_unit' ? Math.round(tickDmg * 0.65) : tickDmg;
           const res = zombieMgr.applyDamage(z.id, applied, false, 0.28, false);
           if (res.hit) {
             const sparkColor = t.kind === 'reactor_purge' ? 0xff7722 : 0x55e8ff;

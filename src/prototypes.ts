@@ -40,7 +40,8 @@ export interface PrototypeQuestDef {
   id: string;
   title: string;
   difficulty: QuestDifficulty;
-  rewardWeaponId: PrototypeWeaponId;
+  rewardWeaponId: PrototypeWeaponId | null;
+  rewardLabel: string;
   requiresPower: boolean;
   requiredZones: ZoneId[];
   steps: QuestStageDef[];
@@ -58,7 +59,8 @@ export interface QuestRuntimeState {
   id: string;
   title: string;
   difficulty: QuestDifficulty;
-  rewardWeaponId: PrototypeWeaponId;
+  rewardWeaponId: PrototypeWeaponId | null;
+  rewardLabel: string;
   discovered: boolean;
   stepIndex: number;
   totalSteps: number;
@@ -97,8 +99,8 @@ export const PROTOTYPE_REGISTRY: Record<PrototypeWeaponId, PrototypeWeaponConfig
     accentColor: 0x39ff7a,
     overclockAccentColor: 0x00ffaa,
     cssAccent: '#39ff7a',
-    questId: 'quest_vortex_pulse',
-    acquisitionHint: 'Ordnance Locker (Rare) or Easy Quest: Project Vortex Recovery',
+    questId: null,
+    acquisitionHint: 'Ordnance Locker (Rare Prototype)',
   },
   cryo_vortex: {
     id: 'cryo_vortex',
@@ -110,8 +112,8 @@ export const PROTOTYPE_REGISTRY: Record<PrototypeWeaponId, PrototypeWeaponConfig
     accentColor: 0x6beeff,
     overclockAccentColor: 0xa8f9ff,
     cssAccent: '#6beeff',
-    questId: 'quest_cryo_override',
-    acquisitionHint: 'Ordnance Locker (Rare) or Medium Quest: Thermal Purge Protocol',
+    questId: null,
+    acquisitionHint: 'Ordnance Locker (Rare Prototype)',
   },
   singularity_rift: {
     id: 'singularity_rift',
@@ -155,125 +157,55 @@ export function setPrototypeLockerWeight(
 }
 
 /**
- * Active Optional Easter Egg & Quest Definitions (2 Implemented Experiences):
- * - EASY (5 stages)  -> Vortex Pulse Pistol (Project Vortex Recovery)
- * - MEDIUM (8 stages) -> Cryo-Vortex Projector (Thermal Purge Protocol)
- *
- * NOTE: Hard Main Story Easter Egg is intentionally reserved for a future
- * development stage. The QuestDifficulty ('easy' | 'medium' | 'hard') and
- * PROTOTYPE_QUEST_DEFS registry remain extensible so it can be added later
- * without modifying the Easy or Medium Easter Eggs.
+ * Active Optional Easter Egg Definitions:
+ * - EASY: PROJECT ECHO (Research Terminal -> 3 Facility Clues -> Restore Terminal -> +500 PTS)
+ * - MEDIUM: Reserved / Not Implemented Yet
+ * - HARD (Main Story): Reserved / Not Implemented Yet
  */
 export const PROTOTYPE_QUEST_DEFS: Record<string, PrototypeQuestDef> = {
-  quest_vortex_pulse: {
-    id: 'quest_vortex_pulse',
-    title: 'PROJECT VORTEX RECOVERY',
+  quest_project_echo: {
+    id: 'quest_project_echo',
+    title: 'PROJECT ECHO',
     difficulty: 'easy',
-    rewardWeaponId: 'vortex_pulse_pistol',
+    rewardWeaponId: null,
+    rewardLabel: '500 BONUS POINTS + MATCH RECORD',
     requiresPower: false,
-    requiredZones: ['lab', 'barracks', 'power'],
+    requiredZones: ['research', 'barracks', 'power'],
     steps: [
       {
-        id: 'vortex_dossier',
-        label: 'RECOVER FIELD DOSSIER #04',
-        hint: 'Inspect the encrypted research dossier in Starting Laboratory',
-        zone: 'lab',
-        teleportPos: { x: -3.2, z: 2.2, yaw: Math.PI * 0.5 },
+        id: 'echo_start',
+        label: 'ACCESS RESEARCH TERMINAL',
+        hint: 'Discover and inspect the abandoned research terminal in the Research Wing',
+        zone: 'research',
+        teleportPos: { x: 19.6, z: -24.8, yaw: 0 },
       },
       {
-        id: 'vortex_relays',
-        label: 'ACTIVATE 3 RESONANCE NODES',
-        hint: 'Locate and activate 3 glowing Data/Resonance Nodes across Lab, Power Station, and Testing Chamber',
-        zone: 'lab',
-        teleportPos: { x: -3.2, z: -3.5, yaw: Math.PI * 0.5 },
+        id: 'echo_clue_research',
+        label: 'RESEARCH DOCUMENT (RESEARCH WING)',
+        hint: 'Inspect Experiment Log #14-B on the laboratory desk in Research Wing',
+        zone: 'research',
+        teleportPos: { x: 12.2, z: -16.1, yaw: Math.PI },
       },
       {
-        id: 'vortex_terminal',
-        label: 'DECODE BARRACKS LOCKBOX TERMINAL',
-        hint: 'Enter the frequency sync at the Barracks Security Terminal',
+        id: 'echo_clue_barracks',
+        label: 'PERSONNEL RECORD (MILITARY BARRACKS)',
+        hint: 'Inspect the personnel manifest on the mess table in Military Barracks',
         zone: 'barracks',
-        teleportPos: { x: -7.8, z: -13.5, yaw: Math.PI * 0.5 },
+        teleportPos: { x: 7.8, z: -9.8, yaw: Math.PI },
       },
       {
-        id: 'vortex_ambush',
-        label: 'SURVIVE STALKER CONTAINMENT AMBUSH',
-        hint: 'Eliminate the Experimental Stalkers triggered by the lockbox breach',
-        zone: 'barracks',
-        teleportPos: { x: 0, z: -14.0, yaw: 0 },
-      },
-      {
-        id: 'vortex_claim',
-        label: 'CLAIM VORTEX PULSE PISTOL',
-        hint: 'Retrieve the Vortex Pulse Pistol from the unlocked Barracks Vortex Pedestal',
-        zone: 'barracks',
-        teleportPos: { x: 6.8, z: -12.6, yaw: -Math.PI * 0.5 },
-      },
-    ],
-  },
-
-  quest_cryo_override: {
-    id: 'quest_cryo_override',
-    title: 'THERMAL PURGE PROTOCOL',
-    difficulty: 'medium',
-    rewardWeaponId: 'cryo_vortex',
-    requiresPower: true,
-    requiredZones: ['power', 'research', 'barracks'],
-    steps: [
-      {
-        id: 'cryo_power',
-        label: 'RESTORE MAIN FACILITY POWER',
-        hint: 'Flip the Main Power Breaker in Underground Power Station',
+        id: 'echo_clue_power',
+        label: 'TECHNICAL RECORD (POWER STATION)',
+        hint: 'Inspect the grid shutdown log near the switchgear in Underground Power Station',
         zone: 'power',
-        teleportPos: { x: -21.2, z: -24.5, yaw: Math.PI * 0.5 },
+        teleportPos: { x: -13.9, z: -23.0, yaw: -Math.PI * 0.5 },
       },
       {
-        id: 'cryo_schematic',
-        label: 'RECOVER CRYO-THERMAL SCHEMATIC',
-        hint: 'Inspect the Cryo Schematic terminal log in Research Wing',
+        id: 'echo_complete',
+        label: 'RESTORE RESEARCH TERMINAL',
+        hint: 'Return to the Research Wing terminal with all 3 clues to restore the archive',
         zone: 'research',
-        teleportPos: { x: 14.2, z: -16.6, yaw: Math.PI },
-      },
-      {
-        id: 'cryo_valve_alpha',
-        label: 'PURGE CRYO VALVE ALPHA',
-        hint: 'Vent the Cryo-Coolant Valve in Power Station',
-        zone: 'power',
-        teleportPos: { x: -21.6, z: -15.2, yaw: Math.PI * 0.5 },
-      },
-      {
-        id: 'cryo_valve_beta',
-        label: 'PURGE CRYO VALVE BETA',
-        hint: 'Vent the Cryo-Coolant Valve in Research Wing',
-        zone: 'research',
-        teleportPos: { x: 17.6, z: -24.5, yaw: Math.PI * 0.5 },
-      },
-      {
-        id: 'cryo_valve_gamma',
-        label: 'PURGE CRYO VALVE GAMMA',
-        hint: 'Vent the Cryo-Coolant Valve in Military Barracks',
-        zone: 'barracks',
-        teleportPos: { x: -2.8, z: -18.8, yaw: 0 },
-      },
-      {
-        id: 'cryo_sequence',
-        label: 'ALIGN THERMAL CONDUIT SWITCHES (I → II → III)',
-        hint: 'Activate the 3 numbered Thermal Conduit Switches in Research Wing & Power Station in order 1 → 2 → 3',
-        zone: 'research',
-        teleportPos: { x: 20.0, z: -20.0, yaw: -Math.PI * 0.5 },
-      },
-      {
-        id: 'cryo_boss',
-        label: 'NEUTRALIZE CRYO-WARD HEAVY SUBJECT',
-        hint: 'Defeat the Heavy Containment Subject that breached the Cryo Ward',
-        zone: 'research',
-        teleportPos: { x: 17.5, z: -21.0, yaw: 0 },
-      },
-      {
-        id: 'cryo_claim',
-        label: 'CLAIM CRYO-VORTEX PROJECTOR',
-        hint: 'Retrieve the Cryo-Vortex Projector from the Research Wing Cryo Containment Pedestal',
-        zone: 'research',
-        teleportPos: { x: 16.8, z: -25.8, yaw: -Math.PI * 0.5 },
+        teleportPos: { x: 19.6, z: -24.8, yaw: 0 },
       },
     ],
   },
