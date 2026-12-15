@@ -23,6 +23,13 @@ import {
   EnemyBalanceConfig,
   sanitizeBalanceConfig,
 } from './balance';
+import { setEnemyMaterialQuality, StandardZombieDepartment } from './enemyMaterials';
+import {
+  buildAgileSubjectVisual,
+  buildArmoredUnitVisual,
+  buildEmberHoundVisual,
+  buildStandardZombieVisual,
+} from './enemyModels';
 
 export type ZombieEntryPhase = 'approaching_window' | 'breaking_barricade' | 'climbing_in' | 'in_map';
 export type ZombieType = 'standard' | 'ember_hound' | 'armored_unit' | 'agile_subject';
@@ -129,6 +136,11 @@ export interface Zombie {
   isFrozen: boolean;
   chillAura: THREE.Mesh | null;
   freezeShell: THREE.Mesh | null;
+  // Visual department variant & animation smoothing state (zero gameplay impact)
+  department?: StandardZombieDepartment;
+  prevWorldX: number;
+  prevWorldZ: number;
+  strideBlend: number;
   // Per-instance disposable GPU resources (freed on death/clearAll)
   disposableResources: Array<THREE.BufferGeometry | THREE.Material>;
 }
@@ -155,6 +167,8 @@ export class ZombieManager {
   private scene: THREE.Scene;
   private template: THREE.Group | null;
   private houndTemplate: THREE.Group | null;
+  private agileTemplate: THREE.Group | null;
+  private armoredTemplate: THREE.Group | null;
   private sound: SoundEngine;
   private spatialBuckets = new Map<number, Zombie[]>();
   private playerIsDowned = false;
@@ -183,9 +197,10 @@ export class ZombieManager {
   private agileLegsHitboxGeo = new THREE.BoxGeometry(0.38, 0.82, 0.30);
   private houndHeadHitboxGeo = new THREE.SphereGeometry(0.22, 10, 8);
   private houndBodyHitboxGeo = new THREE.BoxGeometry(0.46, 0.44, 0.90);
-  private flameGeo = new THREE.OctahedronGeometry(0.065, 0);
-  private flameMatOuter = new THREE.MeshBasicMaterial({ color: 0xff5a12, transparent: true, opacity: 0.85 });
-  private flameMatInner = new THREE.MeshBasicMaterial({ color: 0xffc13b, transparent: true, opacity: 0.92 });
+  // Restrained tapered ember wisp geometry for Ember Hounds (grounded, non-chunky)
+  private flameGeo = new THREE.ConeGeometry(0.026, 0.095, 5);
+  private flameMatOuter = new THREE.MeshBasicMaterial({ color: 0xf05212, transparent: true, opacity: 0.72, depthWrite: false });
+  private flameMatInner = new THREE.MeshBasicMaterial({ color: 0xffb838, transparent: true, opacity: 0.82, depthWrite: false });
   private chillAuraGeo = new THREE.CylinderGeometry(0.46, 0.52, 1.45, 10, 1, true);
   private chillAuraMat = new THREE.MeshBasicMaterial({
     color: 0x6beeff,
@@ -210,12 +225,21 @@ export class ZombieManager {
     scene: THREE.Scene,
     template: THREE.Group | null,
     sound: SoundEngine,
-    houndTemplate: THREE.Group | null = null
+    houndTemplate: THREE.Group | null = null,
+    agileTemplate: THREE.Group | null = null,
+    armoredTemplate: THREE.Group | null = null
   ) {
     this.scene = scene;
     this.template = template;
     this.houndTemplate = houndTemplate;
+    this.agileTemplate = agileTemplate;
+    this.armoredTemplate = armoredTemplate;
     this.sound = sound;
+  }
+
+  public setSimplifiedEffects(simplified: boolean): void {
+    this.simplifiedEffects = simplified;
+    setEnemyMaterialQuality(simplified);
   }
 
   public getBalanceConfig(): EnemyBalanceConfig {
@@ -336,65 +360,10 @@ export class ZombieManager {
 
   private createZombieModel(
     id: number,
-    movementType: ZombieMovementType,
-    disposable: Array<THREE.BufferGeometry | THREE.Material>
-  ): THREE.Group {
-    let model: THREE.Group;
-    if (this.template) {
-      model = this.template.clone(true);
-    } else {
-      model = new THREE.Group();
-      const bodyGeo = new THREE.BoxGeometry(0.5, 1.0, 0.35);
-      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3a4a3a, roughness: 0.9 });
-      disposable.push(bodyGeo, bodyMat);
-      const body = new THREE.Mesh(bodyGeo, bodyMat);
-      body.name = 'Torso';
-      body.position.y = 0.88;
-      model.add(body);
-      const headGeo = new THREE.BoxGeometry(0.28, 0.3, 0.28);
-      const headMat = new THREE.MeshStandardMaterial({ color: 0x566452, roughness: 0.85 });
-      disposable.push(headGeo, headMat);
-      const head = new THREE.Mesh(headGeo, headMat);
-      head.name = 'Head';
-      head.position.y = 0.57;
-      body.add(head);
-    }
-
-    // Give sprinters a subtle brighter amber-red eye glow for quick visual readability
-    if (movementType === 'sprinter') {
-      model.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const mesh = obj as THREE.Mesh;
-          const tintMat = (m: THREE.Material): THREE.Material => {
-            if (m.name === 'EyeGlow') {
-              const c = m.clone() as THREE.MeshStandardMaterial;
-              c.emissive.setHex(0xff9911);
-              c.emissiveIntensity = 6.5;
-              disposable.push(c);
-              return c;
-            }
-            return m;
-          };
-          if (Array.isArray(mesh.material)) {
-            mesh.material = mesh.material.map(tintMat);
-          } else if (mesh.material) {
-            mesh.material = tintMat(mesh.material);
-          }
-        }
-      });
-    }
-
-    // Tag visual meshes with zombieId for melee raycast fallback
-    const tagRecursive = (obj: THREE.Object3D, isHead: boolean) => {
-      const headFlag = isHead || obj.name === 'Head';
-      obj.userData.zombieId = id;
-      obj.userData.isHead = headFlag;
-      for (const child of obj.children) {
-        tagRecursive(child, headFlag);
-      }
-    };
-    tagRecursive(model, false);
-    return model;
+    movementType: ZombieMovementType
+  ): { model: THREE.Group; department: StandardZombieDepartment } {
+    const built = buildStandardZombieVisual(this.template, id, movementType);
+    return { model: built.model, department: built.department };
   }
 
   public spawnAtWindow(
@@ -410,7 +379,7 @@ export class ZombieManager {
         : forcedMovementType ?? this.rollMovementTypeForRound(round);
 
     const disposableResources: Array<THREE.BufferGeometry | THREE.Material> = [];
-    const model = this.createZombieModel(id, initialMoveType, disposableResources);
+    const { model, department } = this.createZombieModel(id, initialMoveType);
 
     root.add(model);
     root.position.set(win.spawnX, 0, win.spawnZ);
@@ -544,6 +513,10 @@ export class ZombieManager {
       chargeCooldown: 0,
       slamWindupTimer: 0,
       flankFlipTimer: 0,
+      department,
+      prevWorldX: win.spawnX,
+      prevWorldZ: win.spawnZ,
+      strideBlend: 0,
       disposableResources,
     };
 
@@ -562,40 +535,8 @@ export class ZombieManager {
     return z;
   }
 
-  private createEmberHoundModel(
-    id: number,
-    disposable: Array<THREE.BufferGeometry | THREE.Material>
-  ): THREE.Group {
-    let model: THREE.Group;
-    if (this.houndTemplate) {
-      model = this.houndTemplate.clone(true);
-    } else {
-      model = new THREE.Group();
-      const bodyGeo = new THREE.BoxGeometry(0.36, 0.34, 0.84);
-      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1a1515, roughness: 0.88 });
-      const headGeo = new THREE.BoxGeometry(0.22, 0.22, 0.36);
-      const headMat = new THREE.MeshStandardMaterial({ color: 0x181313, roughness: 0.85, emissive: 0x551804, emissiveIntensity: 0.5 });
-      disposable.push(bodyGeo, bodyMat, headGeo, headMat);
-      const body = new THREE.Mesh(bodyGeo, bodyMat);
-      body.name = 'Torso';
-      body.position.y = 0.56;
-      model.add(body);
-      const head = new THREE.Mesh(headGeo, headMat);
-      head.name = 'Head';
-      head.position.set(0, 0.12, 0.44);
-      body.add(head);
-    }
-
-    const tagRecursive = (obj: THREE.Object3D, isHead: boolean) => {
-      const headFlag = isHead || obj.name === 'Head';
-      obj.userData.zombieId = id;
-      obj.userData.isHead = headFlag;
-      for (const child of obj.children) {
-        tagRecursive(child, headFlag);
-      }
-    };
-    tagRecursive(model, false);
-    return model;
+  private createEmberHoundModel(id: number): THREE.Group {
+    return buildEmberHoundVisual(this.houndTemplate, id);
   }
 
   /**
@@ -611,7 +552,7 @@ export class ZombieManager {
     const root = new THREE.Group();
     const id = this.nextId++;
     const disposableResources: Array<THREE.BufferGeometry | THREE.Material> = [];
-    const model = this.createEmberHoundModel(id, disposableResources);
+    const model = this.createEmberHoundModel(id);
 
     root.add(model);
     root.position.set(x, 0, zPos);
@@ -622,18 +563,16 @@ export class ZombieManager {
     const torsoBaseY = torso ? torso.position.y : 0.56;
     const head = model.getObjectByName('Head') || null;
 
-    // Attached fiery ember particles orbiting & rising off the hound's charred body
+    // Restrained fiery ember wisps rising off the hound's shoulders & dorsal spine
     const flameParticles: HoundFlameParticle[] = [];
     const flameAnchor = torso ?? root;
     const flameOffsets: Array<[number, number, number]> = [
-      [0.0, 0.18, 0.12],
-      [-0.17, 0.08, 0.14],
-      [0.17, 0.08, 0.14],
-      [0.0, 0.19, -0.14],
-      [-0.14, 0.10, -0.18],
-      [0.14, 0.10, -0.18],
-      [0.0, 0.16, 0.30],
-      [0.0, 0.14, -0.34],
+      [0.0, 0.16, 0.14],
+      [-0.14, 0.06, 0.12],
+      [0.14, 0.06, 0.12],
+      [0.0, 0.16, -0.08],
+      [-0.12, 0.08, -0.14],
+      [0.12, 0.08, -0.14],
     ];
     for (let i = 0; i < flameOffsets.length; i++) {
       const [bx, by, bz] = flameOffsets[i];
@@ -647,14 +586,12 @@ export class ZombieManager {
         baseY: by,
         baseZ: bz,
         phase: Math.random() * Math.PI * 2,
-        speed: 4.5 + Math.random() * 3.5,
+        speed: 3.2 + Math.random() * 2.4,
       });
     }
 
-    // Warm flickering ember glow around the hound for unmistakable visual presence in dark corridors
-    const houndLight = new THREE.PointLight(0xff5a16, 4.2, 6.2, 1.8);
-    houndLight.position.set(0, 0.78, 0.12);
-    root.add(houndLight);
+    // No per-enemy dynamic PointLight (prevents shader recompiles & keeps performance high)
+    const houndLight: THREE.PointLight | null = null;
 
     // Dedicated Head & Body hitboxes aligned to quadruped anatomy
     const headHitbox = new THREE.Mesh(this.houndHeadHitboxGeo, this.hitboxMat);
@@ -765,6 +702,9 @@ export class ZombieManager {
       isFrozen: false,
       chillAura: null,
       freezeShell: null,
+      prevWorldX: x,
+      prevWorldZ: zPos,
+      strideBlend: 0,
       disposableResources,
     };
 
@@ -794,6 +734,8 @@ export class ZombieManager {
     z.aiState = this.playerIsDowned ? 'WANDER' : 'CHASE';
     z.lastCheckX = x;
     z.lastCheckZ = zPos;
+    z.prevWorldX = x;
+    z.prevWorldZ = zPos;
     z.root.updateMatrixWorld(true);
     return z;
   }
@@ -825,161 +767,13 @@ export class ZombieManager {
     armorPlateMats: THREE.MeshStandardMaterial[];
     weakPointGlowMat: THREE.MeshStandardMaterial;
   } {
-    const model = new THREE.Group();
-    const armorPlates: THREE.Object3D[] = [];
-
-    const underChassisMat = new THREE.MeshStandardMaterial({ color: 0x3b423c, roughness: 0.82, metalness: 0.24 });
-    const armorMat = new THREE.MeshStandardMaterial({ color: 0x2a313b, roughness: 0.38, metalness: 0.80 });
-    const damagedPlateMat = new THREE.MeshStandardMaterial({ color: 0x6e4720, roughness: 0.50, metalness: 0.58 });
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: 0xff6a1a,
-      emissive: 0xff420a,
-      emissiveIntensity: 3.8,
-      roughness: 0.18,
-    });
-    const weakPointGlowMat = new THREE.MeshStandardMaterial({
-      color: 0x54f2ff,
-      emissive: 0x18d4ff,
-      emissiveIntensity: 3.4,
-      roughness: 0.16,
-      metalness: 0.2,
-    });
-    disposable.push(underChassisMat, armorMat, damagedPlateMat, visorMat, weakPointGlowMat);
-    const armorPlateMats = [armorMat, damagedPlateMat];
-
-    const addGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-      disposable.push(g);
-      return g;
+    const built = buildArmoredUnitVisual(this.armoredTemplate, id, disposable);
+    return {
+      model: built.model,
+      armorPlates: built.armorPlates,
+      armorPlateMats: built.armorPlateMats,
+      weakPointGlowMat: built.weakPointGlowMat,
     };
-
-    // Articulated Heavy Torso (y = 1.24)
-    const torso = new THREE.Group();
-    torso.name = 'Torso';
-    torso.position.set(0, 1.24, 0);
-
-    // Inner containment body (stays visible after armor breaks)
-    const innerChest = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.76, 0.88, 0.50)), underChassisMat);
-    innerChest.position.y = 0.22;
-    innerChest.castShadow = true;
-    torso.add(innerChest);
-
-    // Glowing vulnerable Chest Containment Core (always visible through armor breach, fully exposed on break)
-    const coreRing = new THREE.Mesh(addGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12)), armorMat);
-    coreRing.rotation.x = Math.PI / 2;
-    coreRing.position.set(0, 0.30, 0.26);
-    torso.add(coreRing);
-
-    const chestCore = new THREE.Mesh(addGeo(new THREE.SphereGeometry(0.145, 12, 10)), weakPointGlowMat);
-    chestCore.name = 'ChestCoreWeakPoint';
-    chestCore.position.set(0, 0.30, 0.30);
-    torso.add(chestCore);
-
-    // Removable Damaged Containment Armor Plates (shed progressively as armor depletes)
-    const chestPlateL = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.32, 0.64, 0.14)), damagedPlateMat);
-    chestPlateL.position.set(-0.27, 0.28, 0.29);
-    chestPlateL.rotation.z = 0.05;
-    torso.add(chestPlateL);
-    armorPlates.push(chestPlateL);
-
-    const chestPlateR = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.32, 0.56, 0.14)), armorMat);
-    chestPlateR.position.set(0.27, 0.25, 0.29);
-    chestPlateR.rotation.z = -0.07; // visibly damaged/canted plate
-    torso.add(chestPlateR);
-    armorPlates.push(chestPlateR);
-
-    const bellyPlate = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.78, 0.24, 0.60)), armorMat);
-    bellyPlate.position.set(0, -0.08, 0.02);
-    torso.add(bellyPlate);
-    armorPlates.push(bellyPlate);
-
-    // Reinforced shoulder pauldrons
-    const pauldronGeo = addGeo(new THREE.BoxGeometry(0.34, 0.34, 0.46));
-    const pauldronL = new THREE.Mesh(pauldronGeo, armorMat);
-    pauldronL.position.set(-0.55, 0.54, 0);
-    pauldronL.rotation.z = 0.12;
-    const pauldronR = new THREE.Mesh(pauldronGeo, damagedPlateMat);
-    pauldronR.position.set(0.55, 0.54, 0);
-    pauldronR.rotation.z = -0.14;
-    torso.add(pauldronL, pauldronR);
-    armorPlates.push(pauldronL, pauldronR);
-
-    // Pressurized containment reactor canister on back
-    const pack = new THREE.Mesh(addGeo(new THREE.CylinderGeometry(0.17, 0.17, 0.60, 10)), weakPointGlowMat);
-    pack.position.set(0, 0.30, -0.34);
-    torso.add(pack);
-    model.add(torso);
-
-    // Containment Helmet / Exposed Cracked Visor Head
-    const head = new THREE.Group();
-    head.name = 'Head';
-    head.position.set(0, 0.72, 0.06);
-    const skull = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.38, 0.40, 0.38)), underChassisMat);
-    skull.position.y = 0.20;
-    skull.castShadow = true;
-    const visor = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.32, 0.11, 0.10)), visorMat);
-    visor.position.set(0, 0.22, 0.19);
-    const helmetShell = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.45, 0.24, 0.45)), armorMat);
-    helmetShell.position.set(0, 0.33, 0);
-    helmetShell.castShadow = true;
-    armorPlates.push(helmetShell);
-    const collar = new THREE.Mesh(addGeo(new THREE.CylinderGeometry(0.24, 0.29, 0.14, 10)), damagedPlateMat);
-    collar.position.y = 0.02;
-    head.add(skull, visor, helmetShell, collar);
-    torso.add(head);
-
-    // Heavy Armored Arms & Gauntlets (shared geos per unit)
-    const armUpperGeo = addGeo(new THREE.BoxGeometry(0.24, 0.46, 0.24));
-    const armForeGeo = addGeo(new THREE.BoxGeometry(0.26, 0.44, 0.26));
-    const vambraceGeo = addGeo(new THREE.BoxGeometry(0.34, 0.40, 0.34));
-    const knuckleGeo = addGeo(new THREE.BoxGeometry(0.30, 0.10, 0.30));
-    const makeArm = (name: string, x: number) => {
-      const arm = new THREE.Group();
-      arm.name = name;
-      arm.position.set(x, 0.48, 0);
-      const upper = new THREE.Mesh(armUpperGeo, underChassisMat);
-      upper.position.y = -0.20;
-      const forearm = new THREE.Mesh(armForeGeo, underChassisMat);
-      forearm.position.y = -0.58;
-      const vambrace = new THREE.Mesh(vambraceGeo, armorMat);
-      vambrace.position.y = -0.56;
-      armorPlates.push(vambrace);
-      const knuckle = new THREE.Mesh(knuckleGeo, visorMat);
-      knuckle.position.y = -0.78;
-      arm.add(upper, forearm, vambrace, knuckle);
-      torso.add(arm);
-    };
-    makeArm('LeftArm', -0.56);
-    makeArm('RightArm', 0.56);
-
-    // Heavy Armored Legs
-    const thighGeo = addGeo(new THREE.BoxGeometry(0.28, 0.54, 0.30));
-    const shinGeo = addGeo(new THREE.BoxGeometry(0.30, 0.52, 0.32));
-    const greaveGeo = addGeo(new THREE.BoxGeometry(0.36, 0.44, 0.38));
-    const makeLeg = (name: string, x: number) => {
-      const leg = new THREE.Group();
-      leg.name = name;
-      leg.position.set(x, 1.04, 0);
-      const thigh = new THREE.Mesh(thighGeo, underChassisMat);
-      thigh.position.y = -0.26;
-      const shin = new THREE.Mesh(shinGeo, underChassisMat);
-      shin.position.y = -0.76;
-      const greave = new THREE.Mesh(greaveGeo, damagedPlateMat);
-      greave.position.y = -0.74;
-      armorPlates.push(greave);
-      leg.add(thigh, shin, greave);
-      model.add(leg);
-    };
-    makeLeg('LeftLeg', -0.24);
-    makeLeg('RightLeg', 0.24);
-
-    const tagRecursive = (obj: THREE.Object3D, isHead: boolean) => {
-      const headFlag = isHead || obj.name === 'Head';
-      obj.userData.zombieId = id;
-      obj.userData.isHead = headFlag;
-      for (const child of obj.children) tagRecursive(child, headFlag);
-    };
-    tagRecursive(model, false);
-    return { model, armorPlates, armorPlateMats, weakPointGlowMat };
   }
 
   public spawnArmoredUnitAt(
@@ -1002,9 +796,8 @@ export class ZombieManager {
     const torsoBaseY = torso ? torso.position.y : 1.24;
     const head = model.getObjectByName('Head') || null;
 
-    const glowLight = new THREE.PointLight(0x38d8ff, 4.0, 7.2, 1.7);
-    glowLight.position.set(0, 1.65, 0.35);
-    root.add(glowLight);
+    // No per-enemy dynamic PointLight (emissive visor & chest core preserve readability without light cost)
+    const glowLight: THREE.PointLight | null = null;
 
     // Vulnerable Head / Exposed Visor Hitbox (bypasses armor, headshot bonus)
     const headHitbox = new THREE.Mesh(this.armoredHeadHitboxGeo, this.hitboxMat);
@@ -1134,6 +927,9 @@ export class ZombieManager {
       isFrozen: false,
       chillAura: null,
       freezeShell: null,
+      prevWorldX: x,
+      prevWorldZ: zPos,
+      strideBlend: 0,
       disposableResources,
     };
 
@@ -1162,114 +958,8 @@ export class ZombieManager {
     return computeAgileSpeedBase(round, this.balanceConfig);
   }
 
-  private createAgileSubjectModel(
-    id: number,
-    disposable: Array<THREE.BufferGeometry | THREE.Material>
-  ): THREE.Group {
-    const model = new THREE.Group();
-    const fleshMat = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.65, metalness: 0.22 });
-    const harnessMat = new THREE.MeshStandardMaterial({ color: 0x1a1f26, roughness: 0.55, metalness: 0.45 });
-    const markingMat = new THREE.MeshStandardMaterial({
-      color: 0x3ef0d8,
-      emissive: 0x16c8b8,
-      emissiveIntensity: 2.6,
-      roughness: 0.20,
-    });
-    const eyeMat = new THREE.MeshStandardMaterial({
-      color: 0xa6ff44,
-      emissive: 0x76e818,
-      emissiveIntensity: 4.4,
-    });
-    const clawMat = new THREE.MeshStandardMaterial({ color: 0xc8d2d8, roughness: 0.30, metalness: 0.72 });
-    disposable.push(fleshMat, harnessMat, markingMat, eyeMat, clawMat);
-
-    const addGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-      disposable.push(g);
-      return g;
-    };
-
-    // Lean, hunched torso
-    const torso = new THREE.Group();
-    torso.name = 'Torso';
-    torso.position.set(0, 0.90, 0);
-    const body = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.36, 0.62, 0.24)), fleshMat);
-    body.position.y = 0.24;
-    body.castShadow = true;
-    torso.add(body);
-    const strap = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.39, 0.12, 0.27)), harnessMat);
-    strap.position.set(0, 0.34, 0);
-    torso.add(strap);
-    const chestStripe = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.26, 0.045, 0.28)), markingMat);
-    chestStripe.position.set(0, 0.34, 0.01);
-    torso.add(chestStripe);
-    const nodeGeo = addGeo(new THREE.ConeGeometry(0.04, 0.17, 5));
-    for (let i = 0; i < 3; i++) {
-      const node = new THREE.Mesh(nodeGeo, markingMat);
-      node.position.set(0, 0.12 + i * 0.17, -0.16);
-      node.rotation.x = -0.85;
-      torso.add(node);
-    }
-    model.add(torso);
-
-    // Hunched forward head with specimen collar & glowing eyes
-    const head = new THREE.Group();
-    head.name = 'Head';
-    head.position.set(0, 0.58, 0.10);
-    const skull = new THREE.Mesh(addGeo(new THREE.BoxGeometry(0.22, 0.26, 0.28)), fleshMat);
-    skull.position.y = 0.13;
-    const collar = new THREE.Mesh(addGeo(new THREE.CylinderGeometry(0.11, 0.13, 0.07, 8)), harnessMat);
-    collar.position.y = 0.01;
-    const eyeGeo = addGeo(new THREE.SphereGeometry(0.030, 6, 6));
-    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeL.position.set(-0.06, 0.16, 0.14);
-    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeR.position.set(0.06, 0.16, 0.14);
-    head.add(skull, collar, eyeL, eyeR);
-    torso.add(head);
-
-    // Long, gaunt clawed arms with glowing experimental forearm bands
-    const armLimbGeo = addGeo(new THREE.BoxGeometry(0.10, 0.68, 0.10));
-    const armBandGeo = addGeo(new THREE.BoxGeometry(0.12, 0.07, 0.12));
-    const clawGeo = addGeo(new THREE.ConeGeometry(0.04, 0.26, 4));
-    const makeArm = (name: string, x: number) => {
-      const arm = new THREE.Group();
-      arm.name = name;
-      arm.position.set(x, 0.46, 0.05);
-      const limb = new THREE.Mesh(armLimbGeo, fleshMat);
-      limb.position.y = -0.32;
-      const band = new THREE.Mesh(armBandGeo, markingMat);
-      band.position.y = -0.46;
-      const claw = new THREE.Mesh(clawGeo, clawMat);
-      claw.position.set(0, -0.74, 0.04);
-      claw.rotation.x = Math.PI + 0.25;
-      arm.add(limb, band, claw);
-      torso.add(arm);
-    };
-    makeArm('LeftArm', -0.24);
-    makeArm('RightArm', 0.24);
-
-    // Lean spring-like legs
-    const legLimbGeo = addGeo(new THREE.BoxGeometry(0.12, 0.86, 0.13));
-    const makeLeg = (name: string, x: number) => {
-      const leg = new THREE.Group();
-      leg.name = name;
-      leg.position.set(x, 0.86, 0);
-      const limb = new THREE.Mesh(legLimbGeo, fleshMat);
-      limb.position.y = -0.43;
-      leg.add(limb);
-      model.add(leg);
-    };
-    makeLeg('LeftLeg', -0.13);
-    makeLeg('RightLeg', 0.13);
-
-    const tagRecursive = (obj: THREE.Object3D, isHead: boolean) => {
-      const headFlag = isHead || obj.name === 'Head';
-      obj.userData.zombieId = id;
-      obj.userData.isHead = headFlag;
-      for (const child of obj.children) tagRecursive(child, headFlag);
-    };
-    tagRecursive(model, false);
-    return model;
+  private createAgileSubjectModel(id: number): THREE.Group {
+    return buildAgileSubjectVisual(this.agileTemplate, id).model;
   }
 
   public spawnAgileSubjectAt(
@@ -1282,7 +972,7 @@ export class ZombieManager {
     const root = new THREE.Group();
     const id = this.nextId++;
     const disposableResources: Array<THREE.BufferGeometry | THREE.Material> = [];
-    const model = this.createAgileSubjectModel(id, disposableResources);
+    const model = this.createAgileSubjectModel(id);
     root.add(model);
     root.position.set(x, 0, zPos);
     root.rotation.y = yaw;
@@ -1292,9 +982,8 @@ export class ZombieManager {
     const torsoBaseY = torso ? torso.position.y : 0.90;
     const head = model.getObjectByName('Head') || null;
 
-    const agileLight = new THREE.PointLight(0x28e8cf, 2.6, 5.2, 1.8);
-    agileLight.position.set(0, 1.30, 0.12);
-    root.add(agileLight);
+    // No per-enemy dynamic PointLight (restrained biometric LEDs & eyes keep readability crisp)
+    const agileLight: THREE.PointLight | null = null;
 
     const headHitbox = new THREE.Mesh(this.agileHeadHitboxGeo, this.hitboxMat);
     headHitbox.name = 'HeadHitbox';
@@ -1409,6 +1098,9 @@ export class ZombieManager {
       isFrozen: false,
       chillAura: null,
       freezeShell: null,
+      prevWorldX: x,
+      prevWorldZ: zPos,
+      strideBlend: 0,
       disposableResources,
     };
 
@@ -2331,29 +2023,46 @@ export class ZombieManager {
 
       if (z.aiState === 'DEAD') {
         z.deathTimer -= dt;
-        const maxDeath = z.type === 'ember_hound' ? 0.95 : 1.15;
-        const p = Math.min(1, 1 - z.deathTimer / maxDeath);
+        const maxDeath = z.type === 'ember_hound' ? 0.95 : z.type === 'armored_unit' ? 1.45 : 1.15;
+        const p = Math.min(1, Math.max(0, 1 - z.deathTimer / maxDeath));
+        const ease = p * p * (3 - 2 * p);
         if (z.type === 'ember_hound') {
-          // Fiery hound collapse onto its side while embers fade and shrink
-          z.root.rotation.z = p * (Math.PI * 0.48);
-          z.root.position.y = Math.max(-0.08, -p * 0.08);
-          if (z.houndLight) {
-            z.houndLight.intensity = Math.max(0, 5.5 * (1 - p));
-          }
+          // Grounded canine collapse onto its side while ember wisps rise and dissipate
+          z.root.rotation.z = ease * (Math.PI * 0.46) * z.flankSign;
+          z.root.position.y = Math.max(-0.04, -ease * 0.04);
+          if (z.head) z.head.rotation.x = THREE.MathUtils.lerp(z.head.rotation.x, 0.25, 0.16);
+          if (z.frontLeftLeg) z.frontLeftLeg.rotation.x = THREE.MathUtils.lerp(z.frontLeftLeg.rotation.x, 0.45, 0.16);
+          if (z.frontRightLeg) z.frontRightLeg.rotation.x = THREE.MathUtils.lerp(z.frontRightLeg.rotation.x, -0.25, 0.16);
           for (let f = 0; f < z.flameParticles.length; f++) {
             const fp = z.flameParticles[f];
-            fp.mesh.position.y = fp.baseY + p * 0.55;
-            fp.mesh.scale.setScalar(Math.max(0.01, (1 - p) * 1.3));
+            fp.mesh.position.y = fp.baseY + p * 0.45;
+            fp.mesh.scale.setScalar(Math.max(0.01, (1 - p) * 1.1));
           }
         } else if (z.isCrawler) {
           if (z.torso) {
-            z.torso.position.y = THREE.MathUtils.lerp(0.24, 0.10, p);
-            z.torso.rotation.x = THREE.MathUtils.lerp(1.24, 1.54, p);
+            z.torso.position.y = THREE.MathUtils.lerp(0.24, 0.10, ease);
+            z.torso.rotation.x = THREE.MathUtils.lerp(1.24, 1.54, ease);
           }
-          if (z.head) z.head.rotation.x = THREE.MathUtils.lerp(-0.82, -0.15, p);
+          if (z.head) z.head.rotation.x = THREE.MathUtils.lerp(-0.82, -0.10, ease);
+          if (z.leftArm) z.leftArm.rotation.z = THREE.MathUtils.lerp(z.leftArm.rotation.z, 0.55, 0.15);
+          if (z.rightArm) z.rightArm.rotation.z = THREE.MathUtils.lerp(z.rightArm.rotation.z, -0.55, 0.15);
         } else {
-          z.root.rotation.x = -p * (Math.PI * 0.48);
-          z.root.position.y = -p * 0.12;
+          // Articulated fall: slight slump then backward/sideways collapse with limb splay
+          const slump = Math.min(1, p * 2.2);
+          z.root.rotation.x = -ease * (Math.PI * 0.47);
+          z.root.rotation.z = ease * 0.14 * z.flankSign;
+          z.root.position.y = -ease * (z.type === 'armored_unit' ? 0.14 : 0.08);
+          if (z.head) z.head.rotation.x = THREE.MathUtils.lerp(z.head.rotation.x, -0.35 * slump, 0.18);
+          if (z.leftArm) {
+            z.leftArm.rotation.x = THREE.MathUtils.lerp(z.leftArm.rotation.x, -0.35, 0.16);
+            z.leftArm.rotation.z = THREE.MathUtils.lerp(z.leftArm.rotation.z, 0.42, 0.16);
+          }
+          if (z.rightArm) {
+            z.rightArm.rotation.x = THREE.MathUtils.lerp(z.rightArm.rotation.x, -0.20, 0.16);
+            z.rightArm.rotation.z = THREE.MathUtils.lerp(z.rightArm.rotation.z, -0.46, 0.16);
+          }
+          if (z.leftLeg) z.leftLeg.rotation.x = THREE.MathUtils.lerp(z.leftLeg.rotation.x, 0.22 * slump, 0.16);
+          if (z.rightLeg) z.rightLeg.rotation.x = THREE.MathUtils.lerp(z.rightLeg.rotation.x, -0.14 * slump, 0.16);
         }
         if (z.deathTimer <= 0) {
           this.disposeZombie(z);
@@ -3186,9 +2895,11 @@ export class ZombieManager {
     // ------------------------------------------------------------
     this.animFrameCounter = (this.animFrameCounter + 1) & 0x7fffffff;
     const nowSec = performance.now() * 0.001;
-    const allowHoundLights = this.lightingQuality !== 'low';
     const flameBudget =
-      this.particleQuality === 'minimal' ? 0 : this.particleQuality === 'low' ? 2 : this.particleQuality === 'medium' ? 4 : 99;
+      this.particleQuality === 'minimal' ? 0 : this.particleQuality === 'low' ? 2 : this.particleQuality === 'medium' ? 4 : 6;
+    const smoothRate = 1 - Math.exp(-14 * Math.min(dt, 0.05));
+    const fastRate = 1 - Math.exp(-20 * Math.min(dt, 0.05));
+    const lerp = THREE.MathUtils.lerp;
 
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
@@ -3200,6 +2911,17 @@ export class ZombieManager {
           ? getSurfaceHeightAt(z.root.position.x, z.root.position.z)
           : 0;
 
+      // Track actual horizontal motion to eliminate foot sliding when stopped, attacking, or blocked
+      const movedDist = Math.hypot(z.root.position.x - z.prevWorldX, z.root.position.z - z.prevWorldZ);
+      z.prevWorldX = z.root.position.x;
+      z.prevWorldZ = z.root.position.z;
+      const actualSpeed = dt > 1e-4 ? movedDist / dt : 0;
+      const targetStrideBlend =
+        z.isFrozen
+          ? 0
+          : Math.min(1, actualSpeed / Math.max(0.55, z.speed * 0.55));
+      z.strideBlend = lerp(z.strideBlend, targetStrideBlend, smoothRate);
+
       // Distance-based LOD throttling for decorative limb animations only (movement, hitboxes, AI stay 100% full-rate)
       const dxP = z.root.position.x - playerX;
       const dzP = z.root.position.z - playerZ;
@@ -3209,88 +2931,94 @@ export class ZombieManager {
         if (z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') {
           z.root.position.y = baseFloorY;
         }
-        if (z.houndLight) {
-          z.houndLight.visible = false;
-        }
         continue;
       }
 
-      const stride = Math.sin(z.walkPhase);
+      const sb = z.strideBlend;
+      const stride = Math.sin(z.walkPhase) * sb;
       const flinch = z.meleeFlinchTimer > 0 ? Math.sin((z.meleeFlinchTimer / 0.38) * Math.PI) : 0;
-      const staggerTilt = (z.staggerTimer > 0 ? -0.30 * Math.min(1, z.staggerTimer / 0.24) : 0) - flinch * 0.36;
+      const staggerTilt = (z.staggerTimer > 0 ? -0.28 * Math.min(1, z.staggerTimer / 0.24) : 0) - flinch * 0.34;
 
       if (z.type === 'ember_hound') {
         const isLunging = z.lungeTimer > 0;
         const lungeP = isLunging ? 1 - z.lungeTimer / Math.max(0.01, z.lungeDuration) : 0;
         const lungeArc = isLunging ? Math.sin(lungeP * Math.PI) : 0;
-        const gallopBounce = isLunging ? lungeArc * 0.48 : Math.abs(Math.sin(z.walkPhase)) * 0.085;
+        const gallopBounce = isLunging ? lungeArc * 0.44 : Math.abs(Math.sin(z.walkPhase)) * 0.068 * sb;
         z.root.position.y = baseFloorY + gallopBounce;
 
-        const frontSwing = isLunging ? -0.92 * lungeArc : Math.sin(z.walkPhase) * 0.82;
-        const backSwing = isLunging ? 0.85 * lungeArc : Math.sin(z.walkPhase + 2.35) * 0.86;
-        if (z.frontLeftLeg) z.frontLeftLeg.rotation.x = frontSwing;
-        if (z.frontRightLeg) z.frontRightLeg.rotation.x = isLunging ? frontSwing : Math.sin(z.walkPhase + 0.35) * 0.82;
-        if (z.backLeftLeg) z.backLeftLeg.rotation.x = backSwing;
-        if (z.backRightLeg) z.backRightLeg.rotation.x = isLunging ? backSwing : Math.sin(z.walkPhase + 2.70) * 0.86;
+        const targetFrontL = isLunging ? -0.88 * lungeArc : Math.sin(z.walkPhase) * 0.78 * sb;
+        const targetFrontR = isLunging ? -0.88 * lungeArc : Math.sin(z.walkPhase + 0.38) * 0.78 * sb;
+        const targetBackL = isLunging ? 0.82 * lungeArc : Math.sin(z.walkPhase + 2.35) * 0.80 * sb;
+        const targetBackR = isLunging ? 0.82 * lungeArc : Math.sin(z.walkPhase + 2.72) * 0.80 * sb;
+        if (z.frontLeftLeg) z.frontLeftLeg.rotation.x = lerp(z.frontLeftLeg.rotation.x, targetFrontL, fastRate);
+        if (z.frontRightLeg) z.frontRightLeg.rotation.x = lerp(z.frontRightLeg.rotation.x, targetFrontR, fastRate);
+        if (z.backLeftLeg) z.backLeftLeg.rotation.x = lerp(z.backLeftLeg.rotation.x, targetBackL, fastRate);
+        if (z.backRightLeg) z.backRightLeg.rotation.x = lerp(z.backRightLeg.rotation.x, targetBackR, fastRate);
 
         if (z.torso) {
           z.torso.position.y = z.torsoBaseY;
-          z.torso.rotation.x = isLunging
-            ? THREE.MathUtils.lerp(-0.28, 0.24, lungeP) + staggerTilt * 0.4
-            : Math.cos(z.walkPhase) * 0.14 + staggerTilt * 0.5;
-          z.torso.rotation.y = flinch * 0.32 * z.meleeFlinchSide;
-          z.torso.rotation.z = stride * 0.06 + flinch * 0.14 * z.meleeFlinchSide;
+          const tRx = isLunging
+            ? lerp(-0.26, 0.22, lungeP) + staggerTilt * 0.35
+            : Math.cos(z.walkPhase) * 0.12 * sb + staggerTilt * 0.45;
+          z.torso.rotation.x = lerp(z.torso.rotation.x, tRx, smoothRate);
+          z.torso.rotation.y = lerp(z.torso.rotation.y, flinch * 0.28 * z.meleeFlinchSide, fastRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.05 + flinch * 0.12 * z.meleeFlinchSide, smoothRate);
         }
         if (z.head) {
-          z.head.rotation.x = isLunging ? -0.18 + lungeArc * 0.26 : -0.08 + staggerTilt * 0.4;
-          z.head.rotation.y = Math.sin(z.walkPhase * 0.5) * 0.08;
+          const hRx = isLunging ? -0.16 + lungeArc * 0.24 : -0.06 + staggerTilt * 0.35;
+          z.head.rotation.x = lerp(z.head.rotation.x, hRx, smoothRate);
+          z.head.rotation.y = lerp(z.head.rotation.y, Math.sin(z.walkPhase * 0.5) * 0.07 * sb, smoothRate);
         }
         if (z.tail) {
-          z.tail.rotation.y = Math.sin(z.walkPhase * 1.4) * 0.35;
-          z.tail.rotation.x = isLunging ? -0.35 : Math.cos(z.walkPhase) * 0.18;
+          z.tail.rotation.y = lerp(z.tail.rotation.y, Math.sin(z.walkPhase * 1.3 + nowSec * 2.5) * 0.28, smoothRate);
+          z.tail.rotation.x = lerp(z.tail.rotation.x, isLunging ? -0.32 : Math.cos(z.walkPhase) * 0.14 * sb, smoothRate);
         }
 
-        if (z.houndLight) {
-          const lightVisible = allowHoundLights && distSqToPlayer < 22 * 22;
-          z.houndLight.visible = lightVisible;
-          if (lightVisible) {
-            z.houndLight.intensity = 3.8 + Math.sin(nowSec * 19 + z.id * 3.1) * 1.1 + (isLunging ? 2.2 : 0);
-          }
-        }
+        // Restrained rising ember wisps
         for (let f = 0; f < z.flameParticles.length; f++) {
           const fp = z.flameParticles[f];
-          const showFlame = f < flameBudget && distSqToPlayer < 24 * 24;
+          const showFlame = f < flameBudget && distSqToPlayer < 22 * 22;
           fp.mesh.visible = showFlame;
           if (!showFlame) continue;
           const cycle = (nowSec * fp.speed + fp.phase) % 1.0;
           fp.mesh.position.set(
-            fp.baseX + Math.sin(nowSec * 9 + fp.phase) * 0.045,
-            fp.baseY + cycle * 0.28,
-            fp.baseZ - cycle * 0.14
+            fp.baseX + Math.sin(nowSec * 7 + fp.phase) * 0.03,
+            fp.baseY + cycle * 0.22,
+            fp.baseZ - cycle * 0.12
           );
-          const sc = (1 - cycle * 0.65) * (0.85 + Math.sin(nowSec * 15 + fp.phase) * 0.22);
-          fp.mesh.scale.setScalar(Math.max(0.15, sc));
-          fp.mesh.rotation.y = nowSec * 5 + fp.phase;
+          const sc = (1 - cycle * 0.72) * (0.78 + Math.sin(nowSec * 12 + fp.phase) * 0.18);
+          fp.mesh.scale.set(Math.max(0.12, sc * 0.85), Math.max(0.15, sc * 1.15), Math.max(0.12, sc * 0.85));
+          fp.mesh.rotation.y = nowSec * 3.5 + fp.phase;
         }
       } else if (z.type === 'armored_unit') {
-        z.root.position.y = baseFloorY + Math.abs(Math.sin(z.walkPhase)) * 0.035;
         const charging = z.chargeTimer > 0;
         const windingUp = z.slamWindupTimer > 0;
         const slamSwing = Math.sin(z.attackAnim * Math.PI);
-        if (z.leftLeg) z.leftLeg.rotation.x = stride * (charging ? 0.62 : 0.36);
-        if (z.rightLeg) z.rightLeg.rotation.x = -stride * (charging ? 0.62 : 0.36);
+        z.root.position.y = baseFloorY + Math.abs(Math.sin(z.walkPhase)) * 0.028 * sb;
+
+        const legAmp = charging ? 0.56 : 0.34;
+        if (z.leftLeg) z.leftLeg.rotation.x = lerp(z.leftLeg.rotation.x, stride * legAmp, smoothRate);
+        if (z.rightLeg) z.rightLeg.rotation.x = lerp(z.rightLeg.rotation.x, -stride * legAmp, smoothRate);
         if (z.torso) {
           z.torso.position.y = z.torsoBaseY;
-          z.torso.rotation.x = (charging ? 0.26 : 0.10) + (windingUp ? -0.26 : slamSwing * 0.36) + staggerTilt * 0.3;
-          z.torso.rotation.z = stride * 0.055;
+          const tRx = (charging ? 0.22 : 0.08) + (windingUp ? -0.22 : slamSwing * 0.30) + staggerTilt * 0.25;
+          z.torso.rotation.x = lerp(z.torso.rotation.x, tRx, smoothRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.045, smoothRate);
         }
+        if (z.head) {
+          z.head.rotation.x = lerp(z.head.rotation.x, (windingUp ? -0.18 : 0.04) + staggerTilt * 0.3, smoothRate);
+        }
+        // Outward shoulder clearance prevents gauntlets/arms clipping into heavy pauldrons
+        const armOut = windingUp ? 0.28 : 0.16;
+        const targetLArmX = windingUp ? -2.15 : -0.28 - slamSwing * 1.35 + stride * 0.22;
+        const targetRArmX = windingUp ? -2.15 : -0.28 - slamSwing * 1.35 - stride * 0.22;
         if (z.leftArm) {
-          z.leftArm.rotation.x = windingUp ? -2.4 : -0.35 - slamSwing * 1.5 + stride * 0.2;
-          z.leftArm.rotation.z = 0.16;
+          z.leftArm.rotation.x = lerp(z.leftArm.rotation.x, targetLArmX, fastRate);
+          z.leftArm.rotation.z = lerp(z.leftArm.rotation.z, armOut, smoothRate);
         }
         if (z.rightArm) {
-          z.rightArm.rotation.x = windingUp ? -2.4 : -0.35 - slamSwing * 1.5 - stride * 0.2;
-          z.rightArm.rotation.z = -0.16;
+          z.rightArm.rotation.x = lerp(z.rightArm.rotation.x, targetRArmX, fastRate);
+          z.rightArm.rotation.z = lerp(z.rightArm.rotation.z, -armOut, smoothRate);
         }
         // Clear armor hit flash & damage tint on containment armor plates
         for (let m = 0; m < z.armorPlateMats.length; m++) {
@@ -3304,105 +3032,100 @@ export class ZombieManager {
           }
         }
         if (z.weakPointGlowMat) {
-          const basePulse = (z.armorBroken ? 4.8 : 3.1) + Math.sin(nowSec * 6.5 + z.id) * 0.65;
-          z.weakPointGlowMat.emissiveIntensity = z.armorFlashTimer > 0 ? basePulse + 2.2 : basePulse;
-        }
-        if (z.houndLight) {
-          const lightVisible = allowHoundLights && distSqToPlayer < 22 * 22;
-          z.houndLight.visible = lightVisible;
-          if (lightVisible) {
-            z.houndLight.intensity = charging || windingUp ? 7.8 : z.armorBroken ? 5.2 : 3.6;
-          }
+          const basePulse = (z.armorBroken ? 3.2 : 2.1) + Math.sin(nowSec * 6.5 + z.id) * 0.40;
+          z.weakPointGlowMat.emissiveIntensity = z.armorFlashTimer > 0 ? basePulse + 1.6 : basePulse;
         }
       } else if (z.isCrawler) {
         z.root.position.y = baseFloorY;
         const crawlSwipe = Math.sin(z.attackAnim * Math.PI);
         if (z.torso) {
-          z.torso.position.y = z.torsoBaseY + crawlSwipe * 0.14;
-          z.torso.rotation.x = 1.24 - crawlSwipe * 0.42 + staggerTilt * 0.45;
-          z.torso.rotation.y = stride * 0.16 + flinch * 0.35 * z.meleeFlinchSide;
-          z.torso.rotation.z = stride * 0.12 + flinch * 0.15 * z.meleeFlinchSide;
+          z.torso.position.y = lerp(z.torso.position.y, z.torsoBaseY + crawlSwipe * 0.12, smoothRate);
+          z.torso.rotation.x = lerp(z.torso.rotation.x, 1.24 - crawlSwipe * 0.38 + staggerTilt * 0.4, smoothRate);
+          z.torso.rotation.y = lerp(z.torso.rotation.y, stride * 0.15 + flinch * 0.32 * z.meleeFlinchSide, smoothRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.10 + flinch * 0.14 * z.meleeFlinchSide, smoothRate);
         }
         if (z.head) {
-          z.head.rotation.x = -0.82 + crawlSwipe * 0.25 + staggerTilt * 0.5;
-          z.head.rotation.z = -stride * 0.14 - flinch * 0.18 * z.meleeFlinchSide;
+          z.head.rotation.x = lerp(z.head.rotation.x, -0.82 + crawlSwipe * 0.24 + staggerTilt * 0.45, smoothRate);
+          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.12 - flinch * 0.16 * z.meleeFlinchSide, smoothRate);
         }
         if (z.leftArm) {
-          z.leftArm.rotation.x = -1.15 + stride * 0.65 - crawlSwipe * 0.85 - flinch * 0.4;
-          z.leftArm.rotation.z = 0.24 + Math.max(0, stride) * 0.15;
+          z.leftArm.rotation.x = lerp(z.leftArm.rotation.x, -1.25 + stride * 0.62 - crawlSwipe * 0.80 - flinch * 0.35, fastRate);
+          z.leftArm.rotation.z = lerp(z.leftArm.rotation.z, 0.26 + Math.max(0, stride) * 0.14, smoothRate);
         }
         if (z.rightArm) {
-          z.rightArm.rotation.x = -1.15 - stride * 0.65 - crawlSwipe * 0.95 - flinch * 0.4;
-          z.rightArm.rotation.z = -0.24 - Math.max(0, -stride) * 0.15;
+          z.rightArm.rotation.x = lerp(z.rightArm.rotation.x, -1.25 - stride * 0.62 - crawlSwipe * 0.90 - flinch * 0.35, fastRate);
+          z.rightArm.rotation.z = lerp(z.rightArm.rotation.z, -0.26 - Math.max(0, -stride) * 0.14, smoothRate);
         }
       } else if (z.movementType === 'sprinter' || z.type === 'agile_subject') {
         const isBreaking = z.entryPhase === 'breaking_barricade';
         const isAgile = z.type === 'agile_subject';
         const isWindingLunge = isAgile && z.lungeWindupTimer > 0;
-        const strideAmp = isBreaking || isWindingLunge ? 0.10 : isAgile ? 1.02 : 0.82;
+        const strideAmp = isBreaking || isWindingLunge ? 0.08 : isAgile ? 0.92 : 0.76;
         const isLunging = isAgile && z.lungeTimer > 0;
-        const lungeArc = isLunging ? Math.sin((1 - z.lungeTimer / Math.max(0.01, z.lungeDuration)) * Math.PI) * 0.32 : 0;
-        const crouchDip = isWindingLunge ? -0.18 : 0;
-        const runBounce = isBreaking || z.entryPhase === 'climbing_in' || isWindingLunge ? 0 : Math.abs(Math.cos(z.walkPhase)) * 0.065;
+        const lungeArc = isLunging ? Math.sin((1 - z.lungeTimer / Math.max(0.01, z.lungeDuration)) * Math.PI) * 0.30 : 0;
+        const crouchDip = isWindingLunge ? -0.14 : 0;
+        const runBounce = isBreaking || z.entryPhase === 'climbing_in' || isWindingLunge ? 0 : Math.abs(Math.cos(z.walkPhase)) * 0.052 * sb;
         if (z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') {
-          z.root.position.y = baseFloorY + runBounce + lungeArc + crouchDip;
+          z.root.position.y = Math.max(baseFloorY + crouchDip, baseFloorY + runBounce + lungeArc + crouchDip);
         }
-        if (z.leftLeg) z.leftLeg.rotation.x = stride * strideAmp;
-        if (z.rightLeg) z.rightLeg.rotation.x = -stride * strideAmp;
+        if (z.leftLeg) z.leftLeg.rotation.x = lerp(z.leftLeg.rotation.x, stride * strideAmp, fastRate);
+        if (z.rightLeg) z.rightLeg.rotation.x = lerp(z.rightLeg.rotation.x, -stride * strideAmp, fastRate);
 
-        const swipe = Math.sin(z.attackAnim * Math.PI) * 1.45;
+        const swipe = Math.sin(z.attackAnim * Math.PI) * 1.25;
         if (z.torso) {
           z.torso.position.y = z.torsoBaseY;
-          z.torso.rotation.x = (isWindingLunge ? 0.82 : isAgile ? 0.54 : 0.34) + staggerTilt;
-          z.torso.rotation.y = stride * 0.14 + flinch * 0.42 * z.meleeFlinchSide;
-          z.torso.rotation.z = stride * 0.10 + flinch * 0.16 * z.meleeFlinchSide;
+          const tRx = (isWindingLunge ? 0.72 : isAgile ? 0.44 : 0.28) + staggerTilt;
+          z.torso.rotation.x = lerp(z.torso.rotation.x, tRx, smoothRate);
+          z.torso.rotation.y = lerp(z.torso.rotation.y, stride * 0.13 + flinch * 0.38 * z.meleeFlinchSide, smoothRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.08 + flinch * 0.14 * z.meleeFlinchSide, smoothRate);
         }
         if (z.head) {
-          z.head.rotation.x = (isWindingLunge ? -0.52 : isAgile ? -0.34 : -0.26) + staggerTilt * 0.85 - flinch * 0.25;
-          z.head.rotation.z = -stride * 0.14 - flinch * 0.22 * z.meleeFlinchSide;
+          const hRx = (isWindingLunge ? -0.44 : isAgile ? -0.28 : -0.20) + staggerTilt * 0.75 - flinch * 0.22;
+          z.head.rotation.x = lerp(z.head.rotation.x, hRx, smoothRate);
+          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.11 - flinch * 0.20 * z.meleeFlinchSide, smoothRate);
         }
+        // Natural forward reaching/sprinting arms matching relaxed-elbow GLB without clipping torso
+        const baseArmX = isWindingLunge ? -1.06 : isAgile ? -0.92 : -0.88;
+        const baseOutZ = isWindingLunge ? 0.22 : isAgile ? 0.12 : 0.09;
         if (z.leftArm) {
-          z.leftArm.rotation.x = (isWindingLunge ? -1.45 : -0.62 - stride * 0.52) - swipe - flinch * 0.55;
-          z.leftArm.rotation.z = 0.12 + flinch * 0.35;
+          z.leftArm.rotation.x = lerp(z.leftArm.rotation.x, baseArmX - stride * 0.46 - swipe - flinch * 0.48, fastRate);
+          z.leftArm.rotation.z = lerp(z.leftArm.rotation.z, baseOutZ + flinch * 0.32, smoothRate);
         }
         if (z.rightArm) {
-          z.rightArm.rotation.x = (isWindingLunge ? -1.45 : -0.62 + stride * 0.52) - swipe * 0.95 - flinch * 0.45;
-          z.rightArm.rotation.z = -0.12 - flinch * 0.35;
-        }
-        if (isAgile && z.houndLight) {
-          const lightVisible = allowHoundLights && distSqToPlayer < 20 * 20;
-          z.houndLight.visible = lightVisible;
-          if (lightVisible) {
-            z.houndLight.intensity = isWindingLunge ? 6.8 : isLunging ? 5.2 : 2.6;
-          }
+          z.rightArm.rotation.x = lerp(z.rightArm.rotation.x, baseArmX + stride * 0.46 - swipe * 0.92 - flinch * 0.42, fastRate);
+          z.rightArm.rotation.z = lerp(z.rightArm.rotation.z, -baseOutZ - flinch * 0.32, smoothRate);
         }
       } else {
         const isBreaking = z.entryPhase === 'breaking_barricade';
-        const strideAmp = isBreaking ? 0.08 : 0.46;
+        const strideAmp = isBreaking ? 0.06 : 0.44;
+        const walkBounce = isBreaking || z.entryPhase === 'climbing_in' ? 0 : Math.abs(Math.sin(z.walkPhase)) * 0.022 * sb;
         if (z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') {
-          z.root.position.y = baseFloorY;
+          z.root.position.y = baseFloorY + walkBounce;
         }
-        if (z.leftLeg) z.leftLeg.rotation.x = stride * strideAmp;
-        if (z.rightLeg) z.rightLeg.rotation.x = -stride * strideAmp;
+        if (z.leftLeg) z.leftLeg.rotation.x = lerp(z.leftLeg.rotation.x, stride * strideAmp, smoothRate);
+        if (z.rightLeg) z.rightLeg.rotation.x = lerp(z.rightLeg.rotation.x, -stride * strideAmp, smoothRate);
 
-        const swipe = Math.sin(z.attackAnim * Math.PI) * 1.05;
+        const swipe = Math.sin(z.attackAnim * Math.PI) * 0.95;
+        // Subtle per-zombie natural shamble asymmetry
+        const idleBreath = Math.sin(nowSec * 2.1 + z.id * 1.7) * 0.03;
         if (z.torso) {
           z.torso.position.y = z.torsoBaseY;
-          z.torso.rotation.x = 0.12 + staggerTilt;
-          z.torso.rotation.y = flinch * 0.42 * z.meleeFlinchSide;
-          z.torso.rotation.z = stride * 0.065 + flinch * 0.16 * z.meleeFlinchSide;
+          z.torso.rotation.x = lerp(z.torso.rotation.x, 0.14 + idleBreath + staggerTilt, smoothRate);
+          z.torso.rotation.y = lerp(z.torso.rotation.y, stride * 0.07 + flinch * 0.38 * z.meleeFlinchSide, smoothRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.06 + flinch * 0.14 * z.meleeFlinchSide, smoothRate);
         }
         if (z.head) {
-          z.head.rotation.z = -stride * 0.10 - flinch * 0.22 * z.meleeFlinchSide;
-          z.head.rotation.x = staggerTilt * 0.85 - flinch * 0.25;
+          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.09 + z.flankSign * 0.05 - flinch * 0.20 * z.meleeFlinchSide, smoothRate);
+          z.head.rotation.x = lerp(z.head.rotation.x, -0.06 + staggerTilt * 0.75 - flinch * 0.22, smoothRate);
         }
+        // Natural outstretched zombie arms with slight outward clearance to prevent chest clipping
         if (z.leftArm) {
-          z.leftArm.rotation.x = -0.22 + stride * 0.18 - swipe - flinch * 0.55;
-          z.leftArm.rotation.z = flinch * 0.35;
+          z.leftArm.rotation.x = lerp(z.leftArm.rotation.x, -0.78 + stride * 0.22 - swipe - flinch * 0.48, fastRate);
+          z.leftArm.rotation.z = lerp(z.leftArm.rotation.z, 0.09 + flinch * 0.30, smoothRate);
         }
         if (z.rightArm) {
-          z.rightArm.rotation.x = -0.22 - stride * 0.18 - swipe * 0.85 - flinch * 0.45;
-          z.rightArm.rotation.z = -flinch * 0.35;
+          z.rightArm.rotation.x = lerp(z.rightArm.rotation.x, -0.72 - stride * 0.22 - swipe * 0.85 - flinch * 0.42, fastRate);
+          z.rightArm.rotation.z = lerp(z.rightArm.rotation.z, -0.09 - flinch * 0.30, smoothRate);
         }
       }
     }

@@ -90,6 +90,8 @@ export interface FacilityMap {
   reactorRing: THREE.Mesh;
   zombieTemplate: THREE.Group | null;
   houndTemplate: THREE.Group | null;
+  agileTemplate: THREE.Group | null;
+  armoredTemplate: THREE.Group | null;
   ordnanceLocations: Array<{ x: number; z: number; facing: number; zone: ZoneId }>;
   setPowerState(on: boolean): void;
   getZoneAt(x: number, z: number): ZoneId;
@@ -434,9 +436,11 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   // Load all GLB hero models in parallel
-  const [zombieGlb, houndGlb, lockerGlb, overclockGlb, stimGlb, genGlb] = await Promise.all([
+  const [zombieGlb, houndGlb, agileGlb, armoredGlb, lockerGlb, overclockGlb, stimGlb, genGlb] = await Promise.all([
     loadGlb('assets/models/zombie.glb'),
     loadGlb('assets/models/ember_hound.glb'),
+    loadGlb('assets/models/agile_subject.glb'),
+    loadGlb('assets/models/armored_unit.glb'),
     loadGlb('assets/models/ordnance_locker.glb'),
     loadGlb('assets/models/overclock_station.glb'),
     loadGlb('assets/models/biostim_machine.glb'),
@@ -2002,7 +2006,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     new THREE.MeshStandardMaterial({
       color: 0x38e2ff,
       emissive: 0x18b4e6,
-      emissiveIntensity: 2.2,
+      emissiveIntensity: 1.15,
       roughness: 0.2,
       metalness: 0.6,
     })
@@ -4026,6 +4030,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     reactorRing,
     zombieTemplate: zombieGlb,
     houndTemplate: houndGlb,
+    agileTemplate: agileGlb,
+    armoredTemplate: armoredGlb,
     ordnanceLocations,
     setPowerState,
     getZoneAt,

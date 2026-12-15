@@ -12,6 +12,7 @@ import {
   LastShotTelemetry,
   MeleeWeaponDef,
   MeleeWeaponId,
+  OpticDiagnosticsSnapshot,
   PlayerSettings,
   PlayerStance,
   PowerUpType,
@@ -58,6 +59,7 @@ import {
   createWeaponInstance,
   getEffectiveStats,
   getOrdnanceDisplayPoolIds,
+  getWeaponOpticConfig,
   getOrdnancePoolWeights,
   rollOrdnanceWeapon,
 } from './weapons';
@@ -101,6 +103,7 @@ import {
   matchGraphicsPreset,
   sanitizeGraphicsSettings,
 } from './graphics';
+import { CinematicVfxManager, createDirectionalMuzzleFlash } from './vfx';
 import {
   DevBridge,
   DevDebugVisFlags,
@@ -287,9 +290,17 @@ class ProjectAftermathGame {
   private grenadePivot = new THREE.Group();
   private grenadeBodyMat = new THREE.MeshStandardMaterial({ color: 0x3b4736, roughness: 0.65, metalness: 0.45 });
   private grenadeLedMat = new THREE.MeshBasicMaterial({ color: 0xff3b22 });
-  private muzzleFlashMesh: THREE.Mesh;
+  private muzzleFlashMesh: THREE.Group;
+  private muzzleFlashMats: {
+    starMat: THREE.MeshBasicMaterial;
+    plumeMat: THREE.MeshBasicMaterial;
+    coreMat: THREE.MeshBasicMaterial;
+  };
   private muzzleLight: THREE.PointLight;
   private muzzleFlashTimer = 0;
+  private muzzleFlashMaxTimer = 0.055;
+  private muzzleLightPeak = 7.5;
+  private vfxMgr!: CinematicVfxManager;
 
   // Active VFX & reusable raycaster
   private tracers: Tracer[] = [];
@@ -484,6 +495,13 @@ class ProjectAftermathGame {
   private adsOverride = false;
   private recoilOffset = 0;
   private recoilPitch = 0;
+  private recoilRoll = 0;
+  private weaponDrawTimer = 0;
+  private readonly weaponDrawDuration = 0.20;
+  private sprintAnimBlend = 0;
+  private actionCycleTimer = 0;
+  private actionCycleDuration = 0.42;
+  private slideBlowback = 0;
   private bobPhase = 0;
   private hitmarkerTimer = 0;
   private hitmarkerHead = false;
@@ -626,9 +644,14 @@ class ProjectAftermathGame {
   private elValAmbientVol = document.getElementById('val-ambient-vol')!;
   private elOptMuteAudio = document.getElementById('opt-mute-audio')!;
   private elTabBtnControls = document.getElementById('tab-btn-controls')!;
+  private elTabBtnAudio = document.getElementById('tab-btn-audio')!;
   private elTabBtnGraphics = document.getElementById('tab-btn-graphics')!;
   private elPanelControls = document.getElementById('settings-panel-controls')!;
+  private elPanelAudio = document.getElementById('settings-panel-audio')!;
   private elPanelGraphics = document.getElementById('settings-panel-graphics')!;
+  private elOperatorPortrait = document.getElementById('hud-operator-portrait');
+  private elFragDisc = document.getElementById('hud-frag-disc');
+  private elSpecialWrap = document.getElementById('hud-special-wrap');
   private elSettingsFpsPreview = document.getElementById('settings-fps-preview')!;
   private elGfxPresetDesc = document.getElementById('gfx-preset-desc')!;
   private elGfxHwInfo = document.getElementById('gfx-hw-info')!;
@@ -650,7 +673,11 @@ class ProjectAftermathGame {
   private elFpsHudWarn = document.getElementById('fps-hud-warn')!;
 
   private graphicsPipeline!: GraphicsPipelineController;
-  private settingsTab: 'controls' | 'graphics' = 'controls';
+  private settingsTab: 'controls' | 'graphics' | 'audio' = 'graphics';
+  private pausePendingConfirm: 'restart' | 'mainmenu' | null = null;
+  private lastHudRound = -1;
+  private lastHudPoints = -1;
+  private lastHudWeaponName = '';
   private hardwareDetection: HardwareDetectionResult | null = null;
   private autoDetectSampleFrames = 0;
   private autoDetectSampleMsSum = 0;
@@ -721,7 +748,7 @@ class ProjectAftermathGame {
     this.scene.background = new THREE.Color(0x090b0f);
     this.scene.fog = new THREE.FogExp2(0x090c10, 0.042);
 
-    this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.08, 90);
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.05, 90);
     this.scene.add(this.camera);
 
     this.graphicsPipeline = new GraphicsPipelineController(this.renderer, this.scene, this.camera);
@@ -744,16 +771,18 @@ class ProjectAftermathGame {
     this.grenadePivot.visible = false;
     this.camera.add(this.grenadePivot);
 
-    // Muzzle flash sprite + point light
-    this.muzzleFlashMesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.085, 0),
-      new THREE.MeshBasicMaterial({ color: 0xffd266, transparent: true, opacity: 0.92 })
-    );
-    this.muzzleFlashMesh.visible = false;
+    // Directional multi-plane muzzle flash + smooth-decay illumination light
+    const mf = createDirectionalMuzzleFlash();
+    this.muzzleFlashMesh = mf.group;
+    this.muzzleFlashMats = {
+      starMat: mf.starMat,
+      plumeMat: mf.plumeMat,
+      coreMat: mf.coreMat,
+    };
     this.viewmodelPivot.add(this.muzzleFlashMesh);
 
-    this.muzzleLight = new THREE.PointLight(0xffb84d, 0, 10, 1.8);
-    this.muzzleLight.position.set(0, 0.05, -0.6);
+    this.muzzleLight = new THREE.PointLight(0xffb84d, 0, 11, 1.75);
+    this.muzzleLight.position.set(0, 0.05, -0.62);
     this.camera.add(this.muzzleLight);
 
     this.controls = new PointerLockControls(this.camera, this.canvas);
@@ -800,8 +829,22 @@ class ProjectAftermathGame {
     this.facility = await buildFacilityMap(this.scene);
     this.exteriorWeather = new ExteriorWeatherSystem(this.scene);
     this.lightingCtrl = new LightingController(this.renderer, this.scene, this.facility);
+    this.vfxMgr = new CinematicVfxManager(
+      this.scene,
+      this.camera,
+      (pos, color, count) => this.spawnImpactSparks(pos, color, count),
+      (x, z) => this.facility.getSurfaceHeightAt(x, z)
+    );
+    this.vfxMgr.setParticleQuality(this.settings.graphics.particleQuality);
     this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
-    this.zombieMgr = new ZombieManager(this.scene, this.facility.zombieTemplate, this.sound, this.facility.houndTemplate);
+    this.zombieMgr = new ZombieManager(
+      this.scene,
+      this.facility.zombieTemplate,
+      this.sound,
+      this.facility.houndTemplate,
+      this.facility.agileTemplate,
+      this.facility.armoredTemplate
+    );
     this.zombieMgr.onZombieStuck = (id, x, z) => {
       this.devController.log('warn', 'PATHFIND', `Zombie #${id} stuck at (${x.toFixed(1)}, ${z.toFixed(1)}) — applying unstuck steer`);
     };
@@ -960,10 +1003,13 @@ class ProjectAftermathGame {
     if (this.lightingCtrl) {
       this.lightingCtrl.applyGraphicsSettings(g);
     }
+    if (this.vfxMgr) {
+      this.vfxMgr.setParticleQuality(g.particleQuality);
+    }
     if (this.zombieMgr) {
       this.zombieMgr.particleQuality = g.particleQuality;
       this.zombieMgr.lightingQuality = g.lightingQuality;
-      this.zombieMgr.simplifiedEffects = g.effectsQuality === 'off' || g.effectsQuality === 'low';
+      this.zombieMgr.setSimplifiedEffects(g.effectsQuality === 'off' || g.effectsQuality === 'low');
     }
     this.bossMgr?.applyGraphicsSettings(g);
     this.elFpsHud.classList.toggle('visible', g.showFpsCounter);
@@ -1268,15 +1314,17 @@ class ProjectAftermathGame {
     }
   }
 
-  private setSettingsTab(tab: 'controls' | 'graphics'): void {
+  private setSettingsTab(tab: 'controls' | 'graphics' | 'audio'): void {
     this.settingsTab = tab;
     this.elTabBtnControls.classList.toggle('active', tab === 'controls');
+    this.elTabBtnAudio.classList.toggle('active', tab === 'audio');
     this.elTabBtnGraphics.classList.toggle('active', tab === 'graphics');
     this.elPanelControls.classList.toggle('active', tab === 'controls');
+    this.elPanelAudio.classList.toggle('active', tab === 'audio');
     this.elPanelGraphics.classList.toggle('active', tab === 'graphics');
   }
 
-  private openSettings(returnTo: 'title' | 'paused', initialTab: 'controls' | 'graphics' = 'controls'): void {
+  private openSettings(returnTo: 'title' | 'paused', initialTab: 'controls' | 'graphics' | 'audio' = 'graphics'): void {
     this.settingsOpen = true;
     this.settingsReturnScreen = returnTo;
     this.rebindingAction = null;
@@ -1374,13 +1422,28 @@ class ProjectAftermathGame {
     const startBtn = document.getElementById('btn-start')!;
     const resumeBtn = document.getElementById('btn-resume')!;
     const pauseRestartBtn = document.getElementById('btn-pause-restart')!;
+    const pauseMainMenuBtn = document.getElementById('btn-pause-mainmenu');
+    const pauseConfirmBar = document.getElementById('pause-confirm-bar');
+    const pauseConfirmText = document.getElementById('pause-confirm-text');
+    const pauseConfirmYes = document.getElementById('btn-pause-confirm-yes');
+    const pauseConfirmNo = document.getElementById('btn-pause-confirm-no');
     const restartBtn = document.getElementById('btn-restart')!;
+    const gameoverMainMenuBtn = document.getElementById('btn-gameover-mainmenu');
     const titleSettingsBtn = document.getElementById('btn-title-settings')!;
+    const titleControlsBtn = document.getElementById('btn-title-controls');
+    const titleCreditsBtn = document.getElementById('btn-title-credits');
+    const creditsPanel = document.getElementById('credits-panel');
     const pauseSettingsBtn = document.getElementById('btn-pause-settings')!;
+    const pauseControlsBtn = document.getElementById('btn-pause-controls');
     const pauseDevModeBtn = document.getElementById('btn-pause-devmode')!;
     const settingsBackBtn = document.getElementById('btn-settings-back')!;
     const settingsApplyBtn = document.getElementById('btn-settings-apply')!;
     const settingsResetBtn = document.getElementById('btn-settings-reset')!;
+
+    const hidePauseConfirm = () => {
+      this.pausePendingConfirm = null;
+      pauseConfirmBar?.classList.remove('visible');
+    };
 
     startBtn.addEventListener('click', () => {
       if (!this.ready) return;
@@ -1388,20 +1451,57 @@ class ProjectAftermathGame {
       this.startNewGame();
     });
     resumeBtn.addEventListener('click', () => {
+      hidePauseConfirm();
       this.sound.unlock();
       this.resumeGame();
     });
     pauseRestartBtn.addEventListener('click', () => {
+      this.pausePendingConfirm = 'restart';
+      if (pauseConfirmText) {
+        pauseConfirmText.textContent = 'CONFIRM RESTART? CURRENT RUN PROGRESS WILL BE LOST.';
+      }
+      pauseConfirmBar?.classList.add('visible');
+    });
+    pauseMainMenuBtn?.addEventListener('click', () => {
+      this.pausePendingConfirm = 'mainmenu';
+      if (pauseConfirmText) {
+        pauseConfirmText.textContent = 'RETURN TO MAIN MENU? CURRENT DEPLOYMENT WILL END.';
+      }
+      pauseConfirmBar?.classList.add('visible');
+    });
+    pauseConfirmNo?.addEventListener('click', () => hidePauseConfirm());
+    pauseConfirmYes?.addEventListener('click', () => {
+      const action = this.pausePendingConfirm;
+      hidePauseConfirm();
       this.sound.unlock();
-      this.startNewGame();
+      if (action === 'restart') {
+        this.startNewGame();
+      } else if (action === 'mainmenu') {
+        this.returnToMainMenu();
+      }
     });
     restartBtn.addEventListener('click', () => {
       this.sound.unlock();
       this.startNewGame();
     });
-    titleSettingsBtn.addEventListener('click', () => this.openSettings('title', 'controls'));
-    pauseSettingsBtn.addEventListener('click', () => this.openSettings('paused', 'controls'));
+    gameoverMainMenuBtn?.addEventListener('click', () => {
+      this.returnToMainMenu();
+    });
+    titleSettingsBtn.addEventListener('click', () => this.openSettings('title', 'graphics'));
+    titleControlsBtn?.addEventListener('click', () => this.openSettings('title', 'controls'));
+    titleCreditsBtn?.addEventListener('click', () => {
+      creditsPanel?.classList.toggle('visible');
+    });
+    pauseSettingsBtn.addEventListener('click', () => {
+      hidePauseConfirm();
+      this.openSettings('paused', 'graphics');
+    });
+    pauseControlsBtn?.addEventListener('click', () => {
+      hidePauseConfirm();
+      this.openSettings('paused', 'controls');
+    });
     pauseDevModeBtn.addEventListener('click', () => {
+      hidePauseConfirm();
       this.sound.unlock();
       this.enableDeveloperMode(true);
     });
@@ -1425,6 +1525,7 @@ class ProjectAftermathGame {
 
     // Settings tab switches
     this.elTabBtnControls.addEventListener('click', () => this.setSettingsTab('controls'));
+    this.elTabBtnAudio.addEventListener('click', () => this.setSettingsTab('audio'));
     this.elTabBtnGraphics.addEventListener('click', () => this.setSettingsTab('graphics'));
 
     // Auto-detect banner actions on Title Screen
@@ -1761,10 +1862,9 @@ class ProjectAftermathGame {
     const proneL = formatBindingCode(kb.prone);
     const diveL = formatBindingCode(kb.tacticalDive);
     const tabL = formatBindingCode(kb.scoreboard);
-    this.elControlsTag.textContent = `1/2/3 SWAP • ${formatBindingCode(kb.reload)} RELOAD • ${meleeL} MELEE • HOLD ${fragL} FRAG • ${specL} SPECIAL • ${crouchL}/${proneL} STANCE • ${diveL} DIVE • ${tabL} STATS`;
-    this.elFragLabel.textContent = `FRAG [${fragL}]`;
-    const specName = this.specialGrenadeType ? SPECIAL_GRENADE_DEFS[this.specialGrenadeType].shortName.split(' ')[0] : 'SPEC';
-    this.elSpecialLabel.textContent = `${specName} [${specL}]`;
+    this.elControlsTag.textContent = `1/2 SWAP • ${formatBindingCode(kb.reload)} RELOAD • ${meleeL} MELEE • ${formatBindingCode(kb.frag)} FRAG • ${specL} SPEC • ${tabL} STATS`;
+    this.elFragLabel.textContent = formatBindingCode(kb.frag);
+    this.elSpecialLabel.textContent = specL;
   }
 
   private setMeleeKey(code: string): void {
@@ -1802,6 +1902,7 @@ class ProjectAftermathGame {
       (ex.mesh.material as THREE.Material).dispose();
     }
     this.explosions = [];
+    this.vfxMgr?.clearTransient();
     for (const sw of this.shockwaves) {
       this.scene.remove(sw.mesh);
       sw.mesh.geometry.dispose();
@@ -1974,6 +2075,11 @@ class ProjectAftermathGame {
     this.adsBlend = 0;
     this.recoilOffset = 0;
     this.recoilPitch = 0;
+    this.recoilRoll = 0;
+    this.weaponDrawTimer = 0;
+    this.sprintAnimBlend = 0;
+    this.actionCycleTimer = 0;
+    this.slideBlowback = 0;
     this.hitmarkerTimer = 0;
     this.hitmarkerHead = false;
     this.hitmarkerHeadKill = false;
@@ -2110,6 +2216,33 @@ class ProjectAftermathGame {
       this.safeLockPointer();
     } catch {
       // Headless or browser may ignore pointer lock outside direct gesture
+    }
+  }
+
+  private returnToMainMenu(): void {
+    this.settingsOpen = false;
+    this.rebindingAction = null;
+    this.devPanelOpen = false;
+    this.pausePendingConfirm = null;
+    document.getElementById('pause-confirm-bar')?.classList.remove('visible');
+    this.elDevPanel.classList.remove('visible');
+    this.screen = 'title';
+    this.sound.setPaused(true);
+    this.scoreboardVisible = false;
+    this.activeInputs.clear();
+    this.elHud.classList.remove('visible');
+    this.elPause.classList.remove('visible');
+    this.elSettings.classList.remove('visible');
+    this.elGameOver.classList.remove('visible');
+    this.elDowned.classList.remove('visible');
+    this.elScoreboard.classList.remove('visible');
+    this.elPointerHint.classList.remove('visible');
+    this.elTitle.classList.add('visible');
+    if (this.controls.isLocked) {
+      this.controls.unlock();
+    }
+    if (window.game?.state) {
+      window.game.state.screen = 'title';
     }
   }
 
@@ -2456,8 +2589,10 @@ class ProjectAftermathGame {
       this.viewmodelPivot.remove(this.viewmodelMesh);
       this.viewmodelMesh = null;
     }
+    this.actionCycleTimer = 0;
+    this.slideBlowback = 0;
     if (this.downed && this.lastStandActive) {
-      this.viewmodelMesh = buildDualPistolMesh(this.lastStandExplosive);
+      this.viewmodelMesh = buildDualPistolMesh(this.lastStandExplosive, true);
       this.viewmodelPivot.add(this.viewmodelMesh);
       this.muzzleFlashMesh.visible = false;
       return;
@@ -2467,20 +2602,25 @@ class ProjectAftermathGame {
       this.muzzleFlashMesh.visible = false;
       return;
     }
-    this.viewmodelMesh = buildWeaponMesh(inst.id, inst.overclocked);
+    this.viewmodelMesh = buildWeaponMesh(inst.id, inst.overclocked, true);
     this.viewmodelPivot.add(this.viewmodelMesh);
-    const def = WEAPON_DEFS[inst.id];
-    const muzzleZ =
-      def.category === 'pistol'
-        ? -0.26
-        : def.category === 'vortex_pulse'
-        ? -0.44
-        : def.id === 'valkyrie_sniper'
-        ? -0.94
-        : def.category === 'sniper'
-        ? -0.78
-        : -0.62;
-    this.muzzleFlashMesh.position.set(0, 0.03, muzzleZ);
+    const muzzleZById: Record<WeaponId, number> = {
+      m9_pistol: -0.24,
+      burst_pistol: -0.28,
+      breacher_shotgun: -0.65,
+      sweeper_shotgun: -0.62,
+      tactical_smg: -0.46,
+      vanguard_ar15: -0.68,
+      phantom_carbine: -0.69,
+      sentinel_marksman: -0.86,
+      valkyrie_sniper: -0.98,
+      vulcan_lmg: -0.79,
+      plasma_carbine: -0.52,
+      cryo_vortex: -0.55,
+      singularity_rift: -0.50,
+      vortex_pulse_pistol: -0.43,
+    };
+    this.muzzleFlashMesh.position.set(0, 0.026, muzzleZById[inst.id] ?? -0.62);
   }
 
   private rebuildMeleeModel(): void {
@@ -2740,6 +2880,7 @@ class ProjectAftermathGame {
     this.burstRemaining = 0;
     this.burstTimer = 0;
     this.fireCooldown = 0.20;
+    this.weaponDrawTimer = this.weaponDrawDuration;
     this.rebuildViewmodel();
   }
 
@@ -2774,6 +2915,7 @@ class ProjectAftermathGame {
     this.inspectTimer = 0;
     this.burstRemaining = 0;
     this.burstTimer = 0;
+    this.weaponDrawTimer = this.weaponDrawDuration;
     this.rebuildViewmodel();
   }
 
@@ -2793,6 +2935,7 @@ class ProjectAftermathGame {
     this.inspectTimer = 0;
     this.burstRemaining = 0;
     this.burstTimer = 0;
+    this.weaponDrawTimer = this.weaponDrawDuration;
     this.rebuildViewmodel();
   }
 
@@ -3066,12 +3209,29 @@ class ProjectAftermathGame {
 
     this.recoilOffset = Math.min(0.16, this.recoilOffset + stats.def.recoilKick);
     this.recoilPitch = Math.min(0.09, this.recoilPitch + stats.def.recoilKick * 0.45);
-    this.muzzleFlashTimer = 0.055;
-    this.muzzleFlashMesh.visible = true;
-    this.muzzleFlashMesh.rotation.z = Math.random() * Math.PI;
-    (this.muzzleFlashMesh.material as THREE.MeshBasicMaterial).color.setHex(stats.tracerColor);
+    this.recoilRoll = (Math.random() - 0.5) * 2 * Math.min(0.042, stats.def.recoilKick * 0.52);
+    this.slideBlowback = 1.0;
+    if (inst.id === 'breacher_shotgun') {
+      this.actionCycleDuration = 0.42;
+      this.actionCycleTimer = 0.42;
+    } else if (inst.id === 'valkyrie_sniper') {
+      this.actionCycleDuration = 0.68;
+      this.actionCycleTimer = 0.68;
+    }
+    const mfCfg = this.vfxMgr
+      ? this.vfxMgr.configureMuzzleFlash(
+          { group: this.muzzleFlashMesh, ...this.muzzleFlashMats },
+          stats.def.category,
+          stats.tracerColor,
+          inst.overclocked,
+          this.adsBlend > 0.55
+        )
+      : { lightIntensity: 7.5, duration: 0.055 };
+    this.muzzleFlashTimer = mfCfg.duration;
+    this.muzzleFlashMaxTimer = mfCfg.duration;
     this.muzzleLight.color.setHex(stats.tracerColor);
-    this.muzzleLight.intensity = stats.def.category === 'shotgun' || stats.def.category === 'sniper' ? 9.5 : 7.5;
+    this.muzzleLightPeak = mfCfg.lightIntensity;
+    this.muzzleLight.intensity = mfCfg.lightIntensity;
 
     this.sound.playGunshot(stats.def, inst.overclocked);
 
@@ -3092,6 +3252,19 @@ class ProjectAftermathGame {
 
     const muzzleWorld = new THREE.Vector3();
     this.muzzleFlashMesh.getWorldPosition(muzzleWorld);
+
+    if (this.vfxMgr) {
+      const fwdDir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      const rightDir = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+      const upDir = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+      this.vfxMgr.spawnMuzzleSmoke(muzzleWorld, fwdDir, stats.def.category);
+      const ejectOrigin = muzzleWorld
+        .clone()
+        .addScaledVector(fwdDir, -0.26)
+        .addScaledVector(rightDir, 0.06)
+        .addScaledVector(upDir, 0.01);
+      this.vfxMgr.ejectShellCasing(ejectOrigin, rightDir, upDir, fwdDir, stats.def.category);
+    }
 
     // Experimental Prototype bespoke projectile mechanics (Cryo-Vortex, Singularity Rift & Vortex Pulse Pistol)
     const protoCfg = getPrototypeConfig(inst.id);
@@ -3241,16 +3414,14 @@ class ProjectAftermathGame {
 
           if (res.armorHit) {
             // Metallic ricochet sparks on intact containment armor
-            this.spawnImpactSparks(entry.point, 0xffe08a, 6);
+            this.vfxMgr?.spawnSurfaceImpact(entry.point, null, 'armor', 0xffe08a);
           } else if (res.weakPointHit && !entry.isHead) {
             // Glowing chest-core weak point critical sparks
-            this.spawnImpactSparks(entry.point, 0x44f4ff, res.killed ? 12 : 8);
+            this.vfxMgr?.spawnSurfaceImpact(entry.point, null, 'weakpoint', 0x44f4ff);
+          } else if (res.enemyType === 'ember_hound') {
+            this.vfxMgr?.spawnSurfaceImpact(entry.point, null, 'ember', 0xff7824);
           } else {
-            this.spawnImpactSparks(
-              entry.point,
-              entry.isHead ? 0xff4433 : 0xd93829,
-              entry.isHead ? (res.killed ? 11 : 7) : 4
-            );
+            this.vfxMgr?.spawnSurfaceImpact(entry.point, null, 'flesh', entry.isHead ? 0xff4433 : 0xb8241c);
           }
           if (res.armorBrokenNow) {
             this.addPoints(30);
@@ -3423,7 +3594,14 @@ class ProjectAftermathGame {
       // Tracer terminates at the final zombie if max penetration was exhausted, otherwise at wall impact
       const endPt = penIndex >= stats.maxPenetration && lastHitPoint ? lastHitPoint : wallPt;
       if (wallHits.length > 0 && (penIndex === 0 || penIndex < stats.maxPenetration)) {
-        this.spawnImpactSparks(wallPt, stats.tracerColor, pelletCount > 1 ? 1 : 2);
+        if (this.vfxMgr && (pelletCount === 1 || p % 2 === 0)) {
+          const hitObj = wallHits[0].object;
+          const surf = this.vfxMgr.classifyWorldSurface(hitObj);
+          const norm = wallHits[0].face ? wallHits[0].face.normal : null;
+          this.vfxMgr.spawnSurfaceImpact(wallPt, norm, surf, stats.tracerColor);
+        } else {
+          this.spawnImpactSparks(wallPt, stats.tracerColor, 1);
+        }
       }
 
       this.spawnTracer(muzzleWorld, endPt, stats.tracerColor);
@@ -3586,11 +3764,20 @@ class ProjectAftermathGame {
       this.specialAttackAnimTimer = 0.42;
       this.recoilOffset = 0.14;
       this.recoilPitch = 0.065;
-      this.muzzleFlashTimer = 0.09;
-      this.muzzleFlashMesh.visible = true;
-      (this.muzzleFlashMesh.material as THREE.MeshBasicMaterial).color.setHex(oc ? 0xd980ff : 0x38f2ff);
+      const mfBeam = this.vfxMgr
+        ? this.vfxMgr.configureMuzzleFlash(
+            { group: this.muzzleFlashMesh, ...this.muzzleFlashMats },
+            'plasma',
+            oc ? 0xd980ff : 0x38f2ff,
+            oc,
+            this.adsBlend > 0.55
+          )
+        : { lightIntensity: 13.0, duration: 0.09 };
+      this.muzzleFlashTimer = Math.max(0.085, mfBeam.duration);
+      this.muzzleFlashMaxTimer = this.muzzleFlashTimer;
       this.muzzleLight.color.setHex(oc ? 0xd980ff : 0x38f2ff);
-      this.muzzleLight.intensity = 14.0;
+      this.muzzleLightPeak = Math.max(12.0, mfBeam.lightIntensity);
+      this.muzzleLight.intensity = this.muzzleLightPeak;
       this.sound.playPlasmaOvercharge(oc);
 
       this.camera.updateMatrixWorld(true);
@@ -3822,27 +4009,13 @@ class ProjectAftermathGame {
     const color = proj.overclocked ? 0xb8fbff : 0x6beeff;
     this.sound.playCryoImpact();
 
-    // Expanding frost shockwave ring + icy crystal burst
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.25, 0.55, 24),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.88, side: THREE.DoubleSide })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(cx, 0.08, cz);
-    this.scene.add(ring);
-    this.shockwaves.push({ mesh: ring, maxRadius: proj.aoeRadius, life: 0.36, maxLife: 0.36 });
-
-    const flash = new THREE.Mesh(
-      new THREE.SphereGeometry(proj.aoeRadius * 0.22, 12, 10),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72 })
-    );
-    flash.position.set(cx, Math.max(0.4, proj.pos.y), cz);
-    const light = new THREE.PointLight(color, 18, 12, 1.6);
-    light.position.copy(flash.position);
-    this.scene.add(flash, light);
-    this.explosions.push({ mesh: flash, light, life: 0.28, maxLife: 0.28 });
-
-    this.spawnImpactSparks(new THREE.Vector3(cx, Math.max(0.5, proj.pos.y), cz), color, 16);
+    // Expanding frost shockwave ring + icy crystal mist + pooled flash light
+    if (this.vfxMgr) {
+      this.vfxMgr.spawnLayeredExplosion(cx, Math.max(0.4, proj.pos.y), cz, proj.aoeRadius, color, 0xb8f6ff, 0x7cb8cc);
+    } else {
+      this.spawnShockwaveRing(cx, cz, proj.aoeRadius, color);
+      this.spawnImpactSparks(new THREE.Vector3(cx, Math.max(0.5, proj.pos.y), cz), color, 16);
+    }
 
     const instaKill = Boolean(this.powerUpMgr?.isActive('insta_kill'));
     const radiusSq = proj.aoeRadius * proj.aoeRadius;
@@ -4048,32 +4221,15 @@ class ProjectAftermathGame {
     this.sound.playSingularityImplode();
 
     // Dramatic implosion shockwave + violet-gold flash + camera shake
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.3, 0.72, 28),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.94, side: THREE.DoubleSide })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(cx, 0.10, cz);
-    this.scene.add(ring);
-    this.shockwaves.push({ mesh: ring, maxRadius: proj.pullRadius, life: 0.45, maxLife: 0.45 });
-
-    if (proj.overclocked) {
-      // EVENT HORIZON MK-II secondary golden aftershock ring
-      this.spawnShockwaveRing(cx, cz, proj.pullRadius * 1.18, 0xffd84d);
+    if (this.vfxMgr) {
+      this.vfxMgr.spawnLayeredExplosion(cx, 1.0, cz, proj.pullRadius, color, proj.overclocked ? 0xffd84d : 0xd980ff, 0x241630);
+      if (proj.overclocked) {
+        this.vfxMgr.spawnShockwaveRing(cx, this.facility.getSurfaceHeightAt(cx, cz) + 0.1, cz, proj.pullRadius * 1.18, 0xffd84d, 0.48, true);
+      }
+    } else {
+      this.spawnShockwaveRing(cx, cz, proj.pullRadius, color);
+      this.spawnImpactSparks(new THREE.Vector3(cx, 1.0, cz), color, 22);
     }
-
-    const sphere = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 16, 12),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 })
-    );
-    sphere.position.set(cx, 1.0, cz);
-    const light = new THREE.PointLight(color, 28, 18, 1.4);
-    light.position.copy(sphere.position);
-    this.scene.add(sphere, light);
-    this.explosions.push({ mesh: sphere, light, life: 0.42, maxLife: 0.42 });
-
-    this.spawnImpactSparks(new THREE.Vector3(cx, 1.0, cz), color, 22);
-    this.spawnImpactSparks(new THREE.Vector3(cx, 1.0, cz), 0xffd84d, 12);
 
     const distToPlayer = Math.hypot(this.playerX - cx, this.playerZ - cz);
     if (distToPlayer < 16) {
@@ -4202,25 +4358,17 @@ class ProjectAftermathGame {
       this.sound.playVortexImpact(proj.overclocked);
     }
 
-    // Expanding energy shockwave ring + energy core flash + sparks
-    this.spawnShockwaveRing(cx, cz, proj.splashRadius, blastColor);
-    if (proj.overclocked) {
-      this.spawnShockwaveRing(cx, cz, proj.splashRadius * 1.25, ringColor);
+    // Layered energy detonation (shockwave ring, debris, energy haze, pooled flash light)
+    if (this.vfxMgr) {
+      this.vfxMgr.spawnLayeredExplosion(cx, cy, cz, proj.splashRadius, blastColor, ringColor, proj.overclocked ? 0x1a3038 : 0x1e2c26);
+      if (proj.overclocked) {
+        this.vfxMgr.spawnShockwaveRing(cx, this.facility.getSurfaceHeightAt(cx, cz) + 0.09, cz, proj.splashRadius * 1.22, ringColor, 0.42, true);
+      }
+    } else {
+      this.spawnShockwaveRing(cx, cz, proj.splashRadius, blastColor);
+      this.spawnImpactSparks(new THREE.Vector3(cx, cy, cz), blastColor, proj.overclocked ? 22 : 16);
     }
-
-    const flash = new THREE.Mesh(
-      new THREE.SphereGeometry(proj.overclocked ? 0.52 : 0.40, 14, 12),
-      new THREE.MeshBasicMaterial({ color: blastColor, transparent: true, opacity: 0.88 })
-    );
-    flash.position.set(cx, cy, cz);
-    const light = new THREE.PointLight(blastColor, proj.overclocked ? 30 : 22, 16, 1.5);
-    light.position.set(cx, cy + 0.4, cz);
-    this.scene.add(flash, light);
-    this.explosions.push({ mesh: flash, light, life: proj.overclocked ? 0.44 : 0.34, maxLife: proj.overclocked ? 0.44 : 0.34 });
-
     const impactVec = new THREE.Vector3(cx, cy, cz);
-    this.spawnImpactSparks(impactVec, blastColor, proj.overclocked ? 22 : 16);
-    this.spawnImpactSparks(impactVec, ringColor, 8);
 
     // Proximity camera shake & subtle screen feedback
     const distPlayer2D = Math.hypot(this.playerX - cx, this.playerZ - cz);
@@ -4793,28 +4941,14 @@ class ProjectAftermathGame {
   ): Array<{ zombieId: number; damage: number; killed: boolean; becameCrawler: boolean }> {
     this.sound.playExplosion();
 
-    // Expanding fiery/energy blast sphere + flash light + shrapnel sparks
+    // Layered pooled explosion (shockwave ring, brief illumination, smoke plume, debris, sparks)
     const blastPos = new THREE.Vector3(x, 0.35, z);
-    const blastMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.45, 14, 12),
-      new THREE.MeshBasicMaterial({ color: blastColor, transparent: true, opacity: 0.88 })
-    );
-    blastMesh.position.copy(blastPos);
-    this.scene.add(blastMesh);
-
-    const blastLight = new THREE.PointLight(blastColor, 26, 18, 1.5);
-    blastLight.position.set(x, 1.2, z);
-    this.scene.add(blastLight);
-
-    this.explosions.push({
-      mesh: blastMesh,
-      light: blastLight,
-      life: 0.38,
-      maxLife: 0.38,
-    });
-
-    this.spawnImpactSparks(blastPos, blastColor, 18);
-    this.spawnImpactSparks(blastPos, 0xff4418, 12);
+    if (this.vfxMgr) {
+      this.vfxMgr.spawnLayeredExplosion(x, 0.35, z, radius, blastColor, 0xffc66b, 0x26292e);
+    } else {
+      this.spawnImpactSparks(blastPos, blastColor, 18);
+      this.spawnImpactSparks(blastPos, 0xff4418, 12);
+    }
 
     // Distance-scaled explosion camera shake & subtle screen flash feedback
     const distPlayer = Math.hypot(this.playerX - x, this.playerZ - z);
@@ -7342,16 +7476,20 @@ class ProjectAftermathGame {
     const adsSensMult = THREE.MathUtils.lerp(1.0, this.settings.adsSensitivity, this.adsBlend);
     this.controls.pointerSpeed = this.settings.sensitivity * adsSensMult;
 
-    const adsFovBase = activeStats ? activeStats.def.adsFov : this.settings.fov - 10;
-    const scaledAdsFov = Math.min(this.settings.fov - 6, adsFovBase * (this.settings.fov / 74));
+    const opticCfg = activeInst ? getWeaponOpticConfig(activeInst.id) : null;
+    const adsFovBase = opticCfg?.adsFovOverride ?? (activeStats ? activeStats.def.adsFov : this.settings.fov - 10);
+    const scaledAdsFov = Math.min(this.settings.fov - 4, adsFovBase * (this.settings.fov / 74));
     const diveFovBoost = this.diveAnimBlend * 7.5;
     const targetFov = THREE.MathUtils.lerp(this.settings.fov, scaledAdsFov, this.adsBlend) + diveFovBoost;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
     }
+    const hideCrosshair = Boolean(opticCfg?.hideHipCrosshairInAds);
     this.elCrosshair.style.opacity = this.diving
       ? '0.28'
+      : hideCrosshair
+      ? String(Math.max(0, 1 - this.adsBlend * 1.25))
       : String(Math.max(0.12, 1 - this.adsBlend * 0.88));
 
     if (activeStats && !this.diving && !this.isDualWieldActive() && this.isActionHeld('shoot')) {
@@ -7549,9 +7687,32 @@ class ProjectAftermathGame {
       this.inspectTimer = Math.max(0, this.inspectTimer - dt);
     }
 
-    // Viewmodel positioning (hip -> ADS + stance offset + recoil + reload + inspect + melee/grenade tuck + Last Stand dual pistols)
+    // Viewmodel positioning & procedural animations (Phase 5.2: idle breathing, sprint low-ready,
+    // weapon draw, recoil + mechanical blowback/pump/bolt, smooth multi-phase reload, ADS, dive, dual-wield)
     this.recoilOffset = THREE.MathUtils.lerp(this.recoilOffset, 0, Math.min(1, dt * 16));
     this.recoilPitch = THREE.MathUtils.lerp(this.recoilPitch, 0, Math.min(1, dt * 14));
+    this.recoilRoll = THREE.MathUtils.lerp(this.recoilRoll, 0, Math.min(1, dt * 15));
+    this.slideBlowback = Math.max(0, this.slideBlowback - dt * 14);
+    if (this.weaponDrawTimer > 0) this.weaponDrawTimer = Math.max(0, this.weaponDrawTimer - dt);
+    if (this.actionCycleTimer > 0) this.actionCycleTimer = Math.max(0, this.actionCycleTimer - dt);
+
+    const wantSprintPose =
+      !this.downed &&
+      !this.diving &&
+      !this.reloading &&
+      this.adsBlend < 0.05 &&
+      !this.adsOverride &&
+      this.fireCooldown <= 0.02 &&
+      this.meleeAnimTimer <= 0 &&
+      this.grenadeAnimTimer <= 0 &&
+      !this.cookingFrag &&
+      this.isSprintingForward();
+    this.sprintAnimBlend = THREE.MathUtils.lerp(
+      this.sprintAnimBlend,
+      wantSprintPose ? 1 : 0,
+      Math.min(1, dt * 11)
+    );
+
     this.lastStandLeftRecoil = THREE.MathUtils.lerp(this.lastStandLeftRecoil, 0, Math.min(1, dt * 16));
     this.lastStandRightRecoil = THREE.MathUtils.lerp(this.lastStandRightRecoil, 0, Math.min(1, dt * 16));
     if (this.lastStandLeftFlashTimer > 0) this.lastStandLeftFlashTimer = Math.max(0, this.lastStandLeftFlashTimer - dt);
@@ -7568,30 +7729,74 @@ class ProjectAftermathGame {
     const reloadProg = this.reloading
       ? 1 - Math.max(0, this.reloadTimer) / Math.max(0.1, this.reloadDurationTotal)
       : 0;
+    const smooth01 = (t: number) => {
+      const c = THREE.MathUtils.clamp(t, 0, 1);
+      return c * c * (3 - 2 * c);
+    };
 
     if (this.downed && this.lastStandActive) {
-      // Dedicated First-Person Last Stand Dual-Wield Animation
-      const dualReloadDip = this.reloading ? -0.19 * Math.sin(reloadProg * Math.PI) : 0;
-      const swayX = Math.cos(this.bobPhase * 0.5) * 0.012;
-      const swayY = Math.abs(Math.sin(this.bobPhase * 0.5)) * 0.010;
-      this.viewmodelPivot.position.set(swayX, -0.21 - swayY + dualReloadDip, -0.42);
+      // Dedicated First-Person Last Stand Dual-Wield Animation (zero clipping, independent recoil & reload)
+      const dualReloadEnv = this.reloading
+        ? reloadProg < 0.18
+          ? smooth01(reloadProg / 0.18)
+          : reloadProg > 0.82
+          ? smooth01((1 - reloadProg) / 0.18)
+          : 1.0
+        : 0;
+      const dualReloadDip = -0.15 * dualReloadEnv;
+      const swayX = Math.cos(this.bobPhase * 0.5) * 0.010;
+      const swayY = Math.abs(Math.sin(this.bobPhase * 0.5)) * 0.008;
+      const breathY = Math.sin(this.protoAnimTime * 1.8) * 0.003;
+      this.viewmodelPivot.position.set(swayX, -0.205 - swayY + breathY + dualReloadDip, -0.42);
       this.viewmodelPivot.rotation.set(
-        this.reloading ? -0.45 * Math.sin(reloadProg * Math.PI) : 0.05,
+        -0.34 * dualReloadEnv + 0.04 * (1 - dualReloadEnv),
         0,
-        Math.sin(this.protoAnimTime * 1.6) * 0.035
+        Math.sin(this.protoAnimTime * 1.5) * 0.025 * (1 - dualReloadEnv)
       );
       if (this.viewmodelMesh) {
         const leftP = this.viewmodelMesh.getObjectByName('LeftPistol');
         const rightP = this.viewmodelMesh.getObjectByName('RightPistol');
         const leftM = this.viewmodelMesh.getObjectByName('LeftMuzzle');
         const rightM = this.viewmodelMesh.getObjectByName('RightMuzzle');
+
+        // Dual mag drop/insert curve during reload
+        let dualMagDrop = 0;
+        if (this.reloading) {
+          if (reloadProg >= 0.18 && reloadProg < 0.48) {
+            dualMagDrop = smooth01((reloadProg - 0.18) / 0.30);
+          } else if (reloadProg >= 0.48 && reloadProg < 0.78) {
+            dualMagDrop = 1 - smooth01((reloadProg - 0.48) / 0.30);
+          }
+        }
+
         if (leftP) {
-          leftP.position.set(-0.23, Math.sin(this.protoAnimTime * 2.4) * 0.004, this.lastStandLeftRecoil);
-          leftP.rotation.set(this.lastStandLeftRecoil * 2.2, 0.06, 0.08);
+          // Cant outward during reload so left & right pistols never clip into each other
+          const lx = -0.23 - 0.035 * dualReloadEnv;
+          const ly = Math.sin(this.protoAnimTime * 2.2) * 0.0035;
+          leftP.position.set(lx, ly, this.lastStandLeftRecoil);
+          leftP.rotation.set(
+            this.lastStandLeftRecoil * 2.3 - 0.18 * dualReloadEnv,
+            0.06 + 0.12 * dualReloadEnv,
+            0.07 + 0.48 * dualReloadEnv + this.lastStandLeftRecoil * 0.45
+          );
+          const lSlide = leftP.getObjectByName('WeaponSlide');
+          if (lSlide) lSlide.position.z = Math.min(0.038, this.lastStandLeftRecoil * 0.55);
+          const lMag = leftP.getObjectByName('WeaponMag');
+          if (lMag) lMag.position.y = -dualMagDrop * 0.11;
         }
         if (rightP) {
-          rightP.position.set(0.23, Math.cos(this.protoAnimTime * 2.4) * 0.004, this.lastStandRightRecoil);
-          rightP.rotation.set(this.lastStandRightRecoil * 2.2, -0.06, -0.08);
+          const rx = 0.23 + 0.035 * dualReloadEnv;
+          const ry = Math.cos(this.protoAnimTime * 2.2) * 0.0035;
+          rightP.position.set(rx, ry, this.lastStandRightRecoil);
+          rightP.rotation.set(
+            this.lastStandRightRecoil * 2.3 - 0.18 * dualReloadEnv,
+            -0.06 - 0.12 * dualReloadEnv,
+            -0.07 - 0.48 * dualReloadEnv - this.lastStandRightRecoil * 0.45
+          );
+          const rSlide = rightP.getObjectByName('WeaponSlide');
+          if (rSlide) rSlide.position.z = Math.min(0.038, this.lastStandRightRecoil * 0.55);
+          const rMag = rightP.getObjectByName('WeaponMag');
+          if (rMag) rMag.position.y = -dualMagDrop * 0.11;
         }
         if (leftM) {
           leftM.visible = this.lastStandLeftFlashTimer > 0;
@@ -7603,31 +7808,141 @@ class ProjectAftermathGame {
         }
       }
     } else {
-      const stanceX = this.stance === 'prone' ? -0.03 : this.stance === 'crouching' ? -0.015 : 0;
-      const stanceY = this.stance === 'prone' ? -0.025 : this.stance === 'crouching' ? -0.012 : 0;
-      const stanceRoll = this.stance === 'prone' ? 0.08 : this.stance === 'crouching' ? 0.035 : 0;
-
-      const hipX = 0.23 + stanceX;
-      const hipY = -0.21 + stanceY;
-      const hipZ = -0.44;
-      const adsX = 0.0;
-      const adsY = -0.105;
-      const adsZ = -0.34;
+      const stanceX = this.stance === 'prone' ? -0.028 : this.stance === 'crouching' ? -0.014 : 0;
+      const stanceY = this.stance === 'prone' ? -0.022 : this.stance === 'crouching' ? -0.010 : 0;
+      const stanceRoll = this.stance === 'prone' ? 0.07 : this.stance === 'crouching' ? 0.032 : 0;
 
       const curInst = this.loadout[this.activeSlot] ?? null;
+      const curDef = curInst ? WEAPON_DEFS[curInst.id] : null;
+      const opticCfg = curInst ? getWeaponOpticConfig(curInst.id) : null;
+
+      // Category-tuned hip-fire rest posture (balanced screen presence, zero clipping)
+      let baseHipX = 0.23;
+      let baseHipY = -0.21;
+      let baseHipZ = -0.44;
+      if (curDef) {
+        switch (curDef.category) {
+          case 'pistol':
+          case 'vortex_pulse':
+            baseHipX = 0.21;
+            baseHipY = -0.195;
+            baseHipZ = -0.41;
+            break;
+          case 'smg':
+            baseHipX = 0.22;
+            baseHipY = -0.205;
+            baseHipZ = -0.43;
+            break;
+          case 'shotgun':
+            baseHipX = 0.23;
+            baseHipY = -0.215;
+            baseHipZ = -0.45;
+            break;
+          case 'sniper':
+            baseHipX = 0.24;
+            baseHipY = -0.22;
+            baseHipZ = -0.46;
+            break;
+          case 'lmg':
+            baseHipX = 0.245;
+            baseHipY = -0.225;
+            baseHipZ = -0.46;
+            break;
+          case 'plasma':
+          case 'cryo':
+          case 'singularity':
+            baseHipX = 0.235;
+            baseHipY = -0.215;
+            baseHipZ = -0.45;
+            break;
+          default:
+            break;
+        }
+      }
+
+      const hipX = baseHipX + stanceX;
+      const hipY = baseHipY + stanceY;
+      const hipZ = baseHipZ;
+      // Preserve Phase 5.1 exact ADS alignment offsets
+      const adsX = opticCfg ? opticCfg.adsOffset.x : 0.0;
+      const adsY = opticCfg ? opticCfg.adsOffset.y : -0.105;
+      const adsZ = opticCfg ? opticCfg.adsOffset.z : -0.34;
+
       const isVortex = curInst?.id === 'vortex_pulse_pistol';
       const isVortexOc = isVortex && Boolean(curInst?.overclocked);
 
       const actionTuck = Math.max(gunMeleeTuck, gunGrenadeTuck);
+      const swayDamp = opticCfg?.magnified ? 0.96 : 0.84;
+      const adsSwayScale = this.adsOverride ? 0 : 1 - this.adsBlend * swayDamp;
+
+      // Subtle natural idle breathing + movement bob (zeroed during ADS Lock for F9 calibration)
+      const idleBreathX = Math.sin(this.protoAnimTime * 1.65) * 0.0026 * adsSwayScale;
+      const idleBreathY = Math.cos(this.protoAnimTime * 3.30) * 0.0018 * adsSwayScale;
+      const moveSwayX = Math.cos(this.bobPhase * 0.5) * 0.0075 * adsSwayScale;
+      const moveSwayY = Math.abs(Math.sin(this.bobPhase * 0.5)) * 0.0085 * adsSwayScale;
+      const swayX = idleBreathX + moveSwayX;
+      const swayY = moveSwayY - idleBreathY;
+
+      const effectiveRecoilZ = this.adsBlend > 0.5 ? Math.min(this.recoilOffset, 0.052) : this.recoilOffset;
+      const effectiveRecoilPitch = this.adsBlend > 0.5 ? this.recoilPitch * 0.62 : this.recoilPitch;
+      const effectiveRecoilRoll = this.recoilRoll * (1 - this.adsBlend * 0.72);
+
+      // Snappy weapon draw transition (matches existing 0.20s swap cooldown — zero extra delay)
+      const drawT = this.weaponDrawTimer / this.weaponDrawDuration;
+      const drawEase = drawT * drawT;
+      const drawY = -0.15 * drawEase;
+      const drawZ = 0.05 * drawEase;
+      const drawPitch = -0.38 * drawEase;
+      const drawRoll = -0.20 * drawEase;
+
+      // Smooth low-ready tactical sprint posture (never active in ADS)
+      const sprintFactor = this.sprintAnimBlend * (1 - this.adsBlend);
+      const sprintBobX = Math.sin(this.bobPhase * 0.5) * 0.014 * sprintFactor;
+      const sprintBobY = Math.abs(Math.cos(this.bobPhase * 0.5)) * 0.012 * sprintFactor;
+      const sprintX = -0.058 * sprintFactor + sprintBobX;
+      const sprintY = -0.042 * sprintFactor - sprintBobY;
+      const sprintZ = 0.022 * sprintFactor;
+      const sprintPitch = -0.15 * sprintFactor;
+      const sprintYaw = 0.38 * sprintFactor;
+      const sprintRoll = 0.16 * sprintFactor;
+
+      // Smooth multi-phase reload envelope (replaces legacy hard boolean snap!)
+      const reloadEnv = this.reloading
+        ? reloadProg < 0.16
+          ? smooth01(reloadProg / 0.16)
+          : reloadProg > 0.84
+          ? smooth01((1 - reloadProg) / 0.16)
+          : 1.0
+        : 0;
+      // Subtle mechanical bump when magazine seats (around 0.68..0.76)
+      const magSeatBump =
+        this.reloading && !isVortex && reloadProg > 0.64 && reloadProg < 0.76
+          ? Math.sin(((reloadProg - 0.64) / 0.12) * Math.PI) * 0.014
+          : 0;
+
       const reloadDip = this.reloading
         ? isVortex
-          ? -0.08 * Math.sin(reloadProg * Math.PI)
-          : -0.18 * Math.sin(reloadProg * Math.PI)
+          ? -0.075 * Math.sin(reloadProg * Math.PI)
+          : -0.105 * reloadEnv + magSeatBump
         : 0;
-      const swayX = Math.cos(this.bobPhase * 0.5) * 0.008 * (1 - this.adsBlend * 0.7);
-      const swayY = Math.abs(Math.sin(this.bobPhase * 0.5)) * 0.009 * (1 - this.adsBlend * 0.7);
+      const reloadPitch = this.reloading
+        ? isVortex
+          ? 0.18 * Math.sin(reloadProg * Math.PI)
+          : -0.30 * reloadEnv + magSeatBump * 2.5
+        : 0;
+      const reloadRoll = this.reloading
+        ? isVortex
+          ? (isVortexOc ? -0.68 : -0.52) * Math.sin(reloadProg * Math.PI)
+          : 0.34 * reloadEnv
+        : 0;
+      const reloadYaw =
+        this.reloading && isVortexOc
+          ? 0.38 * Math.sin(reloadProg * Math.PI * 2)
+          : this.reloading && !isVortex
+          ? 0.10 * reloadEnv
+          : 0;
 
-      // Weapon inspection animation curve (smoothly showcases side profile & glowing components)
+      // Weapon inspection animation curve (smoothly showcases side profile & details)
       let inspectX = 0;
       let inspectY = 0;
       let inspectZ = 0;
@@ -7645,42 +7960,108 @@ class ProjectAftermathGame {
         inspectRz = -0.34 * env;
       }
 
-      const diveX = this.diveAnimBlend * -0.09;
-      const diveY = this.diveAnimBlend * -0.14;
-      const diveZ = this.diveAnimBlend * -0.10;
-      const divePitch = this.diveAnimBlend * -0.42;
-      const diveRoll = this.diveAnimBlend * 0.24;
+      // Smooth Tactical Dive tuck & settle
+      const diveSmooth = smooth01(this.diveAnimBlend);
+      const diveX = diveSmooth * -0.085;
+      const diveY = diveSmooth * -0.135;
+      const diveZ = diveSmooth * -0.09;
+      const divePitch = diveSmooth * -0.40;
+      const diveRoll = diveSmooth * 0.22;
 
       const specKick = this.specialAttackAnimTimer > 0 ? Math.sin((this.specialAttackAnimTimer / 0.45) * Math.PI) : 0;
 
-      // Unique Vortex Pulse Pistol reload orientation (tilts sideways to reveal energy chamber; Overdrive adds a dramatic flourish)
-      const vortexReloadRoll = this.reloading && isVortex
-        ? (isVortexOc ? -0.68 : -0.52) * Math.sin(reloadProg * Math.PI)
-        : this.reloading
-        ? 0.28
-        : 0;
-      const vortexReloadPitch = this.reloading && isVortex
-        ? 0.18 * Math.sin(reloadProg * Math.PI)
-        : this.reloading
-        ? -0.35
-        : 0;
-      const vortexReloadYaw = this.reloading && isVortexOc
-        ? 0.38 * Math.sin(reloadProg * Math.PI * 2)
-        : 0;
+      // Smooth ADS blend curve (linear at endpoints so adsBlend === 1 hits exact opticCfg.adsOffset)
+      const adsT = this.adsBlend;
 
       this.viewmodelPivot.position.set(
-        THREE.MathUtils.lerp(hipX, adsX, this.adsBlend) + swayX + actionTuck * 0.14 + diveX + inspectX,
-        THREE.MathUtils.lerp(hipY, adsY, this.adsBlend) - swayY + reloadDip - actionTuck * 0.26 + diveY + specKick * 0.03 + inspectY,
-        THREE.MathUtils.lerp(hipZ, adsZ, this.adsBlend) + this.recoilOffset + actionTuck * 0.08 + diveZ + specKick * 0.07 + inspectZ
+        THREE.MathUtils.lerp(hipX, adsX, adsT) + swayX + sprintX + actionTuck * 0.14 + diveX + inspectX,
+        THREE.MathUtils.lerp(hipY, adsY, adsT) - swayY + sprintY + drawY + reloadDip - actionTuck * 0.26 + diveY + specKick * 0.03 + inspectY,
+        THREE.MathUtils.lerp(hipZ, adsZ, adsT) + effectiveRecoilZ + sprintZ + drawZ + actionTuck * 0.08 + diveZ + specKick * 0.07 + inspectZ
       );
       this.viewmodelPivot.rotation.set(
-        this.recoilPitch + vortexReloadPitch - actionTuck * 0.45 + divePitch + specKick * 0.16 + inspectRx,
-        -actionTuck * 0.35 + this.diveAnimBlend * 0.14 + inspectRy + vortexReloadYaw,
-        vortexReloadRoll - actionTuck * 0.32 + stanceRoll * (1 - this.adsBlend) + diveRoll + specKick * 0.12 + inspectRz
+        effectiveRecoilPitch + reloadPitch + drawPitch + sprintPitch - actionTuck * 0.45 + divePitch + specKick * 0.16 + inspectRx,
+        -actionTuck * 0.35 + diveSmooth * 0.14 + sprintYaw + inspectRy + reloadYaw,
+        reloadRoll + drawRoll + sprintRoll + effectiveRecoilRoll - actionTuck * 0.32 + stanceRoll * (1 - adsT) + diveRoll + specKick * 0.12 + inspectRz
       );
 
-      // Bespoke first-person prototype idle, firing, reload & special-attack animations
+      // Mechanical weapon part & prototype animations
       if (this.viewmodelMesh) {
+        // 1. Magazine drop / re-insert animation during reload
+        const magObj = this.viewmodelMesh.getObjectByName('WeaponMag');
+        if (magObj) {
+          let magDrop = 0;
+          if (this.reloading && !isVortex) {
+            if (reloadProg >= 0.18 && reloadProg < 0.46) {
+              magDrop = smooth01((reloadProg - 0.18) / 0.28);
+            } else if (reloadProg >= 0.46 && reloadProg < 0.72) {
+              magDrop = 1 - smooth01((reloadProg - 0.46) / 0.26);
+            }
+          }
+          magObj.position.y = -magDrop * 0.14;
+        }
+
+        // 2. Pistol slide blowback on fire & rack at end of reload
+        const slideObj = this.viewmodelMesh.getObjectByName('WeaponSlide');
+        if (slideObj) {
+          let rack = 0;
+          if (this.reloading && reloadProg >= 0.76 && reloadProg < 0.92) {
+            rack = Math.sin(((reloadProg - 0.76) / 0.16) * Math.PI);
+          }
+          slideObj.position.z = Math.max(this.slideBlowback * 0.036, rack * 0.038);
+        }
+
+        // 3. Pump-action shotgun forend cycle after shot & during reload
+        const pumpObj = this.viewmodelMesh.getObjectByName('PumpForend');
+        if (pumpObj) {
+          let pumpPull = 0;
+          if (this.actionCycleTimer > 0 && curInst?.id === 'breacher_shotgun') {
+            const p = 1 - this.actionCycleTimer / Math.max(0.05, this.actionCycleDuration);
+            if (p > 0.18 && p < 0.88) {
+              pumpPull = Math.sin(((p - 0.18) / 0.70) * Math.PI);
+            }
+          } else if (this.reloading && reloadProg >= 0.76 && reloadProg < 0.94) {
+            pumpPull = Math.sin(((reloadProg - 0.76) / 0.18) * Math.PI);
+          }
+          pumpObj.position.z = pumpPull * 0.085;
+        }
+
+        // 4. Bolt-action / charging handle reciprocation
+        const boltObj = this.viewmodelMesh.getObjectByName('BoltHandle');
+        if (boltObj) {
+          if (curInst?.id === 'valkyrie_sniper') {
+            // Articulated bolt lift -> pull back -> push forward -> lock down
+            let lift = 0;
+            let pull = 0;
+            if (this.actionCycleTimer > 0) {
+              const p = 1 - this.actionCycleTimer / Math.max(0.05, this.actionCycleDuration);
+              if (p < 0.22) {
+                lift = smooth01(p / 0.22);
+              } else if (p < 0.52) {
+                lift = 1;
+                pull = smooth01((p - 0.22) / 0.30);
+              } else if (p < 0.80) {
+                lift = 1;
+                pull = 1 - smooth01((p - 0.52) / 0.28);
+              } else {
+                lift = 1 - smooth01((p - 0.80) / 0.20);
+              }
+            } else if (this.reloading && reloadProg >= 0.76 && reloadProg < 0.94) {
+              const p = (reloadProg - 0.76) / 0.18;
+              lift = Math.sin(p * Math.PI);
+              pull = Math.sin(p * Math.PI);
+            }
+            boltObj.rotation.z = lift * 0.92;
+            boltObj.position.z = 0.048 + pull * 0.068;
+          } else {
+            let rack = 0;
+            if (this.reloading && reloadProg >= 0.76 && reloadProg < 0.92) {
+              rack = Math.sin(((reloadProg - 0.76) / 0.16) * Math.PI);
+            }
+            boltObj.position.z = Math.max(this.slideBlowback * 0.032, rack * 0.048);
+          }
+        }
+
+        // 5. Prototype / experimental energy component animations (preserved)
         const surge = 1 + this.recoilOffset * 18 + specKick * 4.5 + (this.reloading ? 2.5 : 0);
         const core = this.viewmodelMesh.getObjectByName('ProtoCore');
         if (core) {
@@ -7703,23 +8084,22 @@ class ProjectAftermathGame {
           canR.position.x = 0.062 + ventOffset;
         }
 
-        // Vortex Pulse Pistol Energy Chamber Reload Animation
+        // 6. Vortex Pulse Pistol Hinged Energy Chamber Reload Animation (preserved & smoothed)
         const chamber = this.viewmodelMesh.getObjectByName('VortexChamber');
         const cell1 = this.viewmodelMesh.getObjectByName('VortexCell1');
         const cell2 = this.viewmodelMesh.getObjectByName('VortexCell2');
         if (chamber) {
           if (this.reloading && isVortex) {
-            // 0..0.22 open chamber, 0.22..0.78 eject & insert fresh energy cells, 0.78..1.0 snap shut
             let openAmt = 0;
             let cellSlide = 0;
             if (reloadProg < 0.22) {
-              openAmt = reloadProg / 0.22;
+              openAmt = smooth01(reloadProg / 0.22);
             } else if (reloadProg < 0.78) {
               openAmt = 1.0;
               const mid = (reloadProg - 0.22) / 0.56;
               cellSlide = Math.sin(mid * Math.PI);
             } else {
-              openAmt = 1 - (reloadProg - 0.78) / 0.22;
+              openAmt = smooth01(1 - (reloadProg - 0.78) / 0.22);
             }
             chamber.rotation.z = -1.15 * openAmt;
             chamber.position.y = 0.052 + 0.025 * openAmt;
@@ -7737,11 +8117,15 @@ class ProjectAftermathGame {
 
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
+      const frac = Math.max(0, this.muzzleFlashTimer / Math.max(0.01, this.muzzleFlashMaxTimer));
+      this.muzzleLight.intensity = this.muzzleLightPeak * frac * frac;
       if (this.muzzleFlashTimer <= 0) {
         this.muzzleFlashMesh.visible = false;
         this.muzzleLight.intensity = 0;
       }
     }
+
+    this.vfxMgr?.update(dt, this.playerX, this.playerZ, this.powerOn);
 
     // Update pooled tracers
     for (let i = this.tracers.length - 1; i >= 0; i--) {
@@ -7907,10 +8291,14 @@ class ProjectAftermathGame {
     light.position.set(x, 1.5, z);
     this.scene.add(light);
 
-    // Electrical + fiery impact sparks burst
+    // Electrical + fiery impact sparks burst + ozone smoke puff
     const impactPos = new THREE.Vector3(x, 0.25, z);
     this.spawnImpactSparks(impactPos, 0xcceeff, 14);
     this.spawnImpactSparks(impactPos, 0xff7b22, 10);
+    if (this.vfxMgr) {
+      this.vfxMgr.spawnShockwaveRing(x, 0.08, z, 2.2, 0x8cdbff, 0.34, true);
+      this.vfxMgr.spawnSmokePuff(x, 0.35, z, 0, 0.85, 0, 0x4e423d, 0.38, 0.45, 1.7, 0.72);
+    }
 
     // Brief ground-shaking effect, subtle screen flash, and thunder crack
     const distToPlayer = Math.hypot(this.playerX - x, this.playerZ - z);
@@ -8227,12 +8615,32 @@ class ProjectAftermathGame {
     const pendingStrikes = this.getPendingUnmaterializedStrikes();
     const remaining = this.roundQueue + pendingStrikes + aliveCount;
     this.elRemaining.textContent = String(remaining);
-    this.elRound.textContent = String(this.round);
-    this.elPoints.textContent = String(this.points);
+
+    if (this.lastHudRound !== this.round) {
+      this.elRound.textContent = String(this.round);
+      if (this.lastHudRound >= 1) {
+        this.elRound.classList.remove('round-shift');
+        void this.elRound.offsetWidth;
+        this.elRound.classList.add('round-shift');
+      }
+      this.lastHudRound = this.round;
+    }
+
+    if (this.lastHudPoints !== this.points) {
+      this.elPoints.textContent = this.points.toLocaleString('en-US');
+      if (this.lastHudPoints >= 0) {
+        this.elPoints.classList.remove('bump');
+        void this.elPoints.offsetWidth;
+        this.elPoints.classList.add('bump');
+      }
+      this.lastHudPoints = this.points;
+    }
 
     const hpInt = Math.ceil(this.health);
+    const hpPct = Math.max(0, Math.min(100, (this.health / this.maxHealth) * 100));
     this.elHealthNum.textContent = `${hpInt} / ${this.maxHealth}`;
-    this.elHealthFill.style.width = `${Math.max(0, Math.min(100, (this.health / this.maxHealth) * 100))}%`;
+    this.elHealthFill.style.width = `${hpPct}%`;
+    this.elOperatorPortrait?.classList.toggle('critical', this.downed || hpPct <= 35);
 
     this.elStance.textContent = this.downed
       ? 'DOWNED'
@@ -8265,62 +8673,70 @@ class ProjectAftermathGame {
       this.elDefibPips.innerHTML = pipsHtml;
     }
 
-    const stimMeta: Record<StimId, { label: string; color: string; icon: string }> = {
+    const stimMeta: Record<StimId, { code: string; label: string; color: string; icon: string }> = {
       vitality: {
+        code: 'VIT',
         label: 'VITALITY',
-        color: '#e63946',
-        icon: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M6 2h4v4h4v4h-4v4H6v-4H2V6h4V2z"/></svg>',
+        color: '#d9382e',
+        icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M8 3h4v5h5v4h-5v5H8v-5H3V8h5V3z"/></svg>',
       },
       reload_stim: {
+        code: 'KIN',
         label: 'KINETIC',
-        color: '#45d178',
-        icon: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 3l6 5-6 5V3zm6 0l6 5-6 5V3z"/></svg>',
+        color: '#3fb972',
+        icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M3 4l7 6-7 6V4zm7 0l7 6-7 6V4z"/></svg>',
       },
       rapid_fire: {
+        code: 'ROF',
         label: 'RAPID-FIRE',
-        color: '#f4a236',
-        icon: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2h3v12H4V2zm5 0h3v12H9V2z"/></svg>',
+        color: '#d89b32',
+        icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M5 3h3.5v14H5V3zm6.5 0H15v14h-3.5V3z"/></svg>',
       },
       emergency_defib: {
+        code: 'DFB',
         label: 'DEFIB',
-        color: '#38d6f0',
-        icon: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M9 1L3 9h4l-1 6 7-8H9l0-6z"/></svg>',
+        color: '#38b8cf',
+        icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M11.5 2L4 11h5l-1.2 7L16 9h-5l.5-7z"/></svg>',
       },
       adrenaline_surge: {
+        code: 'ADR',
         label: 'ADRENALINE',
-        color: '#f2e249',
-        icon: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 12l4-4-2-2 6-4-2 5 2 2-8 3z"/></svg>',
+        color: '#e5d44c',
+        icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 15l5-5-2.5-2.5L14 3l-2.5 6L14 11.5 4 15z"/></svg>',
       },
       tactical_holster: {
+        code: 'HOL',
         label: 'HOLSTER',
-        color: '#2dd4bf',
-        icon: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v2H2V3zm0 4h12v2H2V7zm0 4h12v2H2v-2z"/></svg>',
+        color: '#2dc4b0',
+        icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M3 4h14v2.5H3V4zm0 4.8h14v2.5H3V8.8zm0 4.8h14V16H3v-2.4z"/></svg>',
       },
       precision_optics: {
+        code: 'OPT',
         label: 'OPTICS',
-        color: '#b85cff',
-        icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/></svg>',
+        color: '#b462e8',
+        icon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="5.5"/><path d="M10 2v3.2M10 14.8V18M2 10h3.2M14.8 10H18"/></svg>',
       },
       blast_shield: {
+        code: 'BLS',
         label: 'BLAST',
-        color: '#ff6b2b',
-        icon: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1l6 2.5V8c0 3.5-2.5 5.8-6 7-3.5-1.2-6-3.5-6-7V3.5L8 1z"/></svg>',
+        color: '#e86f30',
+        icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 2l7 3v5c0 4.2-3 7-7 8.4C6 17 3 14.2 3 10V5l7-3z"/></svg>',
       },
     };
     let stimHtml = Array.from(this.ownedStims)
       .map((id) => {
         const m = stimMeta[id];
-        return `<span class="stim-chip" style="--stim-col:${m.color}"><span style="color:${m.color};display:inline-flex">${m.icon}</span>${m.label}</span>`;
+        return `<div class="perk-badge" style="--stim-col:${m.color}" title="${m.label}">${m.icon}<span class="perk-badge-code">${m.code}</span></div>`;
       })
       .join('');
     if (this.buildableMgr) {
       if (this.buildableMgr.shieldHp > 0) {
-        stimHtml += `<span class="stim-chip" style="--stim-col:#38d6f0">SHIELD ${this.buildableMgr.shieldHp}</span>`;
+        stimHtml += `<div class="perk-badge aux-chip" style="--stim-col:#38b8cf"><span class="perk-badge-code">SHIELD ${this.buildableMgr.shieldHp}</span></div>`;
       }
       if (this.buildableMgr.activeDeployable && this.buildableMgr.deployableCharges > 0) {
         const r = BUILDABLE_RECIPES[this.buildableMgr.activeDeployable];
         const col = `#${r.accentColor.toString(16).padStart(6, '0')}`;
-        stimHtml += `<span class="stim-chip" style="--stim-col:${col}">[B] ${r.shortName} x${this.buildableMgr.deployableCharges}</span>`;
+        stimHtml += `<div class="perk-badge aux-chip" style="--stim-col:${col}"><span class="perk-badge-code">[B] ${r.shortName} ×${this.buildableMgr.deployableCharges}</span></div>`;
       }
     }
     if (this.elStimBar.innerHTML !== stimHtml) {
@@ -8328,8 +8744,10 @@ class ProjectAftermathGame {
     }
 
     const inst = this.loadout[this.activeSlot] ?? null;
+    let activeDisplayName = 'UNARMED';
     if (this.downed && this.lastStandActive) {
       const dualName = this.lastStandExplosive ? 'HYPERION-X DUAL CORES' : 'PULSE-9 DUAL PISTOLS';
+      activeDisplayName = dualName;
       this.elWeaponName.textContent = dualName;
       this.elWeaponName.classList.toggle('overclocked', this.lastStandExplosive);
       this.elWeaponName.classList.remove('prototype');
@@ -8350,11 +8768,13 @@ class ProjectAftermathGame {
       });
     } else if (inst) {
       const stats = this.getStatsFor(inst);
+      activeDisplayName = stats.displayName;
       this.elWeaponName.textContent = stats.displayName;
       this.elWeaponName.classList.toggle('overclocked', inst.overclocked);
       this.elWeaponName.classList.toggle('prototype', isPrototypeWeapon(inst.id));
       this.elAmmoMag.textContent = this.devUnlimitedAmmo ? '∞' : String(inst.mag);
-      this.elAmmoMag.classList.toggle('low', !this.devUnlimitedAmmo && inst.mag <= Math.ceil(stats.magSize * 0.25));
+      const isLowAmmo = !this.devUnlimitedAmmo && inst.mag <= Math.ceil(stats.magSize * 0.25);
+      this.elAmmoMag.classList.toggle('low', isLowAmmo);
       this.elAmmoReserve.textContent = this.devUnlimitedAmmo ? '∞' : String(inst.reserve);
       this.elReloadStatus.textContent = this.reloading
         ? 'RELOADING...'
@@ -8362,6 +8782,10 @@ class ProjectAftermathGame {
         ? 'RECOVERING...'
         : !this.devUnlimitedAmmo && inst.mag === 0 && inst.reserve === 0
         ? 'OUT OF AMMO'
+        : !this.devUnlimitedAmmo && inst.mag === 0 && inst.reserve > 0
+        ? 'PRESS R TO RELOAD'
+        : isLowAmmo
+        ? 'LOW AMMO'
         : '';
 
       if (isPrototypeWeapon(inst.id)) {
@@ -8403,6 +8827,13 @@ class ProjectAftermathGame {
       this.elProtoSpecial.classList.remove('visible');
       this.syncWindowState(zone, aliveCount, remaining, 'UNARMED', null);
     }
+
+    if (this.lastHudWeaponName && this.lastHudWeaponName !== activeDisplayName) {
+      this.elWeaponName.classList.remove('swap-anim');
+      void this.elWeaponName.offsetWidth;
+      this.elWeaponName.classList.add('swap-anim');
+    }
+    this.lastHudWeaponName = activeDisplayName;
 
     // Developer Mode active HUD badge & optional perf telemetry bar
     if (this.devModeActive) {
@@ -8449,7 +8880,9 @@ class ProjectAftermathGame {
         : 'NOT DISCOVERED';
 
     this.elGrenades.textContent = String(this.grenades);
+    this.elFragDisc?.classList.toggle('empty', this.grenades <= 0);
     this.elSpecialCount.textContent = String(this.specialGrenades);
+    this.elSpecialWrap?.classList.toggle('empty', this.specialGrenades <= 0);
 
     // Render active temporary power-ups bar with icons & live countdowns
     if (this.powerUpMgr) {
@@ -9466,6 +9899,129 @@ class ProjectAftermathGame {
         },
         setAiPaused: (paused) => this.bossMgr.setAiPaused(paused),
       },
+      getOpticDiagnostics: () => this.computeOpticDiagnostics(),
+    };
+  }
+
+  private computeOpticDiagnostics(): OpticDiagnosticsSnapshot {
+    const dualActive = this.isDualWieldActive();
+    const cur = this.loadout[this.activeSlot] ?? null;
+    const stats = cur ? this.getStatsFor(cur) : null;
+    const opticCfg = cur && !dualActive ? getWeaponOpticConfig(cur.id) : null;
+
+    this.camera.updateMatrixWorld(true);
+    this.viewmodelPivot.updateMatrixWorld(true);
+
+    const baseFov = this.settings.fov;
+    const currentFov = this.camera.fov;
+    const halfBase = THREE.MathUtils.degToRad(baseFov * 0.5);
+    const halfCur = THREE.MathUtils.degToRad(currentFov * 0.5);
+    const magnification = Math.tan(halfBase) / Math.max(1e-4, Math.tan(halfCur));
+
+    let rearOpticCameraZ: number | null = null;
+    let nearClipMargin: number | null = null;
+    let nearClipSafe = true;
+    if (opticCfg) {
+      rearOpticCameraZ = this.viewmodelPivot.position.z + opticCfg.rearOpticZ;
+      // Camera looks along -Z, so distance in front of camera is -rearOpticCameraZ
+      nearClipMargin = -rearOpticCameraZ - this.camera.near;
+      nearClipSafe = nearClipMargin > 0.02;
+    }
+
+    let reticleFound = false;
+    let reticleVisible = false;
+    let reticleNdc: { x: number; y: number } | null = null;
+    let reticleErrorDeg: number | null = null;
+    let firingRayErrorDeg: number | null = null;
+
+    let lensCount = 0;
+    let allLensesTransparent = true;
+    let maxLensOpacity = 0;
+
+    if (this.viewmodelMesh && !dualActive) {
+      this.viewmodelMesh.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const mesh = obj as THREE.Mesh;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (m && m.userData?.isOpticLens) {
+            lensCount++;
+            if (!m.transparent || m.depthWrite) allLensesTransparent = false;
+            if (typeof m.opacity === 'number' && m.opacity > maxLensOpacity) {
+              maxLensOpacity = m.opacity;
+            }
+          }
+        }
+      });
+
+      const reticleObj = this.viewmodelMesh.getObjectByName('OpticReticle');
+      if (reticleObj) {
+        reticleFound = true;
+        reticleVisible = reticleObj.visible && this.viewmodelPivot.visible;
+        const worldPos = new THREE.Vector3();
+        reticleObj.getWorldPosition(worldPos);
+        const ndc = worldPos.clone().project(this.camera);
+        reticleNdc = {
+          x: Number(ndc.x.toFixed(4)),
+          y: Number(ndc.y.toFixed(4)),
+        };
+
+        const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+        const toReticle = worldPos.clone().sub(this.camera.position).normalize();
+        const dot = THREE.MathUtils.clamp(camFwd.dot(toReticle), -1, 1);
+        const angleDeg = THREE.MathUtils.radToDeg(Math.acos(dot));
+        reticleErrorDeg = Number(angleDeg.toFixed(3));
+        // Firing ray originates at camera center along camFwd; error is identical to reticle angular offset
+        firingRayErrorDeg = reticleErrorDeg;
+      }
+    }
+
+    return {
+      weaponId: cur ? cur.id : 'none',
+      weaponName: dualActive
+        ? this.lastStandExplosive
+          ? 'HYPERION-X Dual Energy Cores'
+          : 'PULSE-9 Twin Energy Pistols'
+        : stats
+        ? stats.displayName
+        : 'UNARMED',
+      overclocked: cur ? cur.overclocked : false,
+      dualWieldActive: dualActive,
+      opticType: opticCfg ? opticCfg.opticType : 'none',
+      opticLabel: dualActive
+        ? 'Dual-Wield (No ADS)'
+        : opticCfg
+        ? opticCfg.opticLabel
+        : 'None',
+      adsActive: !dualActive && (this.adsOverride || this.adsBlend > 0.5),
+      adsBlend: Number(this.adsBlend.toFixed(3)),
+      magnifiedScope: Boolean(opticCfg?.magnified),
+      baseFov: Number(baseFov.toFixed(1)),
+      currentFov: Number(currentFov.toFixed(2)),
+      magnification: Number(magnification.toFixed(2)),
+      cameraPos: {
+        x: Number(this.camera.position.x.toFixed(3)),
+        y: Number(this.camera.position.y.toFixed(3)),
+        z: Number(this.camera.position.z.toFixed(3)),
+      },
+      cameraNear: this.camera.near,
+      viewmodelPos: {
+        x: Number(this.viewmodelPivot.position.x.toFixed(4)),
+        y: Number(this.viewmodelPivot.position.y.toFixed(4)),
+        z: Number(this.viewmodelPivot.position.z.toFixed(4)),
+      },
+      rearOpticCameraZ: rearOpticCameraZ !== null ? Number(rearOpticCameraZ.toFixed(4)) : null,
+      nearClipMargin: nearClipMargin !== null ? Number(nearClipMargin.toFixed(4)) : null,
+      nearClipSafe,
+      reticleFound,
+      reticleVisible,
+      reticleNdc,
+      reticleErrorDeg,
+      firingRayErrorDeg,
+      lensCount,
+      allLensesTransparent,
+      maxLensOpacity: Number(maxLensOpacity.toFixed(3)),
+      graphicsPreset: this.settings.graphics.preset,
     };
   }
 
@@ -10987,7 +11543,18 @@ class ProjectAftermathGame {
             y: Number(this.playerY.toFixed(1)),
             z: Number(this.playerZ.toFixed(1)),
           },
+          optics: this.computeOpticDiagnostics(),
         };
+      },
+      getOpticDiagnostics: () => this.computeOpticDiagnostics(),
+      setAdsLock: (locked) => {
+        if (this.isDualWieldActive()) {
+          this.adsOverride = false;
+          this.adsBlend = 0;
+          return;
+        }
+        this.adsOverride = locked;
+        this.adsBlend = locked ? 1 : 0;
       },
       getDebugVisFlags: () => ({ ...this.devDebugVis }),
       setDebugVisFlag: (key, value) => this.setDebugVisFlag(key, value),
@@ -11254,7 +11821,7 @@ class ProjectAftermathGame {
     // Optional frame-rate limit (30 / 60 / 120 FPS; 0 = Unlimited)
     const cap = this.settings.graphics.fpsLimit;
     if (cap > 0 && this.lastRenderTimestamp > 0) {
-      const minIntervalMs = 1000 / cap - 0.6;
+      const minIntervalMs = 1000 / cap - 1.2;
       if (time - this.lastRenderTimestamp < minIntervalMs) {
         return;
       }

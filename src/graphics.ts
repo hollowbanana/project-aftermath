@@ -357,6 +357,8 @@ export class GraphicsPipelineController {
       const mesh = obj as THREE.Mesh;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
+        // Never simplify or alter optical lens / reticle materials across graphics presets
+        if (!m || m.userData?.isOpticMaterial) continue;
         if (m instanceof THREE.MeshStandardMaterial && !this.materialCache.has(m)) {
           // Only cache materials that have normal/roughness maps or standard static shading
           this.materialCache.set(m, {
@@ -375,7 +377,7 @@ export class GraphicsPipelineController {
     if (!this.composer) {
       this.composer = new EffectComposer(this.renderer);
       const renderPass = new RenderPass(this.scene, this.camera);
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.35, 0.88);
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.18, 0.32, 0.92);
       this.fxaaPass = new FXAAPass();
       const outputPass = new OutputPass();
 

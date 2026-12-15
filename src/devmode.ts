@@ -7,6 +7,7 @@ import {
   HardwareDetectionResult,
   LastShotTelemetry,
   MeleeWeaponId,
+  OpticDiagnosticsSnapshot,
   PowerUpType,
   ProjectEchoClueId,
   ProjectEchoRuntimeState,
@@ -119,6 +120,7 @@ export interface DevDiagnosticsSnapshot {
   projectilesSummary: string[];
   lastShot: LastShotTelemetry | null;
   playerPos: { x: number; y: number; z: number };
+  optics: OpticDiagnosticsSnapshot;
 }
 
 export interface DevDebugVisFlags {
@@ -271,6 +273,8 @@ export interface DevBridge {
 
   // Diagnostics & Debug Vis
   getDiagnosticsSnapshot(): DevDiagnosticsSnapshot;
+  getOpticDiagnostics(): OpticDiagnosticsSnapshot;
+  setAdsLock(locked: boolean): void;
   getDebugVisFlags(): DevDebugVisFlags;
   setDebugVisFlag(key: keyof DevDebugVisFlags, value: boolean): void;
 
@@ -2213,6 +2217,18 @@ export class DevModeController {
     `;
     wrap.appendChild(teleCard);
 
+    const optInit = this.bridge.getOpticDiagnostics();
+    const opticCard = document.createElement('div');
+    opticCard.className = 'dev-card';
+    opticCard.innerHTML = `
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:6px;">
+        <div class="dev-card-title" style="margin:0;">OPTICS &amp; ADS ALIGNMENT DIAGNOSTICS</div>
+        <button class="dev-btn sm ${optInit.adsActive ? 'on' : ''}" id="dd-toggle-ads">ADS LOCK: ${optInit.adsActive ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="dev-diag-grid" id="dd-optic-grid"></div>
+    `;
+    wrap.appendChild(opticCard);
+
     const logCard = document.createElement('div');
     logCard.className = 'dev-card';
     logCard.innerHTML = `
@@ -2246,6 +2262,11 @@ export class DevModeController {
       this.bridge.setDebugVisFlag('perfHud', !vis.perfHud);
       this.renderActiveTab();
     });
+    document.getElementById('dd-toggle-ads')?.addEventListener('click', () => {
+      const cur = this.bridge.getOpticDiagnostics();
+      this.bridge.setAdsLock(!cur.adsActive);
+      this.renderActiveTab();
+    });
     document.getElementById('dd-clear-logs')?.addEventListener('click', () => {
       this.clearLogs();
     });
@@ -2255,8 +2276,9 @@ export class DevModeController {
 
   private refreshLiveDiagnostics(): void {
     const gridEl = document.getElementById('dd-live-grid');
-    if (gridEl) {
-      const s = this.bridge.getDiagnosticsSnapshot();
+    const opticEl = document.getElementById('dd-optic-grid');
+    const s = gridEl || opticEl ? this.bridge.getDiagnosticsSnapshot() : null;
+    if (gridEl && s) {
       const shotStr = s.lastShot
         ? `${s.lastShot.weaponId}${s.lastShot.overclocked ? ' [OC]' : ''} • Hits:${s.lastShot.hitCount} • HS:${s.lastShot.headshotCount} • Pen:${s.lastShot.maxPenetrationDepth} • DMG:${s.lastShot.totalDamage}${s.lastShot.blockedByWall ? ' • WallHit' : ''}`
         : 'No shots fired yet';
@@ -2272,6 +2294,30 @@ export class DevModeController {
         <div class="dd-cell"><b>LAST SHOT / PENETRATION</b><span>${shotStr}</span></div>
         <div class="dd-cell"><b>PROJECTILES</b><span>${projStr}</span></div>
         <div class="dd-cell"><b>ROUND &amp; EFFECTS</b><span>R${s.round}${s.isSpecialRound ? ' [HOUNDS]' : ''} Q:${s.roundQueue} ${s.roundPaused ? '[PAUSED]' : ''} • Stims:${s.activeStims.length} • ${puStr}</span></div>
+      `;
+    }
+
+    if (opticEl && s) {
+      const o = s.optics;
+      const ndcStr = o.reticleNdc ? `(${o.reticleNdc.x.toFixed(3)}, ${o.reticleNdc.y.toFixed(3)})` : 'N/A';
+      const errStr = o.reticleErrorDeg !== null ? `${o.reticleErrorDeg.toFixed(2)}°` : 'N/A';
+      const rayStr = o.firingRayErrorDeg !== null ? `${o.firingRayErrorDeg.toFixed(2)}°` : 'N/A';
+      const clipStr =
+        o.nearClipMargin !== null
+          ? `${o.nearClipMargin.toFixed(3)}m (${o.nearClipSafe ? 'SAFE' : 'CLIP!'})`
+          : 'N/A';
+      const lensStr =
+        o.lensCount > 0
+          ? `${o.lensCount} lens(es) • Transparent:${o.allLensesTransparent ? 'YES' : 'NO'} • Opacity:${o.maxLensOpacity.toFixed(2)}`
+          : 'No glass lens (iron / dual)';
+
+      opticEl.innerHTML = `
+        <div class="dd-cell"><b>OPTIC &amp; MODE</b><span>${o.opticLabel} [${o.opticType}] • ADS:${o.adsActive ? 'ON' : 'OFF'} (${Math.round(o.adsBlend * 100)}%)${o.dualWieldActive ? ' • DUAL-WIELD (NO ADS)' : ''}</span></div>
+        <div class="dd-cell"><b>MAGNIFICATION</b><span>${o.magnification.toFixed(2)}x • FOV ${o.currentFov.toFixed(1)}° / ${o.baseFov.toFixed(0)}° • Scope:${o.magnifiedScope ? 'MAGNIFIED' : '1x / UNMAG'}</span></div>
+        <div class="dd-cell"><b>ADS CAMERA POS</b><span>Cam (${o.cameraPos.x.toFixed(2)}, ${o.cameraPos.y.toFixed(2)}, ${o.cameraPos.z.toFixed(2)}) • Near:${o.cameraNear.toFixed(2)}m • Margin:${clipStr}</span></div>
+        <div class="dd-cell"><b>VIEWMODEL OFFSET</b><span>VM (${o.viewmodelPos.x.toFixed(3)}, ${o.viewmodelPos.y.toFixed(3)}, ${o.viewmodelPos.z.toFixed(3)}) • RearZ:${o.rearOpticCameraZ !== null ? o.rearOpticCameraZ.toFixed(3) : 'N/A'}</span></div>
+        <div class="dd-cell"><b>RETICLE ALIGNMENT</b><span>Found:${o.reticleFound ? 'YES' : 'NO'} • Vis:${o.reticleVisible ? 'YES' : 'NO'} • NDC ${ndcStr} • Err:${errStr}</span></div>
+        <div class="dd-cell"><b>FIRING RAY &amp; LENS</b><span>RayErr:${rayStr} • ${lensStr} • Preset:${o.graphicsPreset.toUpperCase()}</span></div>
       `;
     }
 

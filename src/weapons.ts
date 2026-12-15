@@ -7,8 +7,11 @@ import {
   WeaponFireMode,
   WeaponId,
   WeaponInstance,
+  WeaponOpticConfig,
+  WeaponReticleStyle,
 } from './types';
 import { PROTOTYPE_REGISTRY, getPrototypeConfig, isPrototypeWeapon } from './prototypes';
+import { buildOverhauledDualPistolMesh, buildOverhauledWeaponMesh } from './weaponModels';
 
 /**
  * Centralized Weapon Balancing Configuration for PROJECT AFTERMATH.
@@ -682,7 +685,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
   vortex_pulse_pistol: {
     id: 'vortex_pulse_pistol',
     name: 'Vortex Pulse Pistol',
-    overclockedName: 'Vortex Pulse Pistol – Overdrive',
+    overclockedName: 'VORTEX PULSE OVERDRIVE',
     category: 'vortex_pulse',
     fireMode: 'semi',
     automatic: false,
@@ -709,7 +712,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     tracerColor: 0x39ff7a,
     overclockedTracerColor: 0x00ffaa,
     overclock: {
-      name: 'Vortex Pulse Pistol – Overdrive',
+      name: 'VORTEX PULSE OVERDRIVE',
       description: 'OVERDRIVEN PULSE CORE + LINGERING SHOCKWAVE & CHAIN PULSE',
       damage: 1850,
       headshotMult: 1.65,
@@ -882,318 +885,777 @@ export function rollOrdnanceWeapon(excludeIds: WeaponId[]): WeaponId {
 }
 
 /**
- * Builds a clean, distinct 3D weapon mesh for both the first-person viewmodel
- * and the Ordnance Locker / Fabrication Pedestal floating weapon preview.
+ * Phase 5.1 Functional Optics & ADS Alignment Configuration.
+ * Each weapon's `adsOffset.y` is calibrated to `-opticCenterY` so the 3D optic reticle
+ * aligns with the camera's forward firing ray `(0, 0, -1)` during ADS without near-plane clipping.
  */
-export function buildWeaponMesh(id: WeaponId, overclocked: boolean): THREE.Group {
-  const g = new THREE.Group();
-  const def = WEAPON_DEFS[id];
-  const protoCfg = isPrototypeWeapon(id) ? PROTOTYPE_REGISTRY[id] : null;
+export const WEAPON_OPTIC_CONFIGS: Record<WeaponId, WeaponOpticConfig> = {
+  m9_pistol: {
+    opticType: 'iron',
+    opticLabel: 'Illuminated Iron Sights',
+    magnified: false,
+    opticCenterY: 0.068,
+    opticCenterZ: -0.16,
+    rearOpticZ: 0.06,
+    adsOffset: { x: 0, y: -0.072, z: -0.32 },
+    reticleStyle: 'iron',
+    reticleColor: 0x55ff88,
+    overclockReticleColor: 0xff6a2b,
+    lensTint: 0x000000,
+    lensOpacity: 0,
+    hideHipCrosshairInAds: false,
+  },
+  burst_pistol: {
+    opticType: 'micro_reflex',
+    opticLabel: 'Micro Reflex Sight',
+    magnified: false,
+    opticCenterY: 0.074,
+    opticCenterZ: -0.02,
+    rearOpticZ: 0.005,
+    adsOffset: { x: 0, y: -0.074, z: -0.26 },
+    adsFovOverride: 65,
+    reticleStyle: 'red_dot',
+    reticleColor: 0xff3b3b,
+    overclockReticleColor: 0x38e8ff,
+    lensTint: 0x7fd8ff,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  breacher_shotgun: {
+    opticType: 'iron',
+    opticLabel: 'Luminous Bead Sight',
+    magnified: false,
+    opticCenterY: 0.060,
+    opticCenterZ: -0.58,
+    rearOpticZ: 0.05,
+    adsOffset: { x: 0, y: -0.064, z: -0.32 },
+    reticleStyle: 'iron',
+    reticleColor: 0x55ff88,
+    overclockReticleColor: 0x38e8ff,
+    lensTint: 0x000000,
+    lensOpacity: 0,
+    hideHipCrosshairInAds: false,
+  },
+  sweeper_shotgun: {
+    opticType: 'iron',
+    opticLabel: 'Ghost-Ring Iron Sights',
+    magnified: false,
+    opticCenterY: 0.078,
+    opticCenterZ: -0.14,
+    rearOpticZ: 0.05,
+    adsOffset: { x: 0, y: -0.082, z: -0.32 },
+    reticleStyle: 'iron',
+    reticleColor: 0x55ff88,
+    overclockReticleColor: 0x38e8ff,
+    lensTint: 0x000000,
+    lensOpacity: 0,
+    hideHipCrosshairInAds: false,
+  },
+  tactical_smg: {
+    opticType: 'iron',
+    opticLabel: 'Tactical Rail Iron Sights',
+    magnified: false,
+    opticCenterY: 0.082,
+    opticCenterZ: -0.15,
+    rearOpticZ: 0.05,
+    adsOffset: { x: 0, y: -0.086, z: -0.32 },
+    reticleStyle: 'iron',
+    reticleColor: 0x55ff88,
+    overclockReticleColor: 0x38e8ff,
+    lensTint: 0x000000,
+    lensOpacity: 0,
+    hideHipCrosshairInAds: false,
+  },
+  vanguard_ar15: {
+    opticType: 'reflex',
+    opticLabel: 'Tactical Reflex Sight',
+    magnified: false,
+    opticCenterY: 0.080,
+    opticCenterZ: -0.04,
+    rearOpticZ: -0.005,
+    adsOffset: { x: 0, y: -0.080, z: -0.25 },
+    adsFovOverride: 64,
+    reticleStyle: 'red_dot',
+    reticleColor: 0xff3b3b,
+    overclockReticleColor: 0x38e8ff,
+    lensTint: 0x7fd8ff,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  phantom_carbine: {
+    opticType: 'reflex',
+    opticLabel: 'Precision Red-Dot Sight',
+    magnified: false,
+    opticCenterY: 0.080,
+    opticCenterZ: -0.04,
+    rearOpticZ: -0.005,
+    adsOffset: { x: 0, y: -0.080, z: -0.25 },
+    adsFovOverride: 62,
+    reticleStyle: 'red_dot',
+    reticleColor: 0x45ff7a,
+    overclockReticleColor: 0x38e8ff,
+    lensTint: 0x8ae8ff,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  sentinel_marksman: {
+    opticType: 'telescopic',
+    opticLabel: '4x Marksman Scope',
+    magnified: true,
+    opticCenterY: 0.098,
+    opticCenterZ: -0.05,
+    rearOpticZ: 0.0125,
+    adsOffset: { x: 0, y: -0.098, z: -0.23 },
+    adsFovOverride: 38,
+    reticleStyle: 'chevron_dmr',
+    reticleColor: 0x62ff96,
+    overclockReticleColor: 0x38e8ff,
+    lensTint: 0x99dfff,
+    lensOpacity: 0.05,
+    hideHipCrosshairInAds: true,
+  },
+  valkyrie_sniper: {
+    opticType: 'telescopic',
+    opticLabel: '8x Ballistic Telescopic Scope',
+    magnified: true,
+    opticCenterY: 0.102,
+    opticCenterZ: -0.06,
+    rearOpticZ: 0.0075,
+    adsOffset: { x: 0, y: -0.102, z: -0.23 },
+    adsFovOverride: 28,
+    reticleStyle: 'mil_dot',
+    reticleColor: 0xff5242,
+    overclockReticleColor: 0x55f0ff,
+    lensTint: 0x99dfff,
+    lensOpacity: 0.05,
+    hideHipCrosshairInAds: true,
+  },
+  vulcan_lmg: {
+    opticType: 'iron',
+    opticLabel: 'Heavy Suppressor Iron Sights',
+    magnified: false,
+    opticCenterY: 0.084,
+    opticCenterZ: -0.22,
+    rearOpticZ: 0.05,
+    adsOffset: { x: 0, y: -0.088, z: -0.32 },
+    reticleStyle: 'iron',
+    reticleColor: 0x55ff88,
+    overclockReticleColor: 0x38e8ff,
+    lensTint: 0x000000,
+    lensOpacity: 0,
+    hideHipCrosshairInAds: false,
+  },
+  plasma_carbine: {
+    opticType: 'holographic',
+    opticLabel: 'Plasma Holographic Sight',
+    magnified: false,
+    opticCenterY: 0.084,
+    opticCenterZ: -0.10,
+    rearOpticZ: -0.075,
+    adsOffset: { x: 0, y: -0.084, z: -0.22 },
+    adsFovOverride: 62,
+    reticleStyle: 'holo_plasma',
+    reticleColor: 0x38f2ff,
+    overclockReticleColor: 0xd070ff,
+    lensTint: 0x55e8ff,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  cryo_vortex: {
+    opticType: 'holographic',
+    opticLabel: 'Cryo Holographic Sight',
+    magnified: false,
+    opticCenterY: 0.090,
+    opticCenterZ: -0.10,
+    rearOpticZ: -0.075,
+    adsOffset: { x: 0, y: -0.090, z: -0.22 },
+    adsFovOverride: 62,
+    reticleStyle: 'holo_cryo',
+    reticleColor: 0x72f8ff,
+    overclockReticleColor: 0xc8ffff,
+    lensTint: 0x80f2ff,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  singularity_rift: {
+    opticType: 'holographic',
+    opticLabel: 'Singularity Holographic Sight',
+    magnified: false,
+    opticCenterY: 0.104,
+    opticCenterZ: -0.12,
+    rearOpticZ: -0.095,
+    adsOffset: { x: 0, y: -0.104, z: -0.20 },
+    adsFovOverride: 62,
+    reticleStyle: 'holo_singularity',
+    reticleColor: 0xd070ff,
+    overclockReticleColor: 0xff70eb,
+    lensTint: 0xc480ff,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  vortex_pulse_pistol: {
+    opticType: 'ring_optic',
+    opticLabel: 'Retro Emerald Ring Optic',
+    magnified: false,
+    opticCenterY: 0.092,
+    opticCenterZ: 0.04,
+    rearOpticZ: 0.044,
+    adsOffset: { x: 0, y: -0.092, z: -0.29 },
+    adsFovOverride: 64,
+    reticleStyle: 'emerald_ring',
+    reticleColor: 0x4dff88,
+    overclockReticleColor: 0x00ffaa,
+    lensTint: 0x55ffaa,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+};
 
-  const gunMetal = new THREE.MeshStandardMaterial({
-    color: overclocked ? 0x455872 : protoCfg ? 0x3f4a58 : 0x545d68,
-    roughness: overclocked ? 0.25 : 0.36,
-    metalness: protoCfg ? 0.64 : 0.52,
+export function getWeaponOpticConfig(id: WeaponId): WeaponOpticConfig {
+  return WEAPON_OPTIC_CONFIGS[id];
+}
+
+// Cached procedural reticle textures keyed by `<style>_<hexColor>`
+const RETICLE_TEXTURE_CACHE = new Map<string, THREE.CanvasTexture>();
+
+function hexToCss(hex: number): string {
+  return '#' + (hex & 0xffffff).toString(16).padStart(6, '0');
+}
+
+function getReticleTexture(style: WeaponReticleStyle, colorHex: number): THREE.CanvasTexture {
+  const key = `${style}_${colorHex.toString(16)}`;
+  const cached = RETICLE_TEXTURE_CACHE.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const c = size / 2;
+  const css = hexToCss(colorHex);
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (style === 'mil_dot') {
+    // Precision ballistic telescopic scope reticle: thin outer stadia, fine hairlines, mil-dots, illuminated center dot
+    ctx.strokeStyle = 'rgba(18, 24, 30, 0.88)';
+    ctx.lineWidth = 4.5;
+    // Outer thick stadia bars (leave wide clean center open)
+    ctx.beginPath();
+    ctx.moveTo(6, c); ctx.lineTo(54, c);
+    ctx.moveTo(size - 6, c); ctx.lineTo(size - 54, c);
+    ctx.moveTo(c, size - 6); ctx.lineTo(c, size - 54);
+    ctx.stroke();
+
+    // Fine inner hairlines
+    ctx.strokeStyle = 'rgba(20, 28, 34, 0.78)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(54, c); ctx.lineTo(c - 10, c);
+    ctx.moveTo(c + 10, c); ctx.lineTo(size - 54, c);
+    ctx.moveTo(c, 22); ctx.lineTo(c, c - 10);
+    ctx.moveTo(c, c + 10); ctx.lineTo(c, size - 54);
+    ctx.stroke();
+
+    // Subtle mil-dot ticks along horizontal and lower vertical hairlines
+    ctx.fillStyle = 'rgba(20, 28, 34, 0.85)';
+    for (const off of [24, 42, 60]) {
+      ctx.beginPath(); ctx.arc(c - off, c, 2.3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(c + off, c, 2.3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(c, c + off, 2.3, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Crisp illuminated center aiming dot with subtle glow
+    ctx.shadowColor = css;
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = css;
+    ctx.beginPath();
+    ctx.arc(c, c, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(c, c, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'chevron_dmr') {
+    // 4x DMR rangefinder chevron reticle
+    ctx.strokeStyle = 'rgba(18, 24, 30, 0.82)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(22, c); ctx.lineTo(c - 20, c);
+    ctx.moveTo(c + 20, c); ctx.lineTo(size - 22, c);
+    ctx.moveTo(c, c + 18); ctx.lineTo(c, size - 24);
+    ctx.stroke();
+
+    // Rangefinder drop ticks
+    ctx.lineWidth = 1.8;
+    for (let i = 1; i <= 3; i++) {
+      const y = c + 18 + i * 20;
+      const hw = 14 - i * 3;
+      ctx.beginPath();
+      ctx.moveTo(c - hw, y);
+      ctx.lineTo(c + hw, y);
+      ctx.stroke();
+    }
+
+    // Illuminated center chevron (apex dead-center at (c, c))
+    ctx.shadowColor = css;
+    ctx.shadowBlur = 9;
+    ctx.strokeStyle = css;
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(c - 14, c + 12);
+    ctx.lineTo(c, c);
+    ctx.lineTo(c + 14, c + 12);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(c, c, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'red_dot') {
+    // Clean reflex / red-dot reticle: subtle outer segmented arc + crisp center dot
+    ctx.shadowColor = css;
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = css;
+    ctx.lineWidth = 2.4;
+    ctx.globalAlpha = 0.55;
+    for (const startDeg of [-35, 55, 145, 235]) {
+      ctx.beginPath();
+      ctx.arc(c, c, 36, (startDeg * Math.PI) / 180, ((startDeg + 40) * Math.PI) / 180);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1.0;
+    ctx.fillStyle = css;
+    ctx.beginPath();
+    ctx.arc(c, c, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(c, c, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'holo_plasma') {
+    // Sci-fi plasma holographic ring + 4 cardinal ticks + center dot
+    ctx.shadowColor = css;
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = css;
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.arc(c, c, 44, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(c - 64, c); ctx.lineTo(c - 44, c);
+    ctx.moveTo(c + 44, c); ctx.lineTo(c + 64, c);
+    ctx.moveTo(c, c - 64); ctx.lineTo(c, c - 44);
+    ctx.moveTo(c, c + 44); ctx.lineTo(c, c + 64);
+    ctx.stroke();
+    ctx.fillStyle = css;
+    ctx.beginPath();
+    ctx.arc(c, c, 5.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(c, c, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'holo_cryo') {
+    // Crystalline diamond/hex cryo holographic reticle
+    ctx.shadowColor = css;
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = css;
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 2;
+      const x = c + Math.cos(a) * 44;
+      const y = c + Math.sin(a) * 44;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(c - 60, c); ctx.lineTo(c - 44, c);
+    ctx.moveTo(c + 44, c); ctx.lineTo(c + 60, c);
+    ctx.stroke();
+    ctx.fillStyle = css;
+    ctx.beginPath();
+    ctx.arc(c, c, 5.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(c, c, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'holo_singularity') {
+    // Gravity-well concentric arcs + center dot
+    ctx.shadowColor = css;
+    ctx.shadowBlur = 12;
+    ctx.strokeStyle = css;
+    ctx.lineWidth = 3.0;
+    for (let i = 0; i < 3; i++) {
+      const a0 = (i * Math.PI * 2) / 3 + 0.25;
+      ctx.beginPath();
+      ctx.arc(c, c, 46, a0, a0 + 1.35);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(c, c, 24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = css;
+    ctx.beginPath();
+    ctx.arc(c, c, 5.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(c, c, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'emerald_ring') {
+    // Retro circular emitter optic: fine crosshairs + bright emerald center pip
+    ctx.shadowColor = css;
+    ctx.shadowBlur = 9;
+    ctx.strokeStyle = css;
+    ctx.lineWidth = 2.4;
+    ctx.globalAlpha = 0.72;
+    ctx.beginPath();
+    ctx.moveTo(c - 54, c); ctx.lineTo(c - 18, c);
+    ctx.moveTo(c + 18, c); ctx.lineTo(c + 54, c);
+    ctx.moveTo(c, c - 54); ctx.lineTo(c, c - 18);
+    ctx.moveTo(c, c + 18); ctx.lineTo(c, c + 54);
+    ctx.stroke();
+    ctx.globalAlpha = 1.0;
+    ctx.fillStyle = css;
+    ctx.beginPath();
+    ctx.arc(c, c, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(c, c, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  RETICLE_TEXTURE_CACHE.set(key, tex);
+  return tex;
+}
+
+function createOpticalLensMaterial(tintHex: number, opacity: number): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({
+    color: tintHex,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
   });
-  const darkPolymer = new THREE.MeshStandardMaterial({
-    color: 0x262b33,
-    roughness: 0.62,
-    metalness: 0.24,
+  mat.userData.isOpticMaterial = true;
+  mat.userData.isOpticLens = true;
+  return mat;
+}
+
+function createReticleMaterial(style: WeaponReticleStyle, colorHex: number): THREE.MeshBasicMaterial {
+  const tex = getReticleTexture(style, colorHex);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
   });
+  mat.userData.isOpticMaterial = true;
+  mat.userData.isOpticReticle = true;
+  return mat;
+}
+
+/**
+ * Builds a genuinely hollow 3D telescopic scope (open-ended outer tube + dark inner liner,
+ * open bezel rings, external turrets, mounting stanchions below bore, transparent optical
+ * front/rear lenses, and a centered illuminated reticle).
+ */
+function buildTelescopicScope(
+  parent: THREE.Group,
+  housingMat: THREE.Material,
+  trimMat: THREE.Material,
+  optic: WeaponOpticConfig,
+  overclocked: boolean,
+  rRear: number,
+  rFront: number,
+  length: number
+): void {
+  const cy = optic.opticCenterY;
+  const cz = optic.opticCenterZ;
+  const zRear = cz + length * 0.5;
+  const zFront = cz - length * 0.5;
+  const reticleColor = overclocked ? optic.overclockReticleColor : optic.reticleColor;
+
+  // 1. Hollow outer tube (openEnded = true!)
+  const outerGeo = new THREE.CylinderGeometry(rFront, rRear, length, 24, 1, true);
+  const outerTube = new THREE.Mesh(outerGeo, housingMat);
+  outerTube.rotation.x = Math.PI / 2;
+  outerTube.position.set(0, cy, cz);
+  outerTube.name = 'ScopeOuterTube';
+  parent.add(outerTube);
+
+  // 2. Hollow inner matte anti-glare liner (BackSide so interior walls are visible when looking through)
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: 0x0d1015,
+    side: THREE.BackSide,
+  });
+  innerMat.userData.isOpticMaterial = true;
+  const innerGeo = new THREE.CylinderGeometry(rFront - 0.0025, rRear - 0.0025, length - 0.002, 24, 1, true);
+  const innerTube = new THREE.Mesh(innerGeo, innerMat);
+  innerTube.rotation.x = Math.PI / 2;
+  innerTube.position.set(0, cy, cz);
+  innerTube.name = 'ScopeInnerLiner';
+  parent.add(innerTube);
+
+  // 3. Open bezel rings at ocular (rear) and objective (front) ends
+  const rearBezel = new THREE.Mesh(new THREE.TorusGeometry(rRear, 0.0032, 10, 28), trimMat);
+  rearBezel.position.set(0, cy, zRear);
+  parent.add(rearBezel);
+
+  const frontBezel = new THREE.Mesh(new THREE.TorusGeometry(rFront, 0.0036, 10, 28), trimMat);
+  frontBezel.position.set(0, cy, zFront);
+  parent.add(frontBezel);
+
+  // 4. External mounting stanchions (strictly below the optical bore)
+  const mountH = Math.max(0.012, cy - rRear - 0.048);
+  const mountY = 0.050 + mountH * 0.5;
+  for (const mz of [cz + length * 0.25, cz - length * 0.25]) {
+    const stanchion = new THREE.Mesh(new THREE.BoxGeometry(0.022, mountH, 0.020), housingMat);
+    stanchion.position.set(0, mountY, mz);
+    parent.add(stanchion);
+  }
+
+  // 5. External elevation (top) and windage (right) adjustment turrets
+  const midR = (rRear + rFront) * 0.5;
+  const elevTurret = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, 0.014, 10), trimMat);
+  elevTurret.position.set(0, cy + midR + 0.005, cz);
+  parent.add(elevTurret);
+
+  const windTurret = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, 0.014, 10), trimMat);
+  windTurret.rotation.z = Math.PI / 2;
+  windTurret.position.set(midR + 0.005, cy, cz);
+  parent.add(windTurret);
+
+  // 6. Transparent optical lenses (front & rear) — subtle glass tint, depthWrite: false
+  const lensMat = createOpticalLensMaterial(optic.lensTint, optic.lensOpacity);
+  const rearLens = new THREE.Mesh(new THREE.CircleGeometry(rRear - 0.0025, 24), lensMat);
+  rearLens.position.set(0, cy, zRear - 0.004);
+  rearLens.renderOrder = 10;
+  rearLens.name = 'OpticLensRear';
+  parent.add(rearLens);
+
+  const frontLens = new THREE.Mesh(new THREE.CircleGeometry(rFront - 0.0025, 24), lensMat);
+  frontLens.position.set(0, cy, zFront + 0.004);
+  frontLens.renderOrder = 10;
+  frontLens.name = 'OpticLensFront';
+  parent.add(frontLens);
+
+  // 7. Centered illuminated optical reticle inside the scope tube
+  const reticleSize = (rRear - 0.003) * 1.92;
+  const reticleMat = createReticleMaterial(optic.reticleStyle, reticleColor);
+  const reticleMesh = new THREE.Mesh(new THREE.PlaneGeometry(reticleSize, reticleSize), reticleMat);
+  reticleMesh.position.set(0, cy, cz + length * 0.14);
+  reticleMesh.renderOrder = 12;
+  reticleMesh.name = 'OpticReticle';
+  parent.add(reticleMesh);
+}
+
+/**
+ * Builds an open-frame Reflex / Micro-Reflex sight with a transparent glass window
+ * and centered glowing reticle (zero opaque box obstruction).
+ */
+function buildOpenReflexSight(
+  parent: THREE.Group,
+  housingMat: THREE.Material,
+  trimMat: THREE.Material,
+  optic: WeaponOpticConfig,
+  overclocked: boolean,
+  winW: number,
+  winH: number,
+  depth: number,
+  frameThick: number
+): void {
+  const cy = optic.opticCenterY;
+  const cz = optic.opticCenterZ;
+  const reticleColor = overclocked ? optic.overclockReticleColor : optic.reticleColor;
+  const halfW = winW * 0.5;
+  const halfH = winH * 0.5;
+
+  // Low rail base below the window
+  const baseH = 0.008;
+  const base = new THREE.Mesh(new THREE.BoxGeometry(winW + frameThick * 2, baseH, depth), housingMat);
+  base.position.set(0, cy - halfH - baseH * 0.5, cz);
+  parent.add(base);
+
+  // Thin left & right side walls framing the open aperture
+  const wallGeo = new THREE.BoxGeometry(frameThick, winH + frameThick, depth * 0.52);
+  const leftWall = new THREE.Mesh(wallGeo, housingMat);
+  leftWall.position.set(-(halfW + frameThick * 0.5), cy + frameThick * 0.5, cz);
+  parent.add(leftWall);
+
+  const rightWall = new THREE.Mesh(wallGeo, housingMat);
+  rightWall.position.set(halfW + frameThick * 0.5, cy + frameThick * 0.5, cz);
+  parent.add(rightWall);
+
+  // Thin top hood bridge
+  const topBridge = new THREE.Mesh(new THREE.BoxGeometry(winW + frameThick * 2, frameThick, depth * 0.52), trimMat);
+  topBridge.position.set(0, cy + halfH + frameThick * 0.5, cz);
+  parent.add(topBridge);
+
+  // Transparent optical glass pane
+  const lensMat = createOpticalLensMaterial(optic.lensTint, optic.lensOpacity);
+  const lens = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), lensMat);
+  lens.position.set(0, cy, cz);
+  lens.renderOrder = 10;
+  lens.name = 'OpticLens';
+  parent.add(lens);
+
+  // Centered reticle plane
+  const reticleSize = Math.min(winW, winH) * 0.92;
+  const reticleMat = createReticleMaterial(optic.reticleStyle, reticleColor);
+  const reticle = new THREE.Mesh(new THREE.PlaneGeometry(reticleSize, reticleSize), reticleMat);
+  reticle.position.set(0, cy, cz + 0.001);
+  reticle.renderOrder = 12;
+  reticle.name = 'OpticReticle';
+  parent.add(reticle);
+}
+
+/**
+ * Builds a sleek open-top sci-fi Holographic Sight for prototype energy weapons.
+ */
+function buildHoloSight(
+  parent: THREE.Group,
+  housingMat: THREE.Material,
+  trimMat: THREE.Material,
+  optic: WeaponOpticConfig,
+  overclocked: boolean,
+  winW: number,
+  winH: number,
+  depth: number
+): void {
+  const cy = optic.opticCenterY;
+  const cz = optic.opticCenterZ;
+  const reticleColor = overclocked ? optic.overclockReticleColor : optic.reticleColor;
+  const halfW = winW * 0.5;
+  const halfH = winH * 0.5;
+  const postT = 0.0038;
+
+  // Holographic projector base
+  const base = new THREE.Mesh(new THREE.BoxGeometry(winW + postT * 2.4, 0.009, depth), housingMat);
+  base.position.set(0, cy - halfH - 0.0045, cz);
+  parent.add(base);
+
+  // Angled side emitter prongs (open top for maximum peripheral clarity!)
+  const prongGeo = new THREE.BoxGeometry(postT, winH * 0.88, depth * 0.45);
+  const leftProng = new THREE.Mesh(prongGeo, trimMat);
+  leftProng.position.set(-(halfW + postT * 0.5), cy - winH * 0.04, cz);
+  parent.add(leftProng);
+
+  const rightProng = new THREE.Mesh(prongGeo, trimMat);
+  rightProng.position.set(halfW + postT * 0.5, cy - winH * 0.04, cz);
+  parent.add(rightProng);
+
+  // Transparent optical projection pane
+  const lensMat = createOpticalLensMaterial(optic.lensTint, optic.lensOpacity);
+  const lens = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), lensMat);
+  lens.position.set(0, cy, cz);
+  lens.renderOrder = 10;
+  lens.name = 'OpticLens';
+  parent.add(lens);
+
+  // Centered holographic reticle
+  const reticleSize = Math.min(winW, winH) * 0.96;
+  const reticleMat = createReticleMaterial(optic.reticleStyle, reticleColor);
+  const reticle = new THREE.Mesh(new THREE.PlaneGeometry(reticleSize, reticleSize), reticleMat);
+  reticle.position.set(0, cy, cz + 0.001);
+  reticle.renderOrder = 12;
+  reticle.name = 'OpticReticle';
+  parent.add(reticle);
+}
+
+/**
+ * Builds the retro circular ring optic for the Vortex Pulse Pistol:
+ * hollow chrome ring, subtle emerald optical lens, and crisp centered emerald reticle.
+ */
+function buildRingOptic(
+  parent: THREE.Group,
+  ringMat: THREE.Material,
+  optic: WeaponOpticConfig,
+  overclocked: boolean,
+  radius: number
+): void {
+  const cy = optic.opticCenterY;
+  const cz = optic.opticCenterZ;
+  const reticleColor = overclocked ? optic.overclockReticleColor : optic.reticleColor;
+
+  // Hollow circular chrome bezel
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.0032, 10, 24), ringMat);
+  ring.position.set(0, cy, cz);
+  parent.add(ring);
+
+  // Small mounting stem connecting ring bottom to top receiver
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.012, 0.010), ringMat);
+  stem.position.set(0, cy - radius - 0.005, cz);
+  parent.add(stem);
+
+  // Transparent circular emerald optical lens
+  const lensMat = createOpticalLensMaterial(optic.lensTint, optic.lensOpacity);
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(radius - 0.0025, 24), lensMat);
+  lens.position.set(0, cy, cz - 0.0005);
+  lens.renderOrder = 10;
+  lens.name = 'OpticLens';
+  parent.add(lens);
+
+  // Crisp centered emerald reticle
+  const reticleSize = (radius - 0.002) * 1.75;
+  const reticleMat = createReticleMaterial(optic.reticleStyle, reticleColor);
+  const reticle = new THREE.Mesh(new THREE.PlaneGeometry(reticleSize, reticleSize), reticleMat);
+  reticle.position.set(0, cy, cz + 0.0008);
+  reticle.renderOrder = 12;
+  reticle.name = 'OpticReticle';
+  parent.add(reticle);
+}
+
+/**
+ * Builds an upgraded 1980s-1990s Cold-War 3D weapon mesh for both the first-person viewmodel
+ * (`includeHands = true`) and Ordnance Locker / Fabrication Pedestal floating weapon previews (`includeHands = false`).
+ */
+export function buildWeaponMesh(id: WeaponId, overclocked: boolean, includeHands = false): THREE.Group {
+  const def = WEAPON_DEFS[id];
+  const optic = WEAPON_OPTIC_CONFIGS[id];
+  const protoCfg = isPrototypeWeapon(id) ? PROTOTYPE_REGISTRY[id] : null;
   const accentColor = overclocked
     ? def.overclock.tracerColor
     : protoCfg
     ? protoCfg.accentColor
     : 0x7a8592;
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: accentColor,
-    roughness: 0.26,
-    metalness: 0.58,
-    emissive: overclocked || protoCfg ? accentColor : 0x000000,
-    emissiveIntensity: overclocked ? 1.55 : protoCfg ? 1.35 : 0,
-  });
-  const sightMat = new THREE.MeshStandardMaterial({
-    color: protoCfg ? accentColor : 0x55ff88,
-    emissive: protoCfg ? accentColor : 0x33ee66,
-    emissiveIntensity: 1.7,
-  });
 
-  const addPart = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, rz = 0) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.rotation.x = rx;
-    m.rotation.z = rz;
-    g.add(m);
-    return m;
-  };
-
-  if (def.category === 'pistol') {
-    const isBurst = id === 'burst_pistol';
-    addPart(new THREE.BoxGeometry(0.052, 0.068, isBurst ? 0.32 : 0.28), gunMetal, 0, 0.02, -0.05); // slide
-    addPart(new THREE.BoxGeometry(0.044, 0.042, isBurst ? 0.26 : 0.22), darkPolymer, 0, -0.02, -0.03); // frame
-    addPart(new THREE.BoxGeometry(0.042, isBurst ? 0.16 : 0.13, 0.07), darkPolymer, 0, -0.095, 0.06, 0.22); // grip
-    addPart(new THREE.CylinderGeometry(0.011, 0.011, isBurst ? 0.09 : 0.06, 8), gunMetal, 0, 0.022, isBurst ? -0.23 : -0.19, Math.PI / 2);
-    if (isBurst) {
-      addPart(new THREE.BoxGeometry(0.048, 0.036, 0.055), accentMat, 0, 0.02, -0.22); // compensator
-      addPart(new THREE.BoxGeometry(0.034, 0.024, 0.05), darkPolymer, 0, 0.062, -0.02); // micro reflex
-    }
-    addPart(new THREE.BoxGeometry(0.012, 0.014, 0.012), sightMat, 0, 0.064, -0.16);
-    if (overclocked) {
-      addPart(new THREE.BoxGeometry(0.056, 0.012, 0.24), accentMat, 0, 0.025, -0.05);
-    }
-  } else if (def.category === 'shotgun') {
-    const isSweeper = id === 'sweeper_shotgun';
-    if (isSweeper) {
-      // Tactical Auto-Shotgun with cylindrical drum mag
-      addPart(new THREE.BoxGeometry(0.078, 0.092, 0.34), gunMetal, 0, 0.015, -0.02); // heavy receiver
-      addPart(new THREE.CylinderGeometry(0.022, 0.022, 0.42, 10), gunMetal, 0, 0.034, -0.34, Math.PI / 2); // barrel
-      addPart(new THREE.BoxGeometry(0.072, 0.068, 0.24), darkPolymer, 0, 0.012, -0.28); // ventilated shroud
-      addPart(new THREE.CylinderGeometry(0.072, 0.072, 0.095, 14), darkPolymer, 0, -0.088, -0.10, Math.PI / 2); // drum mag
-      addPart(new THREE.CylinderGeometry(0.058, 0.058, 0.10, 12), accentMat, 0, -0.088, -0.10, Math.PI / 2); // drum trim
-      addPart(new THREE.BoxGeometry(0.048, 0.11, 0.062), darkPolymer, 0, -0.08, 0.10, 0.20); // pistol grip
-      addPart(new THREE.BoxGeometry(0.058, 0.092, 0.22), darkPolymer, 0, -0.015, 0.26); // stock
-      addPart(new THREE.BoxGeometry(0.016, 0.016, 0.016), sightMat, 0, 0.074, -0.14);
-    } else {
-      // Breacher Pump-Action Shotgun
-      addPart(new THREE.BoxGeometry(0.065, 0.082, 0.26), gunMetal, 0, 0.01, 0.02); // receiver
-      addPart(new THREE.CylinderGeometry(0.018, 0.018, 0.56, 10), gunMetal, 0, 0.032, -0.34, Math.PI / 2); // barrel
-      addPart(new THREE.CylinderGeometry(0.015, 0.015, 0.46, 10), darkPolymer, 0, -0.008, -0.29, Math.PI / 2); // mag tube
-      addPart(new THREE.BoxGeometry(0.068, 0.055, 0.20), accentMat, 0, -0.012, -0.26); // pump forend
-      addPart(new THREE.BoxGeometry(0.054, 0.09, 0.24), darkPolymer, 0, -0.03, 0.24, 0.12); // stock
-      addPart(new THREE.BoxGeometry(0.014, 0.014, 0.014), sightMat, 0, 0.056, -0.58);
-    }
-  } else if (def.category === 'smg') {
-    addPart(new THREE.BoxGeometry(0.062, 0.082, 0.34), gunMetal, 0, 0.015, -0.04); // receiver
-    addPart(new THREE.CylinderGeometry(0.013, 0.013, 0.18, 8), gunMetal, 0, 0.02, -0.28, Math.PI / 2); // barrel
-    addPart(new THREE.BoxGeometry(0.036, 0.18, 0.045), darkPolymer, 0, -0.11, -0.11, -0.12); // stick mag
-    addPart(new THREE.BoxGeometry(0.044, 0.11, 0.06), darkPolymer, 0, -0.08, 0.07, 0.2); // grip
-    addPart(new THREE.BoxGeometry(0.068, 0.018, 0.22), accentMat, 0, 0.062, -0.05); // top rail
-    addPart(new THREE.BoxGeometry(0.012, 0.016, 0.012), sightMat, 0, 0.078, -0.15);
-  } else if (def.category === 'sniper') {
-    const isBolt = id === 'valkyrie_sniper';
-    addPart(new THREE.BoxGeometry(0.068, 0.088, isBolt ? 0.40 : 0.36), gunMetal, 0, 0.01, -0.02); // receiver
-    addPart(new THREE.CylinderGeometry(isBolt ? 0.018 : 0.014, isBolt ? 0.020 : 0.016, isBolt ? 0.76 : 0.64, 10), gunMetal, 0, 0.028, isBolt ? -0.52 : -0.46, Math.PI / 2); // long barrel
-    if (isBolt) {
-      addPart(new THREE.BoxGeometry(0.058, 0.036, 0.075), accentMat, 0, 0.028, -0.90); // heavy muzzle brake
-      addPart(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 8), accentMat, 0.048, 0.02, 0.04, 0); // bolt handle
-    }
-    addPart(new THREE.BoxGeometry(0.060, 0.056, 0.34), darkPolymer, 0, 0.0, -0.28); // handguard
-    addPart(new THREE.CylinderGeometry(isBolt ? 0.030 : 0.024, isBolt ? 0.034 : 0.028, isBolt ? 0.32 : 0.26, 12), darkPolymer, 0, 0.095, -0.06, Math.PI / 2); // optic scope
-    addPart(new THREE.CylinderGeometry(isBolt ? 0.025 : 0.020, isBolt ? 0.025 : 0.020, 0.02, 12), accentMat, 0, 0.095, isBolt ? -0.22 : -0.18, Math.PI / 2); // lens ring
-    addPart(new THREE.BoxGeometry(0.044, 0.12, 0.08), darkPolymer, 0, -0.09, -0.06); // box mag
-    addPart(new THREE.BoxGeometry(0.054, 0.098, 0.30), darkPolymer, 0, -0.015, 0.28); // stock
-  } else if (def.category === 'lmg') {
-    addPart(new THREE.BoxGeometry(0.092, 0.105, 0.44), gunMetal, 0, 0.015, -0.04); // heavy body
-    addPart(new THREE.CylinderGeometry(0.020, 0.020, 0.50, 10), gunMetal, 0, 0.03, -0.45, Math.PI / 2); // heavy barrel
-    addPart(new THREE.BoxGeometry(0.085, 0.072, 0.26), accentMat, 0, 0.01, -0.32); // perforated shroud
-    addPart(new THREE.CylinderGeometry(0.068, 0.068, 0.13, 12), darkPolymer, 0, -0.095, -0.08, 0); // drum mag
-    addPart(new THREE.BoxGeometry(0.055, 0.11, 0.065), darkPolymer, 0, -0.085, 0.12, 0.18); // grip
-    addPart(new THREE.BoxGeometry(0.068, 0.10, 0.24), darkPolymer, 0, -0.01, 0.28); // stock
-    addPart(new THREE.BoxGeometry(0.016, 0.016, 0.016), sightMat, 0, 0.08, -0.22);
-  } else if (def.category === 'plasma') {
-    // Prototype Plasma Carbine / ARC-PLASMA OMEGA
-    const coilMat = new THREE.MeshStandardMaterial({
-      color: overclocked ? 0xd980ff : 0x38f2ff,
-      emissive: overclocked ? 0xb85cff : 0x22d8ff,
-      emissiveIntensity: overclocked ? 2.4 : 1.7,
-      roughness: 0.16,
-      metalness: 0.65,
-    });
-    addPart(new THREE.BoxGeometry(0.076, 0.095, 0.44), gunMetal, 0, 0.015, -0.08);
-    addPart(new THREE.BoxGeometry(0.086, 0.030, 0.36), accentMat, 0, 0.032, -0.25); // upper plasma rails
-    const core = addPart(new THREE.CylinderGeometry(0.024, 0.024, 0.24, 12), coilMat, 0, 0.01, -0.15, Math.PI / 2);
-    core.name = 'ProtoCore';
-    const ring1 = addPart(new THREE.TorusGeometry(0.044, 0.007, 8, 16), coilMat, 0, 0.02, -0.38);
-    ring1.name = 'ProtoRing1';
-    addPart(new THREE.BoxGeometry(0.046, 0.12, 0.06), darkPolymer, 0, -0.085, 0.08, 0.2);
-    addPart(new THREE.BoxGeometry(0.056, 0.09, 0.22), darkPolymer, 0, -0.01, 0.24);
-    addPart(new THREE.BoxGeometry(0.022, 0.022, 0.012), sightMat, 0, 0.078, -0.12);
-    if (overclocked) {
-      // ARC-PLASMA OMEGA: dual glowing arc-conduit fins & secondary harmonic ring
-      const finL = addPart(new THREE.BoxGeometry(0.014, 0.042, 0.34), coilMat, -0.056, 0.026, -0.26, 0, 0.22);
-      finL.name = 'OverclockFinL';
-      const finR = addPart(new THREE.BoxGeometry(0.014, 0.042, 0.34), coilMat, 0.056, 0.026, -0.26, 0, -0.22);
-      finR.name = 'OverclockFinR';
-      const ring2 = addPart(new THREE.TorusGeometry(0.052, 0.008, 8, 16), accentMat, 0, 0.02, -0.46);
-      ring2.name = 'ProtoRing2';
-    }
-  } else if (def.category === 'cryo') {
-    // Cryo-Vortex Projector / ABSOLUTE ZERO CORE
-    const frostMat = new THREE.MeshStandardMaterial({
-      color: overclocked ? 0xe8ffff : 0x9cf2ff,
-      emissive: overclocked ? 0x72f8ff : 0x2cc8ee,
-      emissiveIntensity: overclocked ? 2.2 : 1.45,
-      roughness: 0.15,
-      metalness: 0.38,
-    });
-    addPart(new THREE.BoxGeometry(0.088, 0.102, 0.38), gunMetal, 0, 0.015, -0.04); // main cryo chassis
-    addPart(new THREE.CylinderGeometry(0.036, 0.044, 0.28, 12), darkPolymer, 0, 0.024, -0.30, Math.PI / 2); // emitter shroud
-    addPart(new THREE.CylinderGeometry(0.056, 0.034, 0.11, 12), accentMat, 0, 0.024, -0.47, Math.PI / 2); // flared cryo nozzle
-    const ring1 = addPart(new THREE.TorusGeometry(0.050, 0.009, 8, 16), frostMat, 0, 0.024, -0.43);
-    ring1.name = 'ProtoRing1';
-    const ring2 = addPart(new THREE.TorusGeometry(0.042, 0.008, 8, 16), frostMat, 0, 0.024, -0.32);
-    ring2.name = 'ProtoRing2';
-    // Dual pressurized liquid-nitrogen side canisters
-    const canL = addPart(new THREE.CylinderGeometry(0.024, 0.024, 0.24, 10), frostMat, -0.062, -0.008, -0.12, Math.PI / 2);
-    canL.name = 'ProtoCanL';
-    const canR = addPart(new THREE.CylinderGeometry(0.024, 0.024, 0.24, 10), frostMat, 0.062, -0.008, -0.12, Math.PI / 2);
-    canR.name = 'ProtoCanR';
-    // Rotating frost crystal core inside emitter mouth
-    const core = addPart(new THREE.OctahedronGeometry(0.026, 0), frostMat, 0, 0.024, -0.46);
-    core.name = 'ProtoCore';
-    addPart(new THREE.BoxGeometry(0.048, 0.12, 0.062), darkPolymer, 0, -0.085, 0.08, 0.22); // grip
-    addPart(new THREE.BoxGeometry(0.060, 0.095, 0.22), darkPolymer, 0, -0.01, 0.24); // stock
-    addPart(new THREE.BoxGeometry(0.030, 0.022, 0.018), sightMat, 0, 0.082, -0.12); // holo cryo sight
-    if (overclocked) {
-      // ABSOLUTE ZERO CORE: triple crystalline thermal fins + radiant emitter halo
-      addPart(new THREE.BoxGeometry(0.012, 0.038, 0.26), frostMat, -0.058, 0.052, -0.34, 0, 0.45);
-      addPart(new THREE.BoxGeometry(0.012, 0.038, 0.26), frostMat, 0.058, 0.052, -0.34, 0, -0.45);
-      addPart(new THREE.TorusGeometry(0.064, 0.007, 8, 18), frostMat, 0, 0.024, -0.50);
-    }
-  } else if (def.category === 'singularity') {
-    // Singularity Rift Launcher / EVENT HORIZON MK-II
-    const voidCoreMat = new THREE.MeshStandardMaterial({
-      color: 0x160422,
-      emissive: overclocked ? 0xff44e8 : 0x9c32ff,
-      emissiveIntensity: overclocked ? 2.9 : 2.1,
-      roughness: 0.10,
-      metalness: 0.88,
-    });
-    const goldTrimMat = new THREE.MeshStandardMaterial({
-      color: overclocked ? 0xffd85c : 0xe6b84c,
-      emissive: overclocked ? 0xc88a18 : 0x000000,
-      emissiveIntensity: overclocked ? 0.65 : 0,
-      roughness: 0.25,
-      metalness: 0.85,
-    });
-    addPart(new THREE.BoxGeometry(0.098, 0.115, 0.42), gunMetal, 0, 0.015, -0.02); // heavy containment body
-    addPart(new THREE.BoxGeometry(0.11, 0.022, 0.34), goldTrimMat, 0, 0.072, -0.06); // top stabilizer rail
-    // 3 Magnetic accelerator rings along barrel (animated spin)
-    const ring1 = addPart(new THREE.TorusGeometry(0.056, 0.010, 8, 18), accentMat, 0, 0.024, -0.26);
-    ring1.name = 'ProtoRing1';
-    const ring2 = addPart(new THREE.TorusGeometry(0.064, 0.010, 8, 18), accentMat, 0, 0.024, -0.37);
-    ring2.name = 'ProtoRing2';
-    const ring3 = addPart(new THREE.TorusGeometry(0.056, 0.009, 8, 18), goldTrimMat, 0, 0.024, -0.47);
-    ring3.name = 'ProtoRing3';
-    // Triple containment prongs framing the floating singularity core
-    addPart(new THREE.BoxGeometry(0.018, 0.018, 0.30), darkPolymer, -0.056, 0.024, -0.38);
-    addPart(new THREE.BoxGeometry(0.018, 0.018, 0.30), darkPolymer, 0.056, 0.024, -0.38);
-    addPart(new THREE.BoxGeometry(0.018, 0.018, 0.30), darkPolymer, 0, -0.036, -0.38);
-    // Hovering gravity-well singularity orb inside the prongs
-    const core = addPart(new THREE.OctahedronGeometry(overclocked ? 0.042 : 0.034, 1), voidCoreMat, 0, 0.024, -0.42);
-    core.name = 'ProtoCore';
-    // Rear battery pack, grip, stock, and sight
-    addPart(new THREE.BoxGeometry(0.052, 0.125, 0.066), darkPolymer, 0, -0.088, 0.10, 0.2);
-    addPart(new THREE.BoxGeometry(0.074, 0.105, 0.24), darkPolymer, 0, -0.005, 0.26);
-    addPart(new THREE.BoxGeometry(0.026, 0.022, 0.016), sightMat, 0, 0.095, -0.14);
-    if (overclocked) {
-      // EVENT HORIZON MK-II: outer accretion halo & dual golden stabilizer vanes
-      addPart(new THREE.TorusGeometry(0.078, 0.006, 8, 20), goldTrimMat, 0, 0.024, -0.42, Math.PI / 3, 0);
-      addPart(new THREE.BoxGeometry(0.014, 0.048, 0.32), goldTrimMat, -0.068, 0.036, -0.28, 0, 0.3);
-      addPart(new THREE.BoxGeometry(0.014, 0.048, 0.32), goldTrimMat, 0.068, 0.036, -0.28, 0, -0.3);
-    }
-  } else if (def.category === 'vortex_pulse') {
-    // Retro-Futuristic Vortex Pulse Pistol / Vortex Pulse Pistol – Overdrive
-    const chromeMetal = new THREE.MeshStandardMaterial({
-      color: overclocked ? 0x627c7a : 0x9aa6b2,
-      roughness: overclocked ? 0.18 : 0.24,
-      metalness: 0.86,
-    });
-    const darkAlloy = new THREE.MeshStandardMaterial({
-      color: overclocked ? 0x1b2b28 : 0x2a313a,
-      roughness: 0.42,
-      metalness: 0.72,
-    });
-    const emeraldGlow = new THREE.MeshStandardMaterial({
-      color: overclocked ? 0x66ffcc : 0x4dff88,
-      emissive: overclocked ? 0x00ffaa : 0x22ee66,
-      emissiveIntensity: overclocked ? 2.8 : 2.1,
-      roughness: 0.14,
-      metalness: 0.45,
-    });
-    const chamberGlass = new THREE.MeshStandardMaterial({
-      color: overclocked ? 0x88ffdd : 0x77ffaa,
-      emissive: overclocked ? 0x00e899 : 0x1acc55,
-      emissiveIntensity: overclocked ? 1.6 : 1.1,
-      roughness: 0.12,
-      metalness: 0.2,
-      transparent: true,
-      opacity: 0.78,
-    });
-
-    // Tapered retro-futuristic metallic body & lower frame
-    addPart(new THREE.CylinderGeometry(0.034, 0.044, 0.24, 14), chromeMetal, 0, 0.024, -0.04, Math.PI / 2);
-    addPart(new THREE.BoxGeometry(0.062, 0.044, 0.20), darkAlloy, 0, -0.012, -0.02);
-    // Tapered emitter barrel cone
-    addPart(new THREE.CylinderGeometry(0.016, 0.030, 0.22, 14), chromeMetal, 0, 0.024, -0.26, Math.PI / 2);
-    // Three ribbed cooling / accelerator rings along the barrel
-    const r1 = addPart(new THREE.TorusGeometry(0.034, 0.006, 8, 18), emeraldGlow, 0, 0.024, -0.19);
-    r1.name = 'ProtoRing1';
-    const r2 = addPart(new THREE.TorusGeometry(0.029, 0.0055, 8, 18), chromeMetal, 0, 0.024, -0.25);
-    r2.name = 'ProtoRing2';
-    const r3 = addPart(new THREE.TorusGeometry(0.024, 0.0055, 8, 18), emeraldGlow, 0, 0.024, -0.31);
-    r3.name = 'ProtoRing3';
-
-    // Flared retro emitter muzzle dish + glowing energy orb core
-    addPart(new THREE.CylinderGeometry(0.030, 0.016, 0.045, 14), darkAlloy, 0, 0.024, -0.38, Math.PI / 2);
-    const core = addPart(new THREE.OctahedronGeometry(overclocked ? 0.022 : 0.018, 1), emeraldGlow, 0, 0.024, -0.40);
-    core.name = 'ProtoCore';
-
-    // Glowing emerald side conduit rails
-    addPart(new THREE.BoxGeometry(0.008, 0.012, 0.24), emeraldGlow, -0.038, 0.022, -0.10);
-    addPart(new THREE.BoxGeometry(0.008, 0.012, 0.24), emeraldGlow, 0.038, 0.022, -0.10);
-
-    // Articulated Hinged Top Energy Chamber (animated during reload!)
-    const chamberPivot = new THREE.Group();
-    chamberPivot.name = 'VortexChamber';
-    chamberPivot.position.set(0, 0.052, -0.06);
-    const chamberHood = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.026, 0.14), chromeMetal);
-    chamberHood.position.set(0, 0.014, 0);
-    chamberPivot.add(chamberHood);
-    const cell1 = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.11, 10), emeraldGlow);
-    cell1.name = 'VortexCell1';
-    cell1.rotation.x = Math.PI / 2;
-    cell1.position.set(-0.014, 0.0, 0);
-    chamberPivot.add(cell1);
-    const cell2 = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.11, 10), chamberGlass);
-    cell2.name = 'VortexCell2';
-    cell2.rotation.x = Math.PI / 2;
-    cell2.position.set(0.014, 0.0, 0);
-    chamberPivot.add(cell2);
-    g.add(chamberPivot);
-
-    // Classic retro circular ring rear iron-sight with glowing green center pip
-    addPart(new THREE.TorusGeometry(0.022, 0.004, 8, 16), chromeMetal, 0, 0.088, 0.04);
-    addPart(new THREE.SphereGeometry(0.005, 8, 8), emeraldGlow, 0, 0.088, 0.04);
-
-    // Ergonomic swept retro grip + glowing pommel charge gauge
-    addPart(new THREE.BoxGeometry(0.042, 0.135, 0.066), darkAlloy, 0, -0.095, 0.055, 0.28);
-    addPart(new THREE.BoxGeometry(0.046, 0.020, 0.070), chromeMetal, 0, -0.155, 0.075, 0.28);
-    addPart(new THREE.BoxGeometry(0.016, 0.014, 0.014), emeraldGlow, 0, 0.024, 0.085); // rear charge meter
-
-    if (overclocked) {
-      // Vortex Pulse Pistol – Overdrive: dual glowing accelerator vanes & front overdrive halo
-      addPart(new THREE.BoxGeometry(0.010, 0.032, 0.24), emeraldGlow, -0.046, 0.044, -0.20, 0, 0.32);
-      addPart(new THREE.BoxGeometry(0.010, 0.032, 0.24), emeraldGlow, 0.046, 0.044, -0.20, 0, -0.32);
-      addPart(new THREE.TorusGeometry(0.042, 0.005, 8, 20), emeraldGlow, 0, 0.024, -0.38);
-    }
-  } else {
-    // Assault rifles (Vanguard AR-15 / Phantom Carbine)
-    const isPhantom = id === 'phantom_carbine';
-    addPart(new THREE.BoxGeometry(0.064, 0.084, 0.34), gunMetal, 0, 0.012, -0.02);
-    addPart(new THREE.BoxGeometry(0.058, 0.064, 0.28), isPhantom ? accentMat : darkPolymer, 0, 0.014, -0.28); // handguard
-    addPart(new THREE.CylinderGeometry(0.014, 0.014, 0.26, 8), gunMetal, 0, 0.02, -0.48, Math.PI / 2); // barrel
-    addPart(new THREE.BoxGeometry(0.038, 0.17, 0.068), darkPolymer, 0, -0.11, -0.10, -0.18); // curved mag
-    addPart(new THREE.BoxGeometry(0.044, 0.11, 0.06), darkPolymer, 0, -0.08, 0.09, 0.22); // grip
-    addPart(new THREE.BoxGeometry(0.050, 0.095, 0.24), darkPolymer, 0, -0.01, 0.26); // stock
-    addPart(new THREE.BoxGeometry(0.036, 0.036, 0.08), darkPolymer, 0, 0.072, -0.04); // reflex sight housing
-    addPart(new THREE.BoxGeometry(0.010, 0.010, 0.010), sightMat, 0, 0.074, -0.06); // red/green dot
-    if (overclocked) {
-      addPart(new THREE.BoxGeometry(0.070, 0.014, 0.30), accentMat, 0, 0.035, -0.22);
-    }
-  }
-
-  return g;
+  return buildOverhauledWeaponMesh(
+    id,
+    def,
+    optic,
+    overclocked,
+    accentColor,
+    {
+      buildTelescopicScope,
+      buildOpenReflexSight,
+      buildHoloSight,
+      buildRingOptic,
+    },
+    includeHands
+  );
 }
 
 /**
@@ -1201,85 +1663,8 @@ export function buildWeaponMesh(id: WeaponId, overclocked: boolean): THREE.Group
  * Standard variant: PULSE-9 Twin Energy Pistols (amber-cyan plasma emitter rails).
  * Upgraded variant (when starting pistol was Overclocked): HYPERION-X Dual Energy Cores (crimson-gold overcharged coils).
  */
-export function buildDualPistolMesh(upgraded: boolean): THREE.Group {
-  const root = new THREE.Group();
-
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: upgraded ? 0x3b2c32 : 0x35424f,
-    roughness: 0.28,
-    metalness: 0.78,
-  });
-  const gripMat = new THREE.MeshStandardMaterial({
-    color: 0x1d2229,
-    roughness: 0.68,
-    metalness: 0.25,
-  });
-  const energyColor = upgraded ? 0xff5a1f : 0xffaa2b;
-  const secondaryColor = upgraded ? 0xffd24d : 0x38e8ff;
-  const energyMat = new THREE.MeshStandardMaterial({
-    color: energyColor,
-    emissive: energyColor,
-    emissiveIntensity: upgraded ? 2.6 : 1.9,
-    roughness: 0.16,
-    metalness: 0.5,
-  });
-  const coilMat = new THREE.MeshStandardMaterial({
-    color: secondaryColor,
-    emissive: secondaryColor,
-    emissiveIntensity: upgraded ? 2.0 : 1.5,
-    roughness: 0.2,
-    metalness: 0.6,
-  });
-
-  const buildOne = (name: string, xOffset: number, flashName: string) => {
-    const hand = new THREE.Group();
-    hand.name = name;
-    hand.position.set(xOffset, 0, 0);
-
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.rotation.x = rx;
-      hand.add(m);
-      return m;
-    };
-
-    // Main energy receiver & shroud
-    add(new THREE.BoxGeometry(0.056, 0.068, 0.29), bodyMat, 0, 0.02, -0.06);
-    add(new THREE.BoxGeometry(0.046, 0.040, 0.24), gripMat, 0, -0.02, -0.04);
-    add(new THREE.BoxGeometry(0.042, 0.135, 0.068), gripMat, 0, -0.095, 0.055, 0.24);
-    // Twin side plasma rails
-    add(new THREE.BoxGeometry(0.010, 0.014, 0.24), energyMat, -0.032, 0.024, -0.08);
-    add(new THREE.BoxGeometry(0.010, 0.014, 0.24), energyMat, 0.032, 0.024, -0.08);
-    // Top energy cell core
-    add(new THREE.CylinderGeometry(0.014, 0.014, 0.14, 10), coilMat, 0, 0.058, -0.04, Math.PI / 2);
-    // Forward emitter barrel + accelerator ring
-    add(new THREE.CylinderGeometry(0.015, 0.019, 0.12, 10), bodyMat, 0, 0.022, -0.24, Math.PI / 2);
-    add(new THREE.TorusGeometry(0.024, 0.0055, 8, 16), energyMat, 0, 0.022, -0.26);
-    if (upgraded) {
-      add(new THREE.TorusGeometry(0.030, 0.0055, 8, 16), coilMat, 0, 0.022, -0.21);
-      add(new THREE.BoxGeometry(0.062, 0.016, 0.08), energyMat, 0, 0.062, -0.18);
-    }
-
-    const flash = new THREE.Mesh(
-      new THREE.OctahedronGeometry(upgraded ? 0.105 : 0.078, 0),
-      new THREE.MeshBasicMaterial({
-        color: upgraded ? 0xff6a22 : 0xffbb44,
-        transparent: true,
-        opacity: 0.94,
-      })
-    );
-    flash.name = flashName;
-    flash.position.set(0, 0.024, -0.32);
-    flash.visible = false;
-    hand.add(flash);
-
-    root.add(hand);
-  };
-
-  buildOne('LeftPistol', -0.23, 'LeftMuzzle');
-  buildOne('RightPistol', 0.23, 'RightMuzzle');
-  return root;
+export function buildDualPistolMesh(upgraded: boolean, includeHands = true): THREE.Group {
+  return buildOverhauledDualPistolMesh(upgraded, includeHands);
 }
 
 export const MELEE_WEAPON_DEFS: Record<MeleeWeaponId, MeleeWeaponDef> = {

@@ -143,6 +143,71 @@ export interface WeaponInstance {
   overclocked: boolean;
 }
 
+export type WeaponOpticType =
+  | 'telescopic'
+  | 'reflex'
+  | 'micro_reflex'
+  | 'holographic'
+  | 'ring_optic'
+  | 'iron';
+
+export type WeaponReticleStyle =
+  | 'mil_dot'
+  | 'chevron_dmr'
+  | 'red_dot'
+  | 'holo_plasma'
+  | 'holo_cryo'
+  | 'holo_singularity'
+  | 'emerald_ring'
+  | 'iron';
+
+export interface WeaponOpticConfig {
+  opticType: WeaponOpticType;
+  opticLabel: string;
+  magnified: boolean;
+  opticCenterY: number;
+  opticCenterZ: number;
+  rearOpticZ: number;
+  adsOffset: { x: number; y: number; z: number };
+  adsFovOverride?: number;
+  reticleStyle: WeaponReticleStyle;
+  reticleColor: number;
+  overclockReticleColor: number;
+  lensTint: number;
+  lensOpacity: number;
+  hideHipCrosshairInAds: boolean;
+}
+
+export interface OpticDiagnosticsSnapshot {
+  weaponId: WeaponId | 'none';
+  weaponName: string;
+  overclocked: boolean;
+  dualWieldActive: boolean;
+  opticType: WeaponOpticType | 'none';
+  opticLabel: string;
+  adsActive: boolean;
+  adsBlend: number;
+  magnifiedScope: boolean;
+  baseFov: number;
+  currentFov: number;
+  magnification: number;
+  cameraPos: { x: number; y: number; z: number };
+  cameraNear: number;
+  viewmodelPos: { x: number; y: number; z: number };
+  rearOpticCameraZ: number | null;
+  nearClipMargin: number | null;
+  nearClipSafe: boolean;
+  reticleFound: boolean;
+  reticleVisible: boolean;
+  reticleNdc: { x: number; y: number } | null;
+  reticleErrorDeg: number | null;
+  firingRayErrorDeg: number | null;
+  lensCount: number;
+  allLensesTransparent: boolean;
+  maxLensOpacity: number;
+  graphicsPreset: GraphicsPresetId;
+}
+
 export type MeleeWeaponId = 'combat_knife' | 'tactical_bowie' | 'arc_blade';
 
 export interface MeleeWeaponDef {
@@ -1119,6 +1184,7 @@ export interface GameHandle {
     setVisFlag(key: 'activeLights' | 'lightingBoundaries', enabled: boolean): void;
     teleportToTransition(transitionId: string): boolean;
   };
+  getOpticDiagnostics?(): OpticDiagnosticsSnapshot;
 }
 
 declare global {

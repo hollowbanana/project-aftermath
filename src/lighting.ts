@@ -435,15 +435,15 @@ const ZONE_PROFILES: Record<ZoneId, ZoneLightingProfile> = {
     fogFar: 0.032,
     fogMed: 0.038,
     fogNear: 0.045,
-    hemiSkyOn: 0x82684e,
-    hemiSkyOff: 0x604036,
-    hemiGroundOn: 0x342314,
-    hemiGroundOff: 0x221410,
-    hemiOn: 1.08,
-    hemiOff: 0.88,
+    hemiSkyOn: 0x987d62,
+    hemiSkyOff: 0x66463c,
+    hemiGroundOn: 0x3d2b1c,
+    hemiGroundOff: 0x261713,
+    hemiOn: 1.22,
+    hemiOff: 0.92,
     dirColor: 0xebc694,
-    dirOn: 0.36,
-    dirOff: 0.28,
+    dirOn: 0.42,
+    dirOff: 0.30,
     lumOn: 0.66,
     lumOff: 0.34,
   }),
@@ -453,17 +453,17 @@ const ZONE_PROFILES: Record<ZoneId, ZoneLightingProfile> = {
     fogFar: 0.028,
     fogMed: 0.034,
     fogNear: 0.041,
-    hemiSkyOn: 0x7c6a56,
-    hemiSkyOff: 0x58443e,
-    hemiGroundOn: 0x2e2318,
-    hemiGroundOff: 0x1e1614,
-    hemiOn: 1.08,
-    hemiOff: 0.86,
+    hemiSkyOn: 0x9a8874,
+    hemiSkyOff: 0x624e46,
+    hemiGroundOn: 0x3e3226,
+    hemiGroundOff: 0x241b18,
+    hemiOn: 1.32,
+    hemiOff: 0.96,
     dirColor: 0xe4caa6,
-    dirOn: 0.38,
-    dirOff: 0.28,
-    lumOn: 0.64,
-    lumOff: 0.34,
+    dirOn: 0.48,
+    dirOff: 0.32,
+    lumOn: 0.66,
+    lumOff: 0.35,
   }),
 
   // --- EXTERIOR SECURITY GROUNDS (open-air moonlit night sky + security floodlights) ---
@@ -1033,9 +1033,16 @@ export class LightingController {
 
       let dip = 1.0;
       if (doFlicker) {
-        const noise = Math.sin(timeSec * 17 + fl.flickerPhase) * Math.sin(timeSec * 43 + fl.flickerPhase * 1.7);
+        const waveA = Math.sin(timeSec * 14.5 + fl.flickerPhase);
+        const waveB = Math.sin(timeSec * 47.0 + fl.flickerPhase * 1.73);
+        const burstGate = Math.sin(timeSec * 1.85 + fl.flickerPhase * 0.41);
+        const stutter = waveA * waveB;
         const flickerBoost = fl.flickerStrength + ab * 0.25;
-        dip = noise > 0.86 - ab * 0.14 ? 1 - Math.min(0.85, flickerBoost) : 1.0;
+        if (burstGate > 0.45 && stutter > 0.72 - ab * 0.16) {
+          dip = 1 - Math.min(0.84, flickerBoost);
+        } else if (stutter > 0.91 - ab * 0.12) {
+          dip = 1 - Math.min(0.55, flickerBoost * 0.65);
+        }
       }
 
       fl.light.intensity = targetBase * meta.currentFade * THREE.MathUtils.lerp(1.0, 0.68, ab) * dip;
