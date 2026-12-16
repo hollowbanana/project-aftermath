@@ -82,3 +82,50 @@ export async function loadSettingsJsonAsync(): Promise<string | null> {
   }
   return null;
 }
+
+const BLACKBOX_LORE_KEY = 'project_aftermath_blackbox_lore_v1';
+
+export function saveBlackboxLoreUnlocked(): void {
+  memoryStore.set(BLACKBOX_LORE_KEY, '1');
+  try {
+    window.localStorage.setItem(BLACKBOX_LORE_KEY, '1');
+  } catch {
+    // Ignore sandboxed iframe SecurityError
+  }
+  try {
+    if (window.pillowfort?.storage?.setItem) {
+      Promise.resolve(window.pillowfort.storage.setItem(BLACKBOX_LORE_KEY, '1')).catch(() => {});
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadBlackboxLoreUnlockedSync(): boolean {
+  try {
+    if (window.localStorage.getItem(BLACKBOX_LORE_KEY) === '1') return true;
+  } catch {
+    // Ignore sandboxed iframe SecurityError
+  }
+  return memoryStore.get(BLACKBOX_LORE_KEY) === '1';
+}
+
+export async function loadBlackboxLoreUnlockedAsync(): Promise<boolean> {
+  if (loadBlackboxLoreUnlockedSync()) return true;
+  try {
+    if (window.pillowfort?.storage?.getItem) {
+      const v = await Promise.race([
+        Promise.resolve(window.pillowfort.storage.getItem(BLACKBOX_LORE_KEY)),
+        new Promise<null>((r) => setTimeout(() => r(null), 200)),
+      ]);
+      if (v === '1') {
+        memoryStore.set(BLACKBOX_LORE_KEY, '1');
+        return true;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
+}
+

@@ -4,13 +4,23 @@ export type PrototypeWeaponId =
   | 'plasma_carbine'
   | 'cryo_vortex'
   | 'singularity_rift'
-  | 'vortex_pulse_pistol';
+  | 'vortex_pulse_pistol'
+  | 'xr9_resonance'
+  | 'xr9_borealis'
+  | 'xr9_voltaic'
+  | 'xr9_helios'
+  | 'xr9_singularity';
 
 export type PrototypeFiringMechanic =
   | 'hitscan_plasma'
   | 'cryo_orb'
   | 'singularity_orb'
-  | 'vortex_pulse_orb';
+  | 'vortex_pulse_orb'
+  | 'xr9_bolt'
+  | 'xr9_borealis'
+  | 'xr9_voltaic'
+  | 'xr9_helios'
+  | 'xr9_singularity';
 
 export type QuestDifficulty = 'easy' | 'medium' | 'hard';
 
@@ -127,6 +137,71 @@ export const PROTOTYPE_REGISTRY: Record<PrototypeWeaponId, PrototypeWeaponConfig
     cssAccent: '#c05cff',
     questId: null,
     acquisitionHint: 'Reserved for Future Main Story Quest',
+  },
+  xr9_resonance: {
+    id: 'xr9_resonance',
+    codeName: 'XR-9 CHIMERA-0',
+    tierLabel: 'CHIMERA-0 PROTOTYPE',
+    inOrdnanceLocker: false,
+    ordnanceLockerWeight: 0,
+    mechanic: 'xr9_bolt',
+    accentColor: 0x58d8e8,
+    overclockAccentColor: 0x58d8e8,
+    cssAccent: '#58d8e8',
+    questId: null,
+    acquisitionHint: 'Sub-Level Zero Workbench (Protocol: Genesis)',
+  },
+  xr9_borealis: {
+    id: 'xr9_borealis',
+    codeName: 'XR-9 BOREALIS',
+    tierLabel: 'CHIMERA-0 CRYO-STATIC',
+    inOrdnanceLocker: false,
+    ordnanceLockerWeight: 0,
+    mechanic: 'xr9_borealis',
+    accentColor: 0x6ce8ff,
+    overclockAccentColor: 0x6ce8ff,
+    cssAccent: '#6ce8ff',
+    questId: null,
+    acquisitionHint: 'XR-9 Upgrade Path: Borealis (Cryo-Static)',
+  },
+  xr9_voltaic: {
+    id: 'xr9_voltaic',
+    codeName: 'XR-9 VOLTAIC',
+    tierLabel: 'CHIMERA-0 ARC-TESLA',
+    inOrdnanceLocker: false,
+    ordnanceLockerWeight: 0,
+    mechanic: 'xr9_voltaic',
+    accentColor: 0x4ca8ff,
+    overclockAccentColor: 0x4ca8ff,
+    cssAccent: '#4ca8ff',
+    questId: null,
+    acquisitionHint: 'XR-9 Upgrade Path: Voltaic (Arc-Tesla)',
+  },
+  xr9_helios: {
+    id: 'xr9_helios',
+    codeName: 'XR-9 HELIOS',
+    tierLabel: 'CHIMERA-0 THERMAL-PLASMA',
+    inOrdnanceLocker: false,
+    ordnanceLockerWeight: 0,
+    mechanic: 'xr9_helios',
+    accentColor: 0xff7b29,
+    overclockAccentColor: 0xff7b29,
+    cssAccent: '#ff7b29',
+    questId: null,
+    acquisitionHint: 'XR-9 Upgrade Path: Helios (Thermal-Plasma)',
+  },
+  xr9_singularity: {
+    id: 'xr9_singularity',
+    codeName: 'XR-9 SINGULARITY',
+    tierLabel: 'CHIMERA-0 GRAVITY-SHEAR',
+    inOrdnanceLocker: false,
+    ordnanceLockerWeight: 0,
+    mechanic: 'xr9_singularity',
+    accentColor: 0xa462ff,
+    overclockAccentColor: 0xa462ff,
+    cssAccent: '#a462ff',
+    questId: null,
+    acquisitionHint: 'XR-9 Upgrade Path: Singularity (Gravity-Shear)',
   },
 };
 

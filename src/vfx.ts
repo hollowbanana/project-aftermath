@@ -443,6 +443,14 @@ export class CinematicVfxManager {
         lightIntensity = 10.0;
         duration = 0.065;
         break;
+      case 'resonance':
+        // Restrained industrial electromagnetic discharge flash (no excessive neon flare)
+        sx = 0.92;
+        sy = 0.92;
+        sz = 1.08;
+        lightIntensity = 6.8;
+        duration = 0.052;
+        break;
     }
 
     const jitter = 0.88 + Math.random() * 0.24;
@@ -494,7 +502,13 @@ export class CinematicVfxManager {
     forwardDir: THREE.Vector3,
     category: WeaponCategory
   ): void {
-    if (category === 'plasma' || category === 'cryo' || category === 'singularity' || category === 'vortex_pulse') {
+    if (
+      category === 'plasma' ||
+      category === 'cryo' ||
+      category === 'singularity' ||
+      category === 'vortex_pulse' ||
+      category === 'resonance'
+    ) {
       return;
     }
     const maxShells = this.getMaxShells();

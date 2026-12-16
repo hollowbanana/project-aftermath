@@ -16,6 +16,7 @@ export function getDepartmentForZone(zone: ZoneId): DepartmentId {
     case 'archives':
     case 'containment':
     case 'aux_research':
+    case 'sublevel_zero':
       return 'research';
     case 'power':
     case 'loading':
@@ -33,7 +34,8 @@ export interface DepartmentMaterials {
     len: number,
     yMin: number,
     yMax: number,
-    baseWallH?: number
+    baseWallH?: number,
+    floorBaseY?: number
   ) => THREE.MeshStandardMaterial;
   getShaftMaterial: (dept: DepartmentId) => THREE.MeshStandardMaterial;
   getFloorMaterial: (dept: DepartmentId, sx: number, sz: number) => THREE.MeshStandardMaterial;
@@ -114,22 +116,25 @@ export function createDepartmentMaterials(
     len: number,
     yMin: number,
     yMax: number,
-    baseWallH = 4.2
+    baseWallH = 4.2,
+    floorBaseY = 0
   ): THREE.MeshStandardMaterial => {
     const tileW = dept === 'research' ? 3.8 : dept === 'military' ? 3.6 : 3.4;
     const repU = Math.max(1, Math.round(len / tileW));
 
-    // Align vertical UV slice to wall elevation so lintels and upper extensions
-    // seamlessly continue the upper wall panel rather than repeating the lower wainscot.
+    // Align vertical UV slice to wall elevation relative to floorBaseY so lintels, upper extensions,
+    // and subterranean walls seamlessly map without repeating wainscot or squashing UVs.
+    const localYMin = yMin - floorBaseY;
+    const localYMax = yMax - floorBaseY;
     let vStart = 0;
     let vEnd = 1;
-    if (yMin >= baseWallH - 0.05) {
-      // Upper extension above 4.2m (Security Annex, Aux Research, Warehouse)
+    if (localYMin >= baseWallH - 0.05) {
+      // Upper extension above 4.2m (Security Annex, Aux Research, Warehouse, Testing Chamber)
       vStart = 0.62;
       vEnd = 0.96;
-    } else if (yMin > 0.05 || yMax < baseWallH - 0.05) {
-      vStart = Math.max(0, Math.min(0.92, yMin / baseWallH));
-      vEnd = Math.max(vStart + 0.06, Math.min(1.0, yMax / baseWallH));
+    } else if (localYMin > 0.05 || localYMax < baseWallH - 0.05) {
+      vStart = Math.max(0, Math.min(0.92, localYMin / baseWallH));
+      vEnd = Math.max(vStart + 0.06, Math.min(1.0, localYMax / baseWallH));
     }
     const repV = Number((vEnd - vStart).toFixed(2));
     const offV = Number(vStart.toFixed(2));

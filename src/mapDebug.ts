@@ -96,6 +96,7 @@ export const SECTOR_CENTERS: Record<ZoneId, { x: number; z: number; label: strin
   warehouse: { x: 33.0, z: 12.0, label: 'Industrial Warehouse' },
   aux_research: { x: 0, z: 48.0, label: 'Auxiliary Research Bldg' },
   service_tunnel: { x: -30.5, z: -12.0, label: 'Service Tunnel' },
+  sublevel_zero: { x: 22.0, z: -55.0, label: 'Sub-Level Zero' },
 };
 
 const SECTOR_BOUNDS: Record<ZoneId, { minX: number; maxX: number; minZ: number; maxZ: number }> = {
@@ -115,6 +116,7 @@ const SECTOR_BOUNDS: Record<ZoneId, { minX: number; maxX: number; minZ: number; 
   warehouse: { minX: 24, maxX: 44, minZ: -13, maxZ: 35 },
   aux_research: { minX: -18, maxX: 18, minZ: 45, maxZ: 61 },
   service_tunnel: { minX: -36, maxX: -24, minZ: -31, maxZ: 7 },
+  sublevel_zero: { minX: -6, maxX: 42, minZ: -103, maxZ: -47 },
 };
 
 export function createDefaultManualChecklist(): ManualChecklistItem[] {
@@ -379,6 +381,24 @@ export function runAutomatedMapValidation(facility: FacilityMap): MapValidationR
   addAudit(echoTerm.id, echoTerm.label, 'echo_terminal', echoTerm.zone, echoTerm.x, echoTerm.y, echoTerm.z, 2.6);
   for (const clue of facility.projectEcho.clues) {
     addAudit(clue.id, clue.label, 'echo_clue', clue.zone, clue.x, clue.y, clue.z, 2.4);
+  }
+  // Phase 6.5.2: Audit PROJECT ECHO: BLACKBOX interactables
+  if (facility.blackbox) {
+    for (const tape of facility.blackbox.tapes) {
+      addAudit(tape.id, tape.label, 'blackbox_tape', tape.zone, tape.x, tape.y, tape.z, 2.4);
+    }
+    const td = facility.blackbox.tapeDeck;
+    addAudit(td.id, td.label, 'blackbox_tapedeck', td.zone, td.x, td.y, td.z, 2.5);
+    for (const g of facility.blackbox.gauges) {
+      addAudit(g.id, g.label, 'blackbox_gauge', g.zone, g.x, g.y, g.z, 2.6);
+    }
+    const fc = facility.blackbox.freqConsole;
+    addAudit(fc.id, fc.label, 'blackbox_console', fc.zone, fc.x, fc.y, fc.z, 2.6);
+    for (const v of facility.blackbox.valves) {
+      addAudit(v.id, v.label, 'blackbox_valve', v.zone, v.x, v.y, v.z, 2.3);
+    }
+    const up = facility.blackbox.uploadConsole;
+    addAudit(up.id, up.label, 'blackbox_upload', up.zone, up.x, up.y, up.z, 2.5);
   }
   // Phase 3: Audit ALL movable Ordnance Locker spawn pads (not just initial index 0)
   for (let oi = 1; oi < facility.ordnanceLocations.length; oi++) {
@@ -887,7 +907,7 @@ export class MapDebugVisualizer {
       this.dynamicEntitiesGroup.clear();
       const pMat = new THREE.MeshBasicMaterial({ color: 0x38f2ff, wireframe: true });
       const pCyl = new THREE.Mesh(new THREE.CylinderGeometry(PLAYER_RADIUS, PLAYER_RADIUS, 1.7, 12), pMat);
-      pCyl.position.set(playerX, Math.max(0, playerY - 1.65) + 0.85, playerZ);
+      pCyl.position.set(playerX, playerY - 1.65 + 0.85, playerZ);
       this.dynamicEntitiesGroup.add(pCyl);
 
       const zMat = new THREE.MeshBasicMaterial({ color: 0xff6b2b, wireframe: true });

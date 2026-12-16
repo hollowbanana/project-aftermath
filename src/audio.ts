@@ -266,8 +266,16 @@ export class SoundEngine {
         this.playTone(260, 82, 0.065, 'square', 0.14);
         break;
       case 'ar':
-        this.playNoise(0.13, 1250, 'bandpass', 0.30);
-        this.playTone(185, 52, 0.11, 'sawtooth', 0.22);
+        if (weapon.id === 'phantom_carbine') {
+          // Heavier 7.62 battle carbine report — deeper punch and metallic bolt cycle
+          this.playNoise(0.15, 980, 'bandpass', 0.34);
+          this.playNoise(0.07, 2600, 'highpass', 0.14);
+          this.playTone(155, 42, 0.13, 'sawtooth', 0.26);
+        } else {
+          // Crisp 5.56 Vanguard AR-15 crack
+          this.playNoise(0.125, 1380, 'bandpass', 0.30);
+          this.playTone(195, 56, 0.105, 'sawtooth', 0.21);
+        }
         break;
       case 'sniper':
         if (weapon.id === 'valkyrie_sniper') {
@@ -284,8 +292,9 @@ export class SoundEngine {
         }
         break;
       case 'lmg':
-        this.playNoise(0.14, 900, 'lowpass', 0.34);
-        this.playTone(150, 44, 0.12, 'sawtooth', 0.26);
+        this.playNoise(0.15, 860, 'lowpass', 0.35);
+        this.playNoise(0.045, 2800, 'bandpass', 0.10, 0.02); // metallic belt link clatter
+        this.playTone(142, 40, 0.13, 'sawtooth', 0.28);
         break;
       case 'plasma':
         this.playTone(980, 180, 0.18, 'sawtooth', 0.24);
@@ -317,26 +326,113 @@ export class SoundEngine {
           this.playTone(3120, 740, 0.19, 'sine', 0.16, 0.02);
         }
         break;
+      case 'resonance': {
+        const v =
+          weapon.id === 'xr9_borealis'
+            ? 'borealis'
+            : weapon.id === 'xr9_voltaic'
+            ? 'voltaic'
+            : weapon.id === 'xr9_helios'
+            ? 'helios'
+            : weapon.id === 'xr9_singularity'
+            ? 'singularity'
+            : 'base';
+        this.playXr9Shot(v);
+        break;
+      }
     }
     if (overclocked) {
       // Distinctive high-energy Overclocked MK-II harmonic
       this.playTone(1320, 310, 0.13, 'sine', 0.16);
       this.playTone(660, 190, 0.11, 'triangle', 0.12);
+      if (weapon.id === 'm9_pistol') {
+        // M9-X HYPERION micro-ordnance punch
+        this.playTone(210, 52, 0.14, 'sawtooth', 0.20);
+      }
     }
   }
 
   public playDryFire(): void {
-    this.playTone(850, 320, 0.03, 'square', 0.08);
+    // Crisp metallic firing-pin click
+    this.playTone(960, 360, 0.026, 'square', 0.09);
+    this.playNoise(0.025, 3200, 'highpass', 0.08, 0.005);
   }
 
-  public playReloadStart(): void {
-    this.playNoise(0.06, 1600, 'bandpass', 0.12);
-    this.playTone(420, 260, 0.05, 'triangle', 0.09);
+  public playReloadStart(category?: WeaponDef['category']): void {
+    if (category === 'resonance') {
+      this.playXr9ReloadStart();
+      return;
+    }
+    if (category === 'shotgun') {
+      // Heavy shell latch release
+      this.playNoise(0.07, 1150, 'bandpass', 0.15);
+      this.playTone(280, 170, 0.06, 'triangle', 0.11);
+    } else if (category === 'lmg') {
+      // Heavy top feed-tray latch unclip + drum release
+      this.playNoise(0.09, 900, 'bandpass', 0.17);
+      this.playTone(220, 130, 0.09, 'sawtooth', 0.10);
+      this.playNoise(0.05, 1900, 'bandpass', 0.10, 0.06);
+    } else if (category === 'sniper') {
+      // Precision mag release click
+      this.playNoise(0.06, 1500, 'bandpass', 0.14);
+      this.playTone(340, 210, 0.065, 'triangle', 0.11);
+    } else if (category === 'pistol' || category === 'smg') {
+      // Snappy mag eject slide
+      this.playNoise(0.05, 2100, 'bandpass', 0.12);
+      this.playTone(520, 310, 0.045, 'triangle', 0.09);
+    } else {
+      this.playNoise(0.06, 1600, 'bandpass', 0.12);
+      this.playTone(420, 260, 0.05, 'triangle', 0.09);
+    }
   }
 
-  public playReloadFinish(): void {
-    this.playNoise(0.05, 2200, 'bandpass', 0.14);
-    this.playTone(340, 620, 0.07, 'triangle', 0.11, 0.05);
+  public playReloadMagSeat(category?: WeaponDef['category']): void {
+    if (category === 'resonance') {
+      this.playXr9ReloadSeat();
+      return;
+    }
+    if (category === 'shotgun') {
+      // Crisp shell insert click
+      this.playNoise(0.045, 1800, 'bandpass', 0.13);
+      this.playTone(380, 520, 0.045, 'triangle', 0.10);
+    } else if (category === 'lmg') {
+      // Heavy ammo box lock + belt seat
+      this.playNoise(0.08, 1100, 'bandpass', 0.18);
+      this.playTone(180, 320, 0.08, 'triangle', 0.14);
+    } else if (category === 'plasma' || category === 'cryo' || category === 'singularity' || category === 'vortex_pulse') {
+      // Energy cell magnetic snap-in
+      this.playTone(480, 960, 0.08, 'sine', 0.11);
+      this.playNoise(0.04, 2800, 'highpass', 0.09);
+    } else {
+      // Tactile magazine seat thud + latch snap
+      this.playNoise(0.05, 1650, 'bandpass', 0.14);
+      this.playTone(260, 440, 0.05, 'triangle', 0.11);
+    }
+  }
+
+  public playReloadFinish(category?: WeaponDef['category']): void {
+    if (category === 'resonance') {
+      this.playXr9ReloadFinish();
+      return;
+    }
+    if (category === 'shotgun') {
+      // Distinct pump rack clack
+      this.playNoise(0.055, 1850, 'bandpass', 0.16);
+      this.playNoise(0.055, 1250, 'bandpass', 0.16, 0.075);
+      this.playTone(320, 480, 0.06, 'triangle', 0.10, 0.075);
+    } else if (category === 'lmg') {
+      // Heavy feed-tray slam + charging handle rack
+      this.playNoise(0.08, 1000, 'lowpass', 0.22);
+      this.playNoise(0.06, 2100, 'bandpass', 0.16, 0.07);
+      this.playTone(240, 520, 0.08, 'triangle', 0.12, 0.07);
+    } else if (category === 'sniper') {
+      // Crisp bolt-action lock
+      this.playNoise(0.05, 2400, 'bandpass', 0.16);
+      this.playTone(440, 740, 0.07, 'triangle', 0.12, 0.045);
+    } else {
+      this.playNoise(0.05, 2200, 'bandpass', 0.14);
+      this.playTone(340, 620, 0.07, 'triangle', 0.11, 0.05);
+    }
   }
 
   public playHitmarker(headshot: boolean, isKill = false): void {
@@ -452,8 +548,35 @@ export class SoundEngine {
     this.playTone(560, 1120, 0.35, 'sine', 0.14, 0.45);
   }
 
-  public playLockerTick(): void {
-    this.playTone(740, 620, 0.03, 'triangle', 0.07);
+  public playLockerTick(progress = 0): void {
+    // Rising-tension metallic detent tick as the locker roll decelerates
+    const p = Math.max(0, Math.min(1, progress));
+    const freq = 640 + p * 460;
+    this.playTone(freq, freq * 0.84, 0.032, 'triangle', 0.065 + p * 0.03);
+    this.playNoise(0.018, 2200 + p * 800, 'bandpass', 0.04);
+  }
+
+  public playLockerReveal(tier: 'standard' | 'heavy' | 'prototype'): void {
+    if (tier === 'prototype') {
+      this.playPrototypeRoll();
+      return;
+    }
+    if (tier === 'heavy') {
+      // Tactical cyan heavy-ordnance reveal chord
+      this.playTone(392, 523.25, 0.14, 'triangle', 0.15);
+      this.playTone(523.25, 783.99, 0.22, 'sine', 0.16, 0.09);
+      this.playNoise(0.10, 2000, 'bandpass', 0.10, 0.02);
+    } else {
+      // Clean standard ballistic lock-in chime
+      this.playTone(440, 659.25, 0.14, 'triangle', 0.14);
+      this.playTone(659.25, 880, 0.18, 'sine', 0.13, 0.08);
+    }
+  }
+
+  public playLockerClose(): void {
+    // Heavy steel lid latch shut
+    this.playNoise(0.14, 480, 'lowpass', 0.20);
+    this.playTone(180, 82, 0.12, 'triangle', 0.14);
   }
 
   public playOverclock(): void {
@@ -578,8 +701,16 @@ export class SoundEngine {
     this.playTone(540, 1240, 0.60, 'sine', 0.12, 0.70);
   }
 
+  public playOverclockTransform(): void {
+    // High-energy electromagnetic discharge as weapon transforms to MK-II inside the forge
+    this.playNoise(0.24, 2400, 'bandpass', 0.24);
+    this.playTone(260, 1180, 0.34, 'sawtooth', 0.18);
+    this.playTone(880, 1760, 0.28, 'sine', 0.18, 0.05);
+  }
+
   public playOverclockReady(): void {
-    // Crisp high-energy completion fanfare
+    // Crisp high-energy completion fanfare + pneumatic release hiss
+    this.playNoise(0.14, 2600, 'highpass', 0.14);
     this.playTone(523, 784, 0.14, 'triangle', 0.16);
     this.playTone(784, 1046, 0.16, 'sine', 0.17, 0.12);
     this.playTone(1046, 1568, 0.30, 'sine', 0.19, 0.24);
@@ -800,6 +931,147 @@ export class SoundEngine {
     this.playTone(659.25, 880.0, 0.56, 'triangle', 0.20, 0.46);
   }
 
+  private lastHarvesterAbsorbMs = 0;
+
+  public playHarvesterActivate(): void {
+    // Heavy Cold-War relay engagement + rising bio-kinetic capacitor hum
+    this.playNoise(0.08, 1250, 'bandpass', 0.15);
+    this.playTone(130.81, 220.0, 0.28, 'sawtooth', 0.09, 0.02);
+    this.playTone(261.63, 392.0, 0.26, 'triangle', 0.13, 0.10);
+    this.playTone(523.25, 587.33, 0.22, 'sine', 0.11, 0.22);
+  }
+
+  public playHarvesterAbsorb(chargeRatio: number): void {
+    // Rate-limited restrained siphon pulse; pitch rises smoothly with Harvester charge
+    const now = performance.now();
+    if (now - this.lastHarvesterAbsorbMs < 140) return;
+    this.lastHarvesterAbsorbMs = now;
+    const clamped = Math.max(0, Math.min(1, chargeRatio));
+    const baseFreq = 280 + clamped * 260;
+    this.playTone(baseFreq * 0.82, baseFreq * 1.18, 0.14, 'sine', 0.10);
+    this.playTone(baseFreq * 1.5, baseFreq * 1.72, 0.10, 'triangle', 0.06, 0.04);
+  }
+
+  public playHarvesterNearComplete(): void {
+    // Subtle harmonic alert when crossing 80% capacity
+    this.playTone(440.0, 554.37, 0.18, 'triangle', 0.13);
+    this.playTone(659.25, 880.0, 0.26, 'sine', 0.14, 0.12);
+  }
+
+  public playHarvesterComplete(): void {
+    // Authoritative containment lock + resonant Cold-War completion chord (plays once)
+    this.playNoise(0.14, 1400, 'bandpass', 0.14);
+    this.playTone(196.0, 293.66, 0.26, 'triangle', 0.16, 0.02);
+    this.playTone(293.66, 440.0, 0.30, 'sine', 0.16, 0.14);
+    this.playTone(440.0, 587.33, 0.36, 'sine', 0.18, 0.28);
+    this.playTone(587.33, 783.99, 0.54, 'triangle', 0.18, 0.42);
+  }
+
+  private blackboxVoAudio: HTMLAudioElement | null = null;
+
+  public playBlackboxCarrier(): void {
+    // Secondary encrypted carrier lock-on warble
+    this.playNoise(0.24, 2100, 'bandpass', 0.18);
+    this.playTone(380, 620, 0.18, 'triangle', 0.13, 0.02);
+    this.playTone(760, 1140, 0.22, 'sine', 0.14, 0.16);
+    this.playTone(1140, 960, 0.20, 'sine', 0.12, 0.34);
+  }
+
+  public playTapePickup(): void {
+    // Tactile magnetic reel latch + subtle amber chirp
+    this.playNoise(0.06, 2600, 'highpass', 0.14);
+    this.playTone(420, 640, 0.09, 'triangle', 0.14, 0.01);
+    this.playTone(840, 980, 0.14, 'sine', 0.12, 0.08);
+  }
+
+  public playTapeDeckPlayback(): void {
+    // Reel-to-reel spin-up + analog tape hiss + carrier static decode
+    this.playTone(140, 320, 0.38, 'sawtooth', 0.09, 0.0);
+    this.playNoise(0.75, 1850, 'bandpass', 0.18, 0.06);
+    this.playNoise(0.45, 3400, 'highpass', 0.09, 0.28);
+    this.playTone(520, 780, 0.20, 'sine', 0.14, 0.46);
+    this.playTone(780, 1040, 0.28, 'triangle', 0.15, 0.64);
+  }
+
+  public playDialClick(digit: number): void {
+    // Mechanical rotary detent click pitched subtly by digit (1..9)
+    const base = 300 + Math.max(1, Math.min(9, digit)) * 38;
+    this.playNoise(0.03, 3200, 'highpass', 0.15);
+    this.playTone(base, base * 0.85, 0.045, 'square', 0.09, 0.0);
+  }
+
+  public playDialConfirm(): void {
+    // Analog frequency lock-in confirmation chord
+    this.playNoise(0.09, 2200, 'bandpass', 0.10);
+    this.playTone(440, 554.37, 0.18, 'triangle', 0.16, 0.02);
+    this.playTone(659.25, 880.0, 0.28, 'sine', 0.18, 0.14);
+    this.playTone(880.0, 1108.73, 0.36, 'triangle', 0.16, 0.28);
+  }
+
+  public playDialError(): void {
+    // Distinct industrial calibration mismatch buzzer
+    this.playTone(175, 130, 0.22, 'sawtooth', 0.20, 0.0);
+    this.playTone(148, 110, 0.26, 'square', 0.16, 0.14);
+    this.playNoise(0.18, 950, 'bandpass', 0.16, 0.04);
+  }
+
+  public playBlackboxValve(stepIndex: number): void {
+    // Heavy steel handwheel turn + pressurized lockdown hiss
+    const pitchBoost = 1 + stepIndex * 0.14;
+    this.playTone(210 * pitchBoost, 340 * pitchBoost, 0.18, 'triangle', 0.16, 0.0);
+    this.playNoise(0.52, 2300, 'highpass', 0.22, 0.08);
+    this.playTone(640 * pitchBoost, 920 * pitchBoost, 0.24, 'sine', 0.14, 0.24);
+  }
+
+  public playBlackboxUploadStart(): void {
+    // Deep relay engage + uplink carrier sweep
+    this.playTone(120, 260, 0.32, 'sawtooth', 0.14, 0.0);
+    this.playTone(480, 960, 0.28, 'sine', 0.15, 0.12);
+    this.playNoise(0.22, 2400, 'bandpass', 0.14, 0.08);
+  }
+
+  public playBlackboxUploadPause(): void {
+    // Subtle descending uplink pause warning tone
+    this.playTone(540, 320, 0.20, 'triangle', 0.14, 0.0);
+    this.playTone(320, 240, 0.22, 'sine', 0.12, 0.16);
+  }
+
+  public playBlackboxUploadComplete(): void {
+    // Clean uplink lock chord
+    this.playTone(392.0, 523.25, 0.20, 'triangle', 0.16, 0.0);
+    this.playTone(523.25, 659.25, 0.24, 'sine', 0.17, 0.12);
+    this.playTone(659.25, 987.77, 0.40, 'triangle', 0.18, 0.26);
+  }
+
+  public playBlackboxFinalTransmission(): void {
+    // Carrier static intro + original Dr. Vance Blackbox voice transmission
+    this.playNoise(0.35, 1900, 'bandpass', 0.16);
+    this.playTone(440, 554.37, 0.24, 'triangle', 0.14, 0.06);
+    this.playTone(659.25, 880.0, 0.38, 'sine', 0.15, 0.22);
+    this.stopBlackboxFinalTransmission();
+    if (this.muted || this.masterVolume <= 0.01) return;
+    try {
+      const audio = new Audio('assets/audio/vo_blackbox_final.mp3');
+      audio.volume = Math.max(0, Math.min(1, this.masterVolume * 0.92));
+      this.blackboxVoAudio = audio;
+      audio.play().catch(() => {});
+    } catch {
+      // Headless or autoplay-blocked fallback already covered by synthesized chord
+    }
+  }
+
+  public stopBlackboxFinalTransmission(): void {
+    if (this.blackboxVoAudio) {
+      try {
+        this.blackboxVoAudio.pause();
+        this.blackboxVoAudio.currentTime = 0;
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.blackboxVoAudio = null;
+    }
+  }
+
   public playPlasmaOvercharge(overclocked = false): void {
     // High-voltage superheated plasma beam discharge
     this.playTone(overclocked ? 1850 : 1420, 260, 0.32, 'sawtooth', 0.26);
@@ -853,6 +1125,164 @@ export class SoundEngine {
       this.playNoise(0.14, 2200, 'bandpass', 0.14);
       this.playTone(820, 380, 0.14, 'sawtooth', 0.10);
     }
+  }
+
+  // =========================================================================
+  // XR-9 RESONANCE EMITTER & FOUR-PATH UPGRADE AUDIO (Phase 6.7.2 & 6.7.3)
+  // Industrial / Mechanical / Experimental synthesis (zero external assets)
+  // =========================================================================
+
+  /** Heavy industrial electromagnetic capacitor discharge + mechanical coil snap */
+  public playXr9Shot(variant: 'base' | 'borealis' | 'voltaic' | 'helios' | 'singularity' = 'base'): void {
+    if (variant === 'borealis') {
+      // Pressurized cryogenic manifold burst + crystalline shard crackle
+      this.playNoise(0.20, 3400, 'highpass', 0.24);
+      this.playNoise(0.16, 1650, 'bandpass', 0.26);
+      this.playTone(980, 320, 0.14, 'triangle', 0.18);
+      this.playTone(165, 52, 0.18, 'sine', 0.22);
+      this.playTone(1480, 720, 0.08, 'sine', 0.11, 0.02);
+      return;
+    }
+    if (variant === 'voltaic') {
+      // High-voltage Tesla coil discharge + snapping transformer arc
+      this.playTone(220, 58, 0.18, 'sawtooth', 0.28);
+      this.playTone(1120, 280, 0.15, 'sawtooth', 0.18, 0.005);
+      this.playNoise(0.14, 2900, 'bandpass', 0.30);
+      this.playNoise(0.075, 4800, 'highpass', 0.20, 0.012);
+      this.playTone(540, 880, 0.07, 'square', 0.07, 0.06);
+      return;
+    }
+    if (variant === 'helios') {
+      // Heavy thermal-plasma ignition thump + superheated vent roar
+      this.playTone(145, 36, 0.24, 'sawtooth', 0.32);
+      this.playTone(290, 92, 0.20, 'triangle', 0.22);
+      this.playNoise(0.22, 820, 'lowpass', 0.34);
+      this.playNoise(0.16, 2100, 'bandpass', 0.18, 0.02);
+      return;
+    }
+    if (variant === 'singularity') {
+      // Sub-bass gravimetric shear pulse + resonant metallic warp
+      this.playTone(110, 28, 0.30, 'sine', 0.36);
+      this.playTone(240, 62, 0.26, 'sawtooth', 0.20);
+      this.playTone(620, 190, 0.20, 'triangle', 0.14, 0.02);
+      this.playNoise(0.18, 640, 'bandpass', 0.24);
+      return;
+    }
+    // Base XR-9
+    this.playTone(175, 44, 0.19, 'sawtooth', 0.30);
+    this.playTone(115, 38, 0.22, 'triangle', 0.26);
+    this.playTone(540, 145, 0.14, 'sawtooth', 0.16, 0.005);
+    this.playNoise(0.14, 1250, 'bandpass', 0.32);
+    this.playNoise(0.065, 3100, 'highpass', 0.16, 0.01);
+    this.playTone(260, 420, 0.09, 'triangle', 0.07, 0.09);
+  }
+
+  /** Mechanical coil charging hum & relay click (raise / handling) */
+  public playXr9Charge(variant: 'base' | 'borealis' | 'voltaic' | 'helios' | 'singularity' = 'base'): void {
+    this.playNoise(0.045, 1900, 'bandpass', 0.10);
+    if (variant === 'borealis') {
+      this.playNoise(0.12, 3200, 'highpass', 0.08, 0.02);
+      this.playTone(340, 680, 0.20, 'sine', 0.10, 0.02);
+    } else if (variant === 'voltaic') {
+      this.playTone(260, 740, 0.18, 'sawtooth', 0.09, 0.02);
+      this.playNoise(0.06, 4200, 'highpass', 0.09, 0.04);
+    } else if (variant === 'helios') {
+      this.playTone(140, 320, 0.24, 'sawtooth', 0.10, 0.02);
+      this.playNoise(0.14, 900, 'lowpass', 0.10, 0.03);
+    } else if (variant === 'singularity') {
+      this.playTone(80, 190, 0.26, 'sine', 0.13, 0.02);
+      this.playTone(420, 210, 0.22, 'triangle', 0.08, 0.04);
+    } else {
+      this.playTone(180, 460, 0.22, 'triangle', 0.11, 0.02);
+      this.playTone(90, 230, 0.20, 'sine', 0.09, 0.02);
+    }
+  }
+
+  /** Variant-specific impact sound */
+  public playXr9Impact(variant: 'base' | 'borealis' | 'voltaic' | 'helios' | 'singularity' = 'base'): void {
+    if (variant === 'borealis') {
+      this.playNoise(0.10, 3600, 'highpass', 0.18);
+      this.playTone(1240, 480, 0.09, 'triangle', 0.14);
+      return;
+    }
+    if (variant === 'voltaic') {
+      this.playNoise(0.11, 3200, 'bandpass', 0.22);
+      this.playTone(920, 220, 0.12, 'sawtooth', 0.16);
+      return;
+    }
+    if (variant === 'helios') {
+      this.playNoise(0.24, 720, 'lowpass', 0.28);
+      this.playTone(180, 48, 0.22, 'sawtooth', 0.20);
+      this.playNoise(0.18, 2200, 'bandpass', 0.14, 0.03);
+      return;
+    }
+    if (variant === 'singularity') {
+      this.playTone(135, 38, 0.26, 'sine', 0.26);
+      this.playTone(480, 140, 0.22, 'triangle', 0.15);
+      return;
+    }
+    this.playNoise(0.13, 1450, 'bandpass', 0.22);
+    this.playTone(320, 88, 0.12, 'triangle', 0.18);
+    this.playNoise(0.07, 3400, 'highpass', 0.13, 0.01);
+  }
+
+  /** Restrained crystalline shatter when striking frozen Borealis targets */
+  public playXr9BorealisShatter(): void {
+    this.playNoise(0.18, 4200, 'highpass', 0.24);
+    this.playTone(1820, 620, 0.14, 'triangle', 0.16);
+    this.playTone(1340, 440, 0.12, 'sine', 0.12, 0.03);
+  }
+
+  /** Secondary electromagnetic / Voltaic arc chain */
+  public playXr9Chain(intensity = 1.0): void {
+    const vol = Math.min(1.2, Math.max(0.45, intensity));
+    this.playNoise(0.09, 2800, 'bandpass', 0.18 * vol);
+    this.playTone(840, 290, 0.11, 'sawtooth', 0.13 * vol);
+    this.playTone(420, 660, 0.08, 'triangle', 0.09 * vol, 0.02);
+  }
+
+  /** Helios localized thermal zone crackling sizzle */
+  public playXr9HeliosTick(): void {
+    this.playNoise(0.12, 1400, 'bandpass', 0.09);
+    this.playTone(190, 95, 0.10, 'sawtooth', 0.06);
+  }
+
+  /** Singularity high-penetration resonance shockwave release */
+  public playXr9SingularityShockwave(): void {
+    this.playTone(165, 26, 0.42, 'sawtooth', 0.36);
+    this.playTone(92, 24, 0.46, 'sine', 0.34);
+    this.playNoise(0.32, 620, 'lowpass', 0.34);
+    this.playTone(760, 180, 0.24, 'triangle', 0.16, 0.02);
+  }
+
+  /** Resonance Cell cartridge release & capacitor vent */
+  public playXr9ReloadStart(): void {
+    this.playNoise(0.065, 1350, 'bandpass', 0.16);
+    this.playTone(310, 140, 0.08, 'triangle', 0.13);
+    this.playNoise(0.18, 2400, 'bandpass', 0.12, 0.05);
+    this.playTone(460, 190, 0.16, 'sine', 0.09, 0.06);
+  }
+
+  /** Fresh Resonance Cell mechanical seat & contact snap */
+  public playXr9ReloadSeat(): void {
+    this.playNoise(0.06, 1180, 'bandpass', 0.18);
+    this.playTone(210, 390, 0.07, 'triangle', 0.14);
+    this.playNoise(0.04, 2900, 'highpass', 0.10, 0.03);
+  }
+
+  /** Charging lever lock + vacuum-tube coil stabilization hum */
+  public playXr9ReloadFinish(): void {
+    this.playNoise(0.06, 1950, 'bandpass', 0.16);
+    this.playTone(280, 560, 0.18, 'triangle', 0.13, 0.03);
+    this.playTone(140, 280, 0.20, 'sine', 0.11, 0.03);
+  }
+
+  /** Weapon inspection mechanical handling clack + subtle vacuum-tube hum */
+  public playXr9Inspect(): void {
+    this.playNoise(0.05, 1650, 'bandpass', 0.11);
+    this.playTone(240, 310, 0.12, 'triangle', 0.08, 0.04);
+    this.playTone(120, 145, 0.34, 'sine', 0.07, 0.14);
+    this.playNoise(0.04, 2200, 'bandpass', 0.09, 0.55);
   }
 
   public playVortexImpact(overclocked = false): void {
@@ -1122,7 +1552,11 @@ export class SoundEngine {
 
     // Keep bunker ambience softly mixed across all underground sectors and attenuated outdoors
     const isDeepUnderground =
-      zone === 'tunnels' || zone === 'service_tunnel' || zone === 'reactor' || zone === 'containment';
+      zone === 'tunnels' ||
+      zone === 'service_tunnel' ||
+      zone === 'reactor' ||
+      zone === 'containment' ||
+      zone === 'sublevel_zero';
     this.ambientBaseVolume = zone === 'exterior' ? 0.10 : isDeepUnderground ? 0.25 : 0.22;
 
     if (this.ambientAudio) {
@@ -1186,7 +1620,8 @@ export class SoundEngine {
       zone === 'containment' ||
       zone === 'archives' ||
       zone === 'aux_research' ||
-      zone === 'testing'
+      zone === 'testing' ||
+      zone === 'sublevel_zero'
     ) {
       // Clean-room ventilation airflow or subtle telemetry console blip
       if (powerOn && Math.random() < 0.5) {
@@ -1200,4 +1635,45 @@ export class SoundEngine {
       this.playNoise(0.95, 480, 'lowpass', 0.019 * ambScale);
     }
   }
+
+  // =========================================================================
+  // PHASE 6.7.6: PROTOCOL: GENESIS ORIGINAL ENVIRONMENTAL & INTERCOM AUDIO
+  // =========================================================================
+  public playGenesisCue(cue: 'intercom' | 'activation' | 'diversion' | 'alarm' | 'thorne_static'): void {
+    switch (cue) {
+      case 'activation':
+        // Deep subterranean vault unseal + Cold-War terminal harmonic sequence
+        this.playNoise(0.24, 520, 'lowpass', 0.22);
+        this.playTone(196, 293.66, 0.24, 'triangle', 0.16);
+        this.playTone(293.66, 440, 0.26, 'sine', 0.16, 0.14);
+        this.playTone(440, 587.33, 0.36, 'sine', 0.18, 0.28);
+        break;
+      case 'intercom':
+        // Crisp Cold-War magnetic intercom squelch click
+        this.playNoise(0.065, 2200, 'bandpass', 0.12);
+        this.playTone(920, 740, 0.055, 'triangle', 0.09);
+        this.playTone(1240, 1180, 0.045, 'sine', 0.07, 0.045);
+        break;
+      case 'thorne_static':
+        // Distinct Sanctum broadcast carrier tone + clinical static burst
+        this.playNoise(0.18, 1650, 'bandpass', 0.14);
+        this.playTone(540, 520, 0.18, 'sawtooth', 0.09);
+        this.playTone(810, 780, 0.14, 'sine', 0.08, 0.08);
+        break;
+      case 'diversion':
+        // Heavy high-voltage power bus reroute + conduit pressure surge
+        this.playNoise(0.65, 340, 'lowpass', 0.28);
+        this.playTone(95, 46, 0.72, 'sawtooth', 0.22);
+        this.playTone(260, 110, 0.55, 'triangle', 0.16, 0.08);
+        this.playNoise(0.28, 1900, 'bandpass', 0.14, 0.12);
+        break;
+      case 'alarm':
+        // Original restrained subterranean containment klaxon (two-tone low industrial pulse)
+        this.playTone(392, 311, 0.32, 'sawtooth', 0.13);
+        this.playTone(311, 247, 0.36, 'triangle', 0.12, 0.34);
+        this.playNoise(0.14, 900, 'bandpass', 0.06, 0.02);
+        break;
+    }
+  }
 }
+

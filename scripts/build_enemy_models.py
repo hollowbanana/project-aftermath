@@ -311,122 +311,140 @@ def build_zombie():
     root = bpy.data.objects.new("ZombieRoot", None)
     bpy.context.collection.objects.link(root)
 
-    # TORSO (pivot at pelvis z=0.88)
+    # TORSO (pivot at pelvis z=0.88) — refined humanoid proportions & layered Cold-War uniform folds
     torso_parts = [
-        # Anatomical sculpted torso (pelvis -> waist -> ribcage -> broad shoulders -> trapezius)
+        # Anatomical sculpted torso (natural hip -> tapered waist -> ribcage -> broad shoulders -> trapezius)
         create_loft("TorsoCore", [
-            (0.0, 0.00, 0.82, 0.165, 0.115),
-            (0.0, 0.00, 0.92, 0.175, 0.120),
-            (0.0, -0.005, 1.03, 0.158, 0.112),
-            (0.0, -0.015, 1.16, 0.195, 0.132),
-            (0.0, -0.018, 1.29, 0.222, 0.138),
-            (0.0, -0.012, 1.38, 0.205, 0.120),
-            (0.0, -0.010, 1.43, 0.125, 0.095),
-        ], mat=m_upper, rgb=w_hi, segs=14),
-        # Inner shirt V-opening at upper chest
-        create_box("InnerShirtV", (0.13, 0.06, 0.22), (0.0, -0.115, 1.28),
-                   rot=(math.radians(8), 0, 0), bevel=0.012, mat=m_shirt, rgb=w_hi, smooth=True),
-        # Folded jacket/coat lapels (left & right)
-        create_box("LapelL", (0.065, 0.035, 0.24), (-0.075, -0.128, 1.28),
-                   rot=(math.radians(8), 0, math.radians(-14)), bevel=0.008, mat=m_upper, rgb=w_mid, smooth=True),
-        create_box("LapelR", (0.065, 0.035, 0.24), (0.075, -0.128, 1.28),
-                   rot=(math.radians(8), 0, math.radians(14)), bevel=0.008, mat=m_upper, rgb=w_mid, smooth=True),
-        # Collar wrapping neck base
+            (0.0, 0.004, 0.82, 0.160, 0.112),
+            (0.0, 0.002, 0.91, 0.168, 0.116),
+            (0.0, -0.004, 1.03, 0.152, 0.108),
+            (0.0, -0.014, 1.16, 0.192, 0.128),
+            (0.0, -0.016, 1.30, 0.218, 0.130),
+            (0.0, -0.012, 1.38, 0.198, 0.114),
+            (0.0, -0.008, 1.44, 0.118, 0.092),
+        ], mat=m_upper, rgb=w_hi, segs=16),
+        # Subtle garment hem/jacket fold ridge above waist belt
+        create_loft("JacketHemFold", [
+            (0.0, -0.002, 0.97, 0.168, 0.118),
+            (0.0, -0.004, 1.01, 0.162, 0.114),
+        ], mat=m_upper, rgb=w_mid, segs=14),
+        # Subtle inner shirt V-opening nestled flush against upper chest
+        create_ellipsoid("InnerShirtV", (0.068, 0.028, 0.105), (0.0, -0.118, 1.30),
+                         rot=(math.radians(8), 0, 0), segs=10, rings=8, mat=m_shirt, rgb=w_hi),
+        # Softly contoured jacket/coat lapels (left & right)
+        create_limb_segment("LapelL", (-0.064, -0.118, 1.39), (-0.036, -0.128, 1.18), 0.026, 0.018, segs=8, mat=m_upper, rgb=w_mid),
+        create_limb_segment("LapelR", (0.064, -0.118, 1.39), (0.036, -0.128, 1.18), 0.026, 0.018, segs=8, mat=m_upper, rgb=w_mid),
+        # Collar wrapping neck base smoothly
         create_loft("Collar", [
-            (0.0, -0.008, 1.39, 0.115, 0.105),
-            (0.0, -0.005, 1.45, 0.102, 0.096),
-        ], mat=m_upper, rgb=w_mid, segs=12, cap_top=False),
+            (0.0, -0.008, 1.39, 0.106, 0.098),
+            (0.0, -0.006, 1.46, 0.092, 0.088),
+        ], mat=m_upper, rgb=w_mid, segs=14, cap_top=False),
         # Waist belt + metallic buckle
         create_loft("Belt", [
-            (0.0, 0.0, 0.94, 0.178, 0.124),
-            (0.0, 0.0, 0.99, 0.176, 0.123),
+            (0.0, 0.0, 0.935, 0.172, 0.120),
+            (0.0, 0.0, 0.985, 0.170, 0.119),
         ], mat=m_leather, rgb=w_mid, segs=14),
-        create_box("BeltBuckle", (0.065, 0.025, 0.048), (0.0, -0.128, 0.965),
+        create_box("BeltBuckle", (0.056, 0.022, 0.044), (0.0, -0.124, 0.960),
                    bevel=0.005, mat=m_leather, rgb=w_hi),
         # Pelvis / hips trouser base
         create_loft("PelvisPants", [
-            (0.0, 0.0, 0.78, 0.162, 0.114),
-            (0.0, 0.0, 0.93, 0.172, 0.120),
-        ], mat=m_lower, rgb=w_hi, segs=12),
+            (0.0, 0.0, 0.77, 0.156, 0.110),
+            (0.0, 0.0, 0.93, 0.166, 0.116),
+        ], mat=m_lower, rgb=w_hi, segs=14),
         # Subtle worn chest/abdomen fabric crease & grime patch
-        create_ellipsoid("ChestStain", (0.085, 0.022, 0.11), (0.04, -0.130, 1.14),
+        create_ellipsoid("ChestStain", (0.075, 0.018, 0.095), (0.04, -0.126, 1.13),
                          mat=m_stain, rgb=w_low),
     ]
     torso = join_objects(torso_parts, "Torso", pivot_world=(0, 0, 0.88))
     torso.parent = root
 
-    # HEAD (pivot at neck base z=1.44)
+    # HEAD (pivot at neck base z=1.44) — seated naturally into collar with organic facial contours
     head_parts = [
-        # Anatomical neck with subtle forward tilt
+        # Shorter, sturdier anatomical neck seated cleanly into collar
         create_loft("Neck", [
-            (0.0, -0.008, 1.41, 0.068, 0.064),
-            (0.0, -0.015, 1.49, 0.058, 0.058),
-            (0.0, -0.020, 1.56, 0.060, 0.060),
-        ], mat=m_skin, rgb=w_mid, segs=10),
-        # Organic cranium
-        create_ellipsoid("Cranium", (0.098, 0.118, 0.118), (0.0, -0.022, 1.665),
+            (0.0, -0.006, 1.40, 0.072, 0.068),
+            (0.0, -0.012, 1.47, 0.062, 0.062),
+            (0.0, -0.018, 1.53, 0.062, 0.062),
+        ], mat=m_skin, rgb=w_mid, segs=12),
+        # Organic cranium seated naturally on neck
+        create_ellipsoid("Cranium", (0.094, 0.112, 0.114), (0.0, -0.020, 1.625),
                          segs=14, rings=10, mat=m_skin, rgb=w_hi),
         # Sculpted face / cheekbones
-        create_ellipsoid("Cheeks", (0.088, 0.082, 0.062), (0.0, -0.068, 1.615),
+        create_ellipsoid("Cheeks", (0.084, 0.076, 0.058), (0.0, -0.064, 1.578),
                          segs=12, rings=8, mat=m_skin, rgb=w_hi),
-        # Prominent brow ridge
-        create_box("BrowRidge", (0.145, 0.045, 0.028), (0.0, -0.122, 1.682),
-                   rot=(math.radians(8), 0, 0), bevel=0.010, mat=m_skin, rgb=w_mid, smooth=True),
+        # Smooth organic brow ridge (not boxy)
+        create_ellipsoid("BrowRidge", (0.074, 0.026, 0.018), (0.0, -0.112, 1.640),
+                         segs=10, rings=6, mat=m_skin, rgb=w_mid),
         # Nose bridge & tip
-        create_taper_cyl("Nose", 0.018, 0.009, 0.048, 6, (0.0, -0.140, 1.635),
+        create_taper_cyl("Nose", 0.015, 0.008, 0.044, 6, (0.0, -0.132, 1.596),
                          rot=(math.radians(-18), 0, 0), mat=m_skin, rgb=w_hi),
         # Sculpted lower jaw & chin
-        create_ellipsoid("Jaw", (0.066, 0.075, 0.056), (0.0, -0.062, 1.565),
+        create_ellipsoid("Jaw", (0.062, 0.070, 0.052), (0.0, -0.058, 1.530),
                          segs=10, rings=8, mat=m_skin, rgb=w_mid),
         # Recessed mouth cavity
-        create_box("MouthCavity", (0.062, 0.025, 0.022), (0.0, -0.126, 1.578),
-                   bevel=0.005, mat=m_stain, rgb=(0.45, 0.35, 0.35)),
-        # Ears
-        create_ellipsoid("EarL", (0.016, 0.024, 0.036), (-0.098, -0.025, 1.645),
+        create_ellipsoid("MouthCavity", (0.032, 0.014, 0.011), (0.0, -0.118, 1.542),
+                         segs=8, rings=6, mat=m_stain, rgb=(0.45, 0.35, 0.35)),
+        # Tucked organic ears
+        create_ellipsoid("EarL", (0.013, 0.020, 0.030), (-0.088, -0.022, 1.608),
                          segs=8, rings=6, mat=m_skin, rgb=w_mid),
-        create_ellipsoid("EarR", (0.016, 0.024, 0.036), (0.098, -0.025, 1.645),
+        create_ellipsoid("EarR", (0.013, 0.020, 0.030), (0.088, -0.022, 1.608),
                          segs=8, rings=6, mat=m_skin, rgb=w_mid),
         # Sunken eye sockets + restrained glowing eyes
-        create_ellipsoid("SocketL", (0.024, 0.016, 0.018), (-0.038, -0.125, 1.658),
+        create_ellipsoid("SocketL", (0.021, 0.014, 0.016), (-0.035, -0.118, 1.620),
                          segs=8, rings=6, mat=m_stain, rgb=(0.40, 0.40, 0.40)),
-        create_ellipsoid("SocketR", (0.024, 0.016, 0.018), (0.038, -0.125, 1.658),
+        create_ellipsoid("SocketR", (0.021, 0.014, 0.016), (0.035, -0.118, 1.620),
                          segs=8, rings=6, mat=m_stain, rgb=(0.40, 0.40, 0.40)),
-        create_ellipsoid("EyeL", (0.014, 0.010, 0.011), (-0.038, -0.136, 1.658),
+        create_ellipsoid("EyeL", (0.012, 0.009, 0.009), (-0.035, -0.128, 1.620),
                          segs=8, rings=6, mat=m_eye, rgb=(1.0, 0.3, 0.1)),
-        create_ellipsoid("EyeR", (0.014, 0.010, 0.011), (0.038, -0.136, 1.658),
+        create_ellipsoid("EyeR", (0.012, 0.009, 0.009), (0.035, -0.128, 1.620),
                          segs=8, rings=6, mat=m_eye, rgb=(1.0, 0.3, 0.1)),
     ]
     head = join_objects(head_parts, "Head", pivot_world=(0, 0, 1.44))
     head.parent = torso
     head.location = Vector((0, 0, 1.44)) - torso.location
 
-    # ARMS (natural relaxed slight forward elbow bend so animations never clip torso/head!)
+    # ARMS (seated seamlessly into torso shoulders — zero ball-joint gap!)
     def build_arm(name, side):
-        sx = side * 0.235
-        sh = (sx, -0.01, 1.35)
-        el = (side * 0.265, -0.075, 1.07)
-        wr = (side * 0.255, -0.225, 0.85)
+        sx = side * 0.200
+        sh = (sx, -0.012, 1.335)
+        el = (side * 0.236, -0.072, 1.065)
+        cuff = (side * 0.232, -0.202, 0.875)
+        wr = (side * 0.230, -0.228, 0.840)
         parts = [
-            # Rounded deltoid shoulder cap
-            create_ellipsoid(f"{name}_Shoulder", (0.068, 0.068, 0.072), sh,
-                             segs=10, rings=8, mat=m_upper, rgb=w_hi),
+            # Tapered deltoid sleeve cap overlapping smoothly into torso shoulder
+            create_ellipsoid(f"{name}_Shoulder", (0.068, 0.068, 0.072), (side * 0.194, -0.012, 1.335),
+                             segs=12, rings=8, mat=m_upper, rgb=w_hi),
             # Upper arm sleeve
-            create_limb_segment(f"{name}_Upper", sh, el, 0.056, 0.047, segs=10, mat=m_upper, rgb=w_hi),
-            # Elbow joint
-            create_ellipsoid(f"{name}_Elbow", (0.046, 0.046, 0.048), el,
+            create_limb_segment(f"{name}_Upper", sh, el, 0.056, 0.045, segs=10, mat=m_upper, rgb=w_hi),
+            # Elbow joint with subtle sleeve fold
+            create_ellipsoid(f"{name}_Elbow", (0.045, 0.045, 0.046), el,
                              segs=8, rings=6, mat=m_upper, rgb=w_mid),
-            # Forearm (sleeve down to cuff)
-            create_limb_segment(f"{name}_Forearm", el, wr, 0.046, 0.036, segs=10, mat=m_upper, rgb=w_mid),
-            # Exposed wrist & sculpted hand
-            create_ellipsoid(f"{name}_Palm", (0.028, 0.042, 0.048),
-                             (side * 0.250, -0.262, 0.805),
+            # Forearm sleeve down to turned cuff
+            create_limb_segment(f"{name}_Forearm", el, cuff, 0.044, 0.036, segs=10, mat=m_upper, rgb=w_mid),
+            # Rolled/hemmed sleeve cuff ring
+            create_taper_cyl(f"{name}_SleeveCuff", 0.039, 0.037, 0.032, 10, cuff,
+                             rot=(math.radians(34), 0, 0), mat=m_upper, rgb=w_low),
+            # Exposed wrist
+            create_limb_segment(f"{name}_Wrist", cuff, wr, 0.028, 0.025, segs=8, mat=m_skin, rgb=w_mid),
+            # Sculpted palm
+            create_ellipsoid(f"{name}_Palm", (0.024, 0.038, 0.044),
+                             (side * 0.226, -0.258, 0.800),
                              rot=(math.radians(32), 0, side * math.radians(-8)),
                              segs=8, rings=6, mat=m_skin, rgb=w_mid),
-            # Curled fingers cluster
-            create_box(f"{name}_Fingers", (0.024, 0.042, 0.048),
-                       (side * 0.244, -0.290, 0.768),
-                       rot=(math.radians(50), 0, side * math.radians(-10)),
-                       bevel=0.008, mat=m_skin, rgb=w_low, smooth=True),
+            # Articulated thumb
+            create_limb_segment(f"{name}_Thumb",
+                                (side * 0.212, -0.254, 0.808),
+                                (side * 0.198, -0.292, 0.778),
+                                0.011, 0.008, segs=6, mat=m_skin, rgb=w_mid),
+            # Curled finger cluster (two contoured digits groups for organic silhouette)
+            create_limb_segment(f"{name}_FingersInner",
+                                (side * 0.220, -0.274, 0.782),
+                                (side * 0.214, -0.308, 0.738),
+                                0.016, 0.011, segs=6, mat=m_skin, rgb=w_low),
+            create_limb_segment(f"{name}_FingersOuter",
+                                (side * 0.234, -0.270, 0.784),
+                                (side * 0.228, -0.300, 0.744),
+                                0.014, 0.010, segs=6, mat=m_skin, rgb=w_low),
         ]
         arm = join_objects(parts, name, pivot_world=sh)
         arm.parent = torso
@@ -436,24 +454,27 @@ def build_zombie():
     build_arm("LeftArm", -1)
     build_arm("RightArm", 1)
 
-    # LEGS (anatomical thighs, knees, calves, lace-up boots grounded cleanly at z = 0.000)
+    # LEGS (anatomical thighs, knee trouser fold, calves, lace-up work boots grounded cleanly at z = 0.000)
     def build_leg(name, side):
-        x = side * 0.105
+        x = side * 0.102
         hip = (x, 0.0, 0.84)
-        knee = (x, -0.015, 0.45)
-        ankle = (x, 0.008, 0.095)
+        knee = (x, -0.014, 0.45)
+        ankle = (x, 0.008, 0.105)
         parts = [
-            create_limb_segment(f"{name}_Thigh", hip, knee, 0.086, 0.064, segs=10, mat=m_lower, rgb=w_hi),
-            create_ellipsoid(f"{name}_Knee", (0.062, 0.064, 0.058), knee,
+            create_limb_segment(f"{name}_Thigh", hip, knee, 0.082, 0.060, segs=12, mat=m_lower, rgb=w_hi),
+            create_ellipsoid(f"{name}_Knee", (0.060, 0.062, 0.055), knee,
                              segs=8, rings=6, mat=m_lower, rgb=w_mid),
-            create_limb_segment(f"{name}_Shin", knee, ankle, 0.062, 0.046, segs=10, mat=m_lower, rgb=w_mid),
-            # Ankle boot shaft
-            create_taper_cyl(f"{name}_BootShaft", 0.050, 0.052, 0.11, 10, (x, 0.002, 0.095),
+            create_limb_segment(f"{name}_Shin", knee, ankle, 0.058, 0.044, segs=12, mat=m_lower, rgb=w_mid),
+            # Trouser hem cuff meeting boot top
+            create_taper_cyl(f"{name}_PantCuff", 0.052, 0.050, 0.036, 10, (x, 0.004, 0.135),
+                             mat=m_lower, rgb=w_low),
+            # Lace-up ankle boot shaft
+            create_taper_cyl(f"{name}_BootShaft", 0.048, 0.050, 0.11, 10, (x, 0.002, 0.088),
                              mat=m_leather, rgb=w_mid),
-            # Boot foot + toe cap (bottom at z = 0.000)
-            create_box(f"{name}_BootSole", (0.098, 0.225, 0.044), (x, -0.042, 0.022),
-                       bevel=0.010, mat=m_leather, rgb=w_low, smooth=False),
-            create_ellipsoid(f"{name}_BootToe", (0.048, 0.088, 0.036), (x, -0.068, 0.046),
+            # Boot heel & sole (bottom cleanly at z = 0.000)
+            create_box(f"{name}_BootSole", (0.094, 0.220, 0.036), (x, -0.040, 0.018),
+                       bevel=0.008, mat=m_leather, rgb=w_low, smooth=False),
+            create_ellipsoid(f"{name}_BootVamp", (0.046, 0.086, 0.034), (x, -0.065, 0.042),
                              segs=10, rings=6, mat=m_leather, rgb=w_mid),
         ]
         leg = join_objects(parts, name, pivot_world=hip)

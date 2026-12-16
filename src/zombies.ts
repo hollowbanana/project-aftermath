@@ -51,6 +51,7 @@ export interface HoundFlameParticle {
 export interface Zombie {
   id: number;
   type: ZombieType;
+  spawnSource?: 'round' | 'special_round' | 'quest' | 'dev';
   questTag?: string;
   movementType: ZombieMovementType;
   isCrawler: boolean;
@@ -103,6 +104,7 @@ export interface Zombie {
   nonMeleeDamageTaken: number;
   speed: number;
   window: WindowBarricade | null;
+  approachWaypointIdx?: number;
   walkPhase: number;
   attackCooldown: number;
   attackAnim: number;
@@ -136,11 +138,27 @@ export interface Zombie {
   isFrozen: boolean;
   chillAura: THREE.Mesh | null;
   freezeShell: THREE.Mesh | null;
+  freezeImmunityTimer?: number;
   // Visual department variant & animation smoothing state (zero gameplay impact)
   department?: StandardZombieDepartment;
+  coatSkirtL?: THREE.Object3D | null;
+  coatSkirtR?: THREE.Object3D | null;
   prevWorldX: number;
   prevWorldZ: number;
   strideBlend: number;
+  // Phase 6.2 per-enemy organic animation variation & secondary motion
+  animCadence?: number;
+  postureLean?: number;
+  headTiltBias?: number;
+  idlePhaseOffset?: number;
+  prevYaw?: number;
+  turnBank?: number;
+  hitReactTimer?: number;
+  hitReactPitch?: number;
+  hitReactRoll?: number;
+  deathStyle?: number;
+  deathBaseY?: number;
+  crawlerDropTimer?: number;
   // Per-instance disposable GPU resources (freed on death/clearAll)
   disposableResources: Array<THREE.BufferGeometry | THREE.Material>;
 }
@@ -163,6 +181,7 @@ export class ZombieManager {
   public onArmoredSlam?: (x: number, z: number, radius: number) => void;
   public onArmorBroken?: (x: number, y: number, z: number) => void;
   public onArmorDamaged?: (x: number, y: number, z: number) => void;
+  public onEnemyDefeated?: (z: Zombie) => void;
   private nextId = 1;
   private scene: THREE.Scene;
   private template: THREE.Group | null;
@@ -382,8 +401,12 @@ export class ZombieManager {
     const { model, department } = this.createZombieModel(id, initialMoveType);
 
     root.add(model);
-    root.position.set(win.spawnX, 0, win.spawnZ);
-    const yaw = Math.atan2(win.inwardX, win.inwardZ);
+    const spawnY = win.spawnY ?? 0;
+    root.position.set(win.spawnX, spawnY, win.spawnZ);
+    const firstWp = win.approachWaypoints && win.approachWaypoints.length > 0 ? win.approachWaypoints[0] : null;
+    const initDx = firstWp ? firstWp.x - win.spawnX : win.inwardX;
+    const initDz = firstWp ? firstWp.z - win.spawnZ : win.inwardZ;
+    const yaw = Math.hypot(initDx, initDz) > 0.05 ? Math.atan2(initDx, initDz) : Math.atan2(win.inwardX, win.inwardZ);
     root.rotation.y = yaw;
     this.scene.add(root);
 
@@ -514,9 +537,23 @@ export class ZombieManager {
       slamWindupTimer: 0,
       flankFlipTimer: 0,
       department,
+      coatSkirtL: model.getObjectByName('CoatSkirtL') || null,
+      coatSkirtR: model.getObjectByName('CoatSkirtR') || null,
       prevWorldX: win.spawnX,
       prevWorldZ: win.spawnZ,
       strideBlend: 0,
+      animCadence: 0.90 + ((id * 19) % 11) * 0.022,
+      postureLean: -0.04 + ((id * 13) % 7) * 0.02,
+      headTiltBias: -0.10 + ((id * 29) % 11) * 0.02,
+      idlePhaseOffset: (id * 1.61803) % (Math.PI * 2),
+      prevYaw: yaw,
+      turnBank: 0,
+      hitReactTimer: 0,
+      hitReactPitch: 0,
+      hitReactRoll: 0,
+      deathStyle: id % 3,
+      deathBaseY: 0,
+      crawlerDropTimer: 0,
       disposableResources,
     };
 
@@ -1148,12 +1185,14 @@ export class ZombieManager {
     }
 
     z.torsoBaseY = 0.24;
+    z.crawlerDropTimer = 0.34;
     if (z.torso) {
-      z.torso.position.y = z.torsoBaseY;
-      z.torso.rotation.x = 1.24;
+      // Begin drop from mid-torso height so the fall into crawler posture feels grounded rather than snapping
+      z.torso.position.y = Math.max(z.torsoBaseY, Math.min(0.68, z.torso.position.y));
+      z.torso.rotation.x = 0.65;
     }
     if (z.head) {
-      z.head.rotation.x = -0.82;
+      z.head.rotation.x = -0.45;
     }
     z.root.updateMatrixWorld(true);
     return true;
@@ -1334,10 +1373,15 @@ export class ZombieManager {
   public applyChill(zombieId: number, duration: number, slowFactor: number, freezeSolid = false): boolean {
     const z = this.zombies.find((item) => item.id === zombieId);
     if (!z || z.aiState === 'DEAD') return false;
-    z.chillTimer = Math.max(z.chillTimer, duration);
-    const maxSlow = freezeSolid ? 0.96 : 0.78;
+    // Prevent permanent immobilization: while freeze immunity is active, slow still applies but solid freeze is deferred
+    const canFreeze = (z.freezeImmunityTimer ?? 0) <= 0;
+    const effectiveFreeze = freezeSolid && canFreeze;
+    // Ember Hounds thaw 50% faster (both shorter applied chill and faster decay in update)
+    const effectiveDuration = z.type === 'ember_hound' ? duration / 1.5 : duration;
+    z.chillTimer = Math.max(z.chillTimer, effectiveDuration);
+    const maxSlow = effectiveFreeze ? 0.96 : 0.76;
     z.chillStrength = Math.max(z.chillStrength, Math.min(maxSlow, slowFactor));
-    if (freezeSolid || z.chillStrength >= 0.88) {
+    if (effectiveFreeze || (canFreeze && z.chillStrength >= 0.88)) {
       z.isFrozen = true;
       if (!z.freezeShell) {
         const shell = new THREE.Mesh(this.freezeShellGeo, this.freezeShellMat);
@@ -1365,6 +1409,19 @@ export class ZombieManager {
     return true;
   }
 
+  /**
+   * Consumes solid freeze state after a Borealis follow-up shatter hit so targets cannot be infinitely shattered.
+   */
+  public consumeFreezeShatter(zombieId: number, immunityDuration = 1.25): void {
+    const z = this.zombies.find((item) => item.id === zombieId);
+    if (!z) return;
+    z.isFrozen = false;
+    z.chillTimer = Math.min(z.chillTimer, 0.9);
+    z.chillStrength = Math.min(z.chillStrength, 0.45);
+    z.freezeImmunityTimer = Math.max(z.freezeImmunityTimer ?? 0, immunityDuration);
+    if (z.freezeShell) z.freezeShell.visible = false;
+  }
+
   public pullZombiesToward(
     cx: number,
     cz: number,
@@ -1372,10 +1429,16 @@ export class ZombieManager {
     pullSpeed: number,
     dt: number,
     colliders: AABB[],
-    openDoors: Set<string>
-  ): number {
+    openDoors: Set<string>,
+    options?: {
+      armoredResistsPull?: boolean;
+      interruptAgileLunge?: boolean;
+    }
+  ): { pulledCount: number; interruptedLunges: number; armoredResisted: number } {
     const radiusSq = radius * radius;
     let pulledCount = 0;
+    let interruptedLunges = 0;
+    let armoredResisted = 0;
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
       if (z.aiState === 'DEAD' || z.entryPhase !== 'in_map') continue;
@@ -1383,10 +1446,30 @@ export class ZombieManager {
       const dz = cz - z.root.position.z;
       const dSq = dx * dx + dz * dz;
       if (dSq > radiusSq) continue;
+
+      // Armored Containment Units resist XR-9 Singularity gravity pull displacement
+      if (options?.armoredResistsPull && z.type === 'armored_unit') {
+        armoredResisted++;
+        z.staggerTimer = Math.max(z.staggerTimer, 0.12);
+        continue;
+      }
+
+      // Interrupt Agile Test Subject (and Hound) lunges during Singularity compression
+      if (options?.interruptAgileLunge && (z.type === 'agile_subject' || z.type === 'ember_hound')) {
+        if (z.lungeTimer > 0 || z.lungeWindupTimer > 0) {
+          z.lungeTimer = 0;
+          z.lungeWindupTimer = 0;
+          z.lungeHitApplied = true;
+          z.staggerTimer = Math.max(z.staggerTimer, 0.36);
+          interruptedLunges++;
+        }
+      }
+
       pulledCount++;
       const dist = Math.sqrt(dSq);
       if (dist > 0.35) {
-        const pullMult = 1.0 - (dist / radius) * 0.45;
+        const typePullScale = z.type === 'agile_subject' ? 0.85 : z.type === 'ember_hound' ? 0.80 : 1.0;
+        const pullMult = (1.0 - (dist / radius) * 0.45) * typePullScale;
         const step = Math.min(dist - 0.30, pullSpeed * pullMult * dt);
         const nx = z.root.position.x + (dx / dist) * step;
         const nz = z.root.position.z + (dz / dist) * step;
@@ -1403,7 +1486,7 @@ export class ZombieManager {
       z.staggerTimer = Math.max(z.staggerTimer, 0.16);
       z.yaw += dt * 3.8;
     }
-    return pulledCount;
+    return { pulledCount, interruptedLunges, armoredResisted };
   }
 
   public applyDamage(
@@ -1412,7 +1495,8 @@ export class ZombieManager {
     isHead: boolean,
     staggerOverride?: number,
     instaKill = false,
-    isWeakPoint = false
+    isWeakPoint = false,
+    armorOptions?: { armorBonusMult?: number; armorBypassRatio?: number }
   ): {
     hit: boolean;
     killed: boolean;
@@ -1422,6 +1506,7 @@ export class ZombieManager {
     armorBrokenNow: boolean;
     appliedDamage: number;
     wasChilled: boolean;
+    wasFrozen: boolean;
     pos: THREE.Vector3;
     canDrop: boolean;
     dropPos: THREE.Vector3;
@@ -1438,6 +1523,7 @@ export class ZombieManager {
         armorBrokenNow: false,
         appliedDamage: 0,
         wasChilled: false,
+        wasFrozen: false,
         pos: new THREE.Vector3(),
         canDrop: false,
         dropPos: new THREE.Vector3(),
@@ -1445,6 +1531,7 @@ export class ZombieManager {
       };
     }
     const wasChilled = z.chillTimer > 0;
+    const wasFrozen = z.isFrozen;
     const instaEligible = z.type === 'standard' || z.type === 'ember_hound' || z.type === 'agile_subject';
     const hitWeakPoint = isHead || isWeakPoint;
 
@@ -1454,11 +1541,13 @@ export class ZombieManager {
 
     if (z.type === 'armored_unit') {
       const baseDmg = instaKill ? Math.round(damage * 2.5) : damage;
+      const armorBonusMult = armorOptions?.armorBonusMult ?? 1.0;
+      const armorBypassRatio = Math.max(0, Math.min(1, armorOptions?.armorBypassRatio ?? 0));
       if (hitWeakPoint) {
         // Exposed visor / glowing chest core bypasses armor mitigation for full/bonus damage
         appliedDamage = !isHead && isWeakPoint ? Math.round(baseDmg * 1.35) : baseDmg;
         if (z.armor > 0) {
-          z.armor = Math.max(0, z.armor - Math.round(baseDmg * 0.25));
+          z.armor = Math.max(0, z.armor - Math.round(baseDmg * 0.25 * armorBonusMult));
           if (z.armor <= 0 && !z.armorBroken) {
             armorBrokenNow = this.breakArmor(z);
           } else {
@@ -1466,10 +1555,11 @@ export class ZombieManager {
           }
         }
       } else if (z.armor > 0) {
-        // Intact containment armor meaningfully reduces body damage and absorbs impact with metallic feedback
+        // Intact containment armor reduces body damage; anti-armor/high-penetration weapons shred or bypass more
         armorHit = true;
-        const armorDmg = Math.max(1, Math.round(baseDmg * 0.90));
-        appliedDamage = Math.max(1, Math.round(baseDmg * 0.38));
+        const armorDmg = Math.max(1, Math.round(baseDmg * 0.90 * armorBonusMult));
+        const bodyMult = 0.38 + (1.0 - 0.38) * armorBypassRatio;
+        appliedDamage = Math.max(1, Math.round(baseDmg * bodyMult));
         z.armor = Math.max(0, z.armor - armorDmg);
         z.armorFlashTimer = 0.16;
         if (z.armor <= 0 && !z.armorBroken) {
@@ -1500,10 +1590,16 @@ export class ZombieManager {
         ? 0.72
         : 1.0;
     z.staggerTimer = Math.max(z.staggerTimer, staggerDur * staggerScale);
+    // Directional hit reaction based on hit zone (head snaps back; body twists torso; armored is damped)
+    const reactDamp = z.type === 'armored_unit' ? (armorHit ? 0.25 : 0.55) : 1.0;
+    z.hitReactTimer = Math.max(z.hitReactTimer ?? 0, (hitWeakPoint ? 0.28 : 0.20) * reactDamp);
+    z.hitReactPitch = (hitWeakPoint ? -0.34 : -0.18) * reactDamp;
+    z.hitReactRoll = (((z.id + Math.round(z.nonMeleeDamageTaken)) % 2 === 0 ? 1 : -1) * (hitWeakPoint ? 0.14 : 0.22)) * reactDamp;
 
     if (z.hp <= 0) {
       z.hp = 0;
       z.aiState = 'DEAD';
+      z.deathBaseY = z.root.position.y;
       z.deathTimer = z.type === 'ember_hound' ? 0.95 : z.type === 'armored_unit' ? 1.45 : 1.15;
       z.isFrozen = false;
       if (z.chillAura) z.chillAura.visible = false;
@@ -1517,6 +1613,7 @@ export class ZombieManager {
       } else {
         this.sound.playZombieDeath();
       }
+      this.onEnemyDefeated?.(z);
       const dropInfo = this.getReachableDropPos(z);
       return {
         hit: true,
@@ -1527,6 +1624,7 @@ export class ZombieManager {
         armorBrokenNow,
         appliedDamage,
         wasChilled,
+        wasFrozen,
         pos: z.root.position.clone(),
         canDrop: dropInfo.canDrop,
         dropPos: dropInfo.pos,
@@ -1542,6 +1640,7 @@ export class ZombieManager {
       armorBrokenNow,
       appliedDamage,
       wasChilled,
+      wasFrozen,
       pos: z.root.position.clone(),
       canDrop: false,
       dropPos: z.root.position.clone(),
@@ -1614,6 +1713,7 @@ export class ZombieManager {
         } else {
           this.sound.playZombieDeath();
         }
+        this.onEnemyDefeated?.(z);
         const dropInfo = this.getReachableDropPos(z);
         results.push({
           zombieId: z.id,
@@ -1781,6 +1881,7 @@ export class ZombieManager {
       } else {
         this.sound.playZombieDeath();
       }
+      this.onEnemyDefeated?.(z);
       const dropInfo = this.getReachableDropPos(z);
       return {
         hit: true,
@@ -1822,6 +1923,7 @@ export class ZombieManager {
       z.hp = 0;
       z.aiState = 'DEAD';
       z.deathTimer = 0.95;
+      this.onEnemyDefeated?.(z);
       eliminated.push({ id: z.id, pos: z.root.position.clone(), enemyType: z.type });
     }
     return eliminated;
@@ -2047,22 +2149,39 @@ export class ZombieManager {
           if (z.leftArm) z.leftArm.rotation.z = THREE.MathUtils.lerp(z.leftArm.rotation.z, 0.55, 0.15);
           if (z.rightArm) z.rightArm.rotation.z = THREE.MathUtils.lerp(z.rightArm.rotation.z, -0.55, 0.15);
         } else {
-          // Articulated fall: slight slump then backward/sideways collapse with limb splay
+          // Grounded articulated fall with 3 controlled variations (backward crumple, sideways collapse, forward slump)
+          const baseY = z.deathBaseY ?? 0;
+          const style = z.deathStyle ?? (z.id % 3);
           const slump = Math.min(1, p * 2.2);
-          z.root.rotation.x = -ease * (Math.PI * 0.47);
-          z.root.rotation.z = ease * 0.14 * z.flankSign;
-          z.root.position.y = -ease * (z.type === 'armored_unit' ? 0.14 : 0.08);
-          if (z.head) z.head.rotation.x = THREE.MathUtils.lerp(z.head.rotation.x, -0.35 * slump, 0.18);
+          // Smooth gravity acceleration curve (starts slow losing balance, lands firmly without bouncing)
+          const fallEase = Math.min(1, p < 0.65 ? (p / 0.65) * (p / 0.65) : 1 - Math.pow(1 - (p - 0.65) / 0.35, 2) * 0.04);
+          if (style === 1) {
+            // Sideways collapse onto hip/shoulder
+            z.root.rotation.x = -fallEase * 0.34;
+            z.root.rotation.z = fallEase * (Math.PI * 0.46) * z.flankSign;
+            z.root.position.y = Math.max(baseY + 0.02, baseY + 0.10 * (1 - fallEase));
+          } else if (style === 2 && z.type !== 'armored_unit') {
+            // Forward knee-buckle slump onto chest
+            z.root.rotation.x = fallEase * (Math.PI * 0.47);
+            z.root.rotation.z = fallEase * 0.12 * z.flankSign;
+            z.root.position.y = Math.max(baseY + 0.02, baseY + 0.08 * (1 - fallEase));
+          } else {
+            // Backward crumple with natural hip-drop
+            z.root.rotation.x = -fallEase * (Math.PI * 0.47);
+            z.root.rotation.z = fallEase * 0.16 * z.flankSign;
+            z.root.position.y = Math.max(baseY + 0.02, baseY + 0.08 * (1 - fallEase));
+          }
+          if (z.head) z.head.rotation.x = THREE.MathUtils.lerp(z.head.rotation.x, (style === 2 ? 0.32 : -0.35) * slump, 0.18);
           if (z.leftArm) {
-            z.leftArm.rotation.x = THREE.MathUtils.lerp(z.leftArm.rotation.x, -0.35, 0.16);
-            z.leftArm.rotation.z = THREE.MathUtils.lerp(z.leftArm.rotation.z, 0.42, 0.16);
+            z.leftArm.rotation.x = THREE.MathUtils.lerp(z.leftArm.rotation.x, style === 2 ? -0.95 : -0.32, 0.16);
+            z.leftArm.rotation.z = THREE.MathUtils.lerp(z.leftArm.rotation.z, 0.44, 0.16);
           }
           if (z.rightArm) {
-            z.rightArm.rotation.x = THREE.MathUtils.lerp(z.rightArm.rotation.x, -0.20, 0.16);
-            z.rightArm.rotation.z = THREE.MathUtils.lerp(z.rightArm.rotation.z, -0.46, 0.16);
+            z.rightArm.rotation.x = THREE.MathUtils.lerp(z.rightArm.rotation.x, style === 2 ? -0.82 : -0.18, 0.16);
+            z.rightArm.rotation.z = THREE.MathUtils.lerp(z.rightArm.rotation.z, -0.48, 0.16);
           }
-          if (z.leftLeg) z.leftLeg.rotation.x = THREE.MathUtils.lerp(z.leftLeg.rotation.x, 0.22 * slump, 0.16);
-          if (z.rightLeg) z.rightLeg.rotation.x = THREE.MathUtils.lerp(z.rightLeg.rotation.x, -0.14 * slump, 0.16);
+          if (z.leftLeg) z.leftLeg.rotation.x = THREE.MathUtils.lerp(z.leftLeg.rotation.x, 0.24 * slump, 0.16);
+          if (z.rightLeg) z.rightLeg.rotation.x = THREE.MathUtils.lerp(z.rightLeg.rotation.x, -0.16 * slump, 0.16);
         }
         if (z.deathTimer <= 0) {
           this.disposeZombie(z);
@@ -2073,14 +2192,22 @@ export class ZombieManager {
 
       if (z.staggerTimer > 0) z.staggerTimer = Math.max(0, z.staggerTimer - dt);
       if (z.meleeFlinchTimer > 0) z.meleeFlinchTimer = Math.max(0, z.meleeFlinchTimer - dt);
+      if ((z.hitReactTimer ?? 0) > 0) z.hitReactTimer = Math.max(0, (z.hitReactTimer ?? 0) - dt);
+      if ((z.crawlerDropTimer ?? 0) > 0) z.crawlerDropTimer = Math.max(0, (z.crawlerDropTimer ?? 0) - dt);
+      if ((z.freezeImmunityTimer ?? 0) > 0) {
+        z.freezeImmunityTimer = Math.max(0, (z.freezeImmunityTimer ?? 0) - dt);
+      }
       if (z.chillTimer > 0) {
-        z.chillTimer = Math.max(0, z.chillTimer - dt);
+        // Ember Hounds thaw 50% faster than standard targets
+        const thawRate = z.type === 'ember_hound' ? 1.5 : 1.0;
+        z.chillTimer = Math.max(0, z.chillTimer - dt * thawRate);
         if (z.chillAura) {
           z.chillAura.rotation.y += dt * (z.isFrozen ? 0.6 : 2.4);
         }
         if (z.chillTimer <= 0) {
           if (z.isFrozen) {
             this.sound.playCryoThaw();
+            z.freezeImmunityTimer = Math.max(z.freezeImmunityTimer ?? 0, 1.25);
           }
           z.isFrozen = false;
           z.chillStrength = 0;
@@ -2127,7 +2254,7 @@ export class ZombieManager {
 
       if (z.entryPhase !== 'in_map' && z.window) {
         z.entryStuckTimer += dt;
-        // Safeguard: if a crawler or zombie is delayed > 11s in window entry, complete entry cleanly inside room
+        // Safeguard 1: if a zombie/crawler is delayed > 11s in window entry with open planks, complete entry cleanly inside room
         if (z.entryStuckTimer > 11.0 && z.window.planks <= 0) {
           const win = z.window;
           const endX = win.x + win.inwardX * 1.15;
@@ -2144,16 +2271,11 @@ export class ZombieManager {
           activeInMap.push(z);
           continue;
         }
-      }
-
-      if (z.entryPhase === 'approaching_window' && z.window) {
-        const win = z.window;
-        const tx = win.x - win.inwardX * 0.78;
-        const tz = win.z - win.inwardZ * 0.78;
-        const dx = tx - z.root.position.x;
-        const dz = tz - z.root.position.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist < 0.25) {
+        // Safeguard 2: if a crawler or zombie stalls > 12s while approaching the window, advance cleanly to barricade
+        if (z.entryPhase === 'approaching_window' && z.entryStuckTimer > 12.0) {
+          const win = z.window;
+          z.root.position.set(win.x - win.inwardX * 0.78, 0, win.z - win.inwardZ * 0.78);
+          z.entryStuckTimer = 0;
           if (win.planks > 0) {
             z.entryPhase = 'breaking_barricade';
             z.breakTimer = 0.85;
@@ -2161,12 +2283,54 @@ export class ZombieManager {
             z.entryPhase = 'climbing_in';
             z.climbProgress = 0;
           }
+        }
+      }
+
+      if (z.entryPhase === 'approaching_window' && z.window) {
+        const win = z.window;
+        const waypoints =
+          win.approachWaypoints && win.approachWaypoints.length > 0
+            ? win.approachWaypoints
+            : [{ x: win.x - win.inwardX * 0.78, y: 0, z: win.z - win.inwardZ * 0.78 }];
+        const wpIdx = Math.min(z.approachWaypointIdx ?? 0, waypoints.length - 1);
+        const wp = waypoints[wpIdx];
+        const dx = wp.x - z.root.position.x;
+        const dy = wp.y - z.root.position.y;
+        const dz = wp.z - z.root.position.z;
+        const dist3d = Math.hypot(dx, dy, dz);
+        const isLastWp = wpIdx >= waypoints.length - 1;
+        const reachThreshold = isLastWp ? 0.25 : 0.22;
+
+        if (dist3d < reachThreshold) {
+          if (!isLastWp) {
+            z.root.position.y = wp.y;
+            z.approachWaypointIdx = wpIdx + 1;
+          } else {
+            z.root.position.y = 0;
+            if (win.planks > 0) {
+              z.entryPhase = 'breaking_barricade';
+              z.breakTimer = 0.85;
+            } else if (!this.isWindowBusyClimbing(win.id, z.id)) {
+              z.entryPhase = 'climbing_in';
+              z.climbProgress = 0;
+            }
+          }
         } else {
-          const step = Math.min(dist, z.speed * 0.88 * speedMult * dt);
-          z.root.position.x += (dx / dist) * step;
-          z.root.position.z += (dz / dist) * step;
-          z.yaw = Math.atan2(dx, dz);
-          z.walkPhase += dt * z.speed * 2.8;
+          const isClimbingUp = dy > 0.08 || z.root.position.y < -0.04;
+          const moveScale = isClimbingUp ? 0.68 : 0.88;
+          const step = Math.min(dist3d, Math.max(0.85, z.speed) * moveScale * speedMult * dt);
+          z.root.position.x += (dx / dist3d) * step;
+          z.root.position.y += (dy / dist3d) * step;
+          z.root.position.z += (dz / dist3d) * step;
+          const horizDist = Math.hypot(dx, dz);
+          if (horizDist > 0.04) {
+            const targetYaw = Math.atan2(dx, dz);
+            let diff = targetYaw - z.yaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            z.yaw += diff * Math.min(1, dt * 8.5);
+          }
+          z.walkPhase += dt * Math.max(1.2, z.speed) * (isClimbingUp ? 3.2 : 2.8);
         }
       } else if (z.entryPhase === 'breaking_barricade' && z.window) {
         const win = z.window;
@@ -2626,6 +2790,14 @@ export class ZombieManager {
       let dirX = 0;
       let dirZ = 0;
       // Follow A* recovery path if active (navigates cleanly around furniture, doorways, stairs)
+      // Immediately reacquire live flow field if the target moved far from the recovery path's destination
+      if (z.recoveryPath.length > 0) {
+        const lastWp = z.recoveryPath[z.recoveryPath.length - 1];
+        if (Math.hypot(targetX - lastWp[0], targetZ - lastWp[1]) > 5.5) {
+          z.recoveryPath = [];
+          z.recoveryWaypointIdx = 0;
+        }
+      }
       if (z.recoveryPath.length > 0 && z.recoveryWaypointIdx < z.recoveryPath.length) {
         let wp = z.recoveryPath[z.recoveryWaypointIdx];
         let wx = wp[0] - z.root.position.x;
@@ -2919,8 +3091,16 @@ export class ZombieManager {
       const targetStrideBlend =
         z.isFrozen
           ? 0
-          : Math.min(1, actualSpeed / Math.max(0.55, z.speed * 0.55));
+          : Math.min(1, actualSpeed / Math.max(0.48, z.speed * 0.52));
       z.strideBlend = lerp(z.strideBlend, targetStrideBlend, smoothRate);
+
+      // Compute smooth turn banking from yaw delta (gives grounded momentum when cornering)
+      let yawDelta = z.yaw - (z.prevYaw ?? z.yaw);
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      z.prevYaw = z.yaw;
+      const targetBank = THREE.MathUtils.clamp((dt > 1e-4 ? yawDelta / dt : 0) * 0.045, -0.14, 0.14);
+      z.turnBank = lerp(z.turnBank ?? 0, targetBank, smoothRate);
 
       // Distance-based LOD throttling for decorative limb animations only (movement, hitboxes, AI stay 100% full-rate)
       const dxP = z.root.position.x - playerX;
@@ -2934,10 +3114,30 @@ export class ZombieManager {
         continue;
       }
 
+      const cadence = z.animCadence ?? (0.94 + (z.id % 5) * 0.03);
+      const postureBias = z.postureLean ?? 0;
+      const headBias = z.headTiltBias ?? (z.flankSign * 0.05);
+      const idlePhase = nowSec * (1.85 * cadence) + (z.idlePhaseOffset ?? (z.id * 1.618));
       const sb = z.strideBlend;
-      const stride = Math.sin(z.walkPhase) * sb;
+      const idleWeight = 1 - sb;
+      const phase = z.walkPhase * cadence;
+      const stride = Math.sin(phase) * sb;
+      const strideCos = Math.cos(phase) * sb;
       const flinch = z.meleeFlinchTimer > 0 ? Math.sin((z.meleeFlinchTimer / 0.38) * Math.PI) : 0;
-      const staggerTilt = (z.staggerTimer > 0 ? -0.28 * Math.min(1, z.staggerTimer / 0.24) : 0) - flinch * 0.34;
+      const hitReactWave = (z.hitReactTimer ?? 0) > 0 ? Math.sin(Math.min(1, (z.hitReactTimer ?? 0) / 0.24) * Math.PI) : 0;
+      const hitPitch = (z.hitReactPitch ?? 0) * hitReactWave;
+      const hitRoll = (z.hitReactRoll ?? 0) * hitReactWave;
+      const staggerTilt = (z.staggerTimer > 0 ? -0.24 * Math.min(1, z.staggerTimer / 0.24) : 0) - flinch * 0.32 + hitPitch;
+      const bank = z.turnBank ?? 0;
+
+      // Two-phase reaching/lunging attack curve (brief wind-up pull back -> snapping reach -> follow-through)
+      const atkP = 1 - z.attackAnim; // 0 at start, 1 at end
+      const attackReach =
+        z.attackAnim <= 0
+          ? 0
+          : atkP < 0.24
+            ? -Math.sin((atkP / 0.24) * Math.PI * 0.5) * 0.26
+            : Math.sin(((atkP - 0.24) / 0.76) * Math.PI) * 1.18;
 
       if (z.type === 'ember_hound') {
         const isLunging = z.lungeTimer > 0;
@@ -2962,7 +3162,7 @@ export class ZombieManager {
             : Math.cos(z.walkPhase) * 0.12 * sb + staggerTilt * 0.45;
           z.torso.rotation.x = lerp(z.torso.rotation.x, tRx, smoothRate);
           z.torso.rotation.y = lerp(z.torso.rotation.y, flinch * 0.28 * z.meleeFlinchSide, fastRate);
-          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.05 + flinch * 0.12 * z.meleeFlinchSide, smoothRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.05 + bank * 0.7 + flinch * 0.12 * z.meleeFlinchSide, smoothRate);
         }
         if (z.head) {
           const hRx = isLunging ? -0.16 + lungeArc * 0.24 : -0.06 + staggerTilt * 0.35;
@@ -2994,19 +3194,21 @@ export class ZombieManager {
         const charging = z.chargeTimer > 0;
         const windingUp = z.slamWindupTimer > 0;
         const slamSwing = Math.sin(z.attackAnim * Math.PI);
-        z.root.position.y = baseFloorY + Math.abs(Math.sin(z.walkPhase)) * 0.028 * sb;
+        z.root.position.y = baseFloorY + Math.abs(Math.sin(phase)) * 0.024 * sb;
 
-        const legAmp = charging ? 0.56 : 0.34;
+        const legAmp = charging ? 0.54 : 0.34;
         if (z.leftLeg) z.leftLeg.rotation.x = lerp(z.leftLeg.rotation.x, stride * legAmp, smoothRate);
         if (z.rightLeg) z.rightLeg.rotation.x = lerp(z.rightLeg.rotation.x, -stride * legAmp, smoothRate);
         if (z.torso) {
-          z.torso.position.y = z.torsoBaseY;
+          z.torso.position.y = z.torsoBaseY + Math.sin(idlePhase * 0.8) * 0.012 * idleWeight;
           const tRx = (charging ? 0.22 : 0.08) + (windingUp ? -0.22 : slamSwing * 0.30) + staggerTilt * 0.25;
           z.torso.rotation.x = lerp(z.torso.rotation.x, tRx, smoothRate);
-          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.045, smoothRate);
+          z.torso.rotation.y = lerp(z.torso.rotation.y, -stride * 0.06 + hitRoll * 0.4, smoothRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.045 + bank * 0.5 + hitRoll * 0.3, smoothRate);
         }
         if (z.head) {
           z.head.rotation.x = lerp(z.head.rotation.x, (windingUp ? -0.18 : 0.04) + staggerTilt * 0.3, smoothRate);
+          z.head.rotation.y = lerp(z.head.rotation.y, Math.sin(idlePhase * 0.6) * 0.06 * idleWeight, smoothRate);
         }
         // Outward shoulder clearance prevents gauntlets/arms clipping into heavy pauldrons
         const armOut = windingUp ? 0.28 : 0.16;
@@ -3036,17 +3238,22 @@ export class ZombieManager {
           z.weakPointGlowMat.emissiveIntensity = z.armorFlashTimer > 0 ? basePulse + 1.6 : basePulse;
         }
       } else if (z.isCrawler) {
-        z.root.position.y = baseFloorY;
+        const isEmerging = z.entryPhase === 'approaching_window' && z.root.position.y < -0.04;
+        if (!isEmerging) {
+          z.root.position.y = baseFloorY;
+        }
+        const dropFrac = Math.max(0, Math.min(1, (z.crawlerDropTimer ?? 0) / 0.34));
         const crawlSwipe = Math.sin(z.attackAnim * Math.PI);
         if (z.torso) {
-          z.torso.position.y = lerp(z.torso.position.y, z.torsoBaseY + crawlSwipe * 0.12, smoothRate);
-          z.torso.rotation.x = lerp(z.torso.rotation.x, 1.24 - crawlSwipe * 0.38 + staggerTilt * 0.4, smoothRate);
-          z.torso.rotation.y = lerp(z.torso.rotation.y, stride * 0.15 + flinch * 0.32 * z.meleeFlinchSide, smoothRate);
+          const targetTorsoY = z.torsoBaseY + dropFrac * 0.36 + crawlSwipe * 0.11;
+          z.torso.position.y = lerp(z.torso.position.y, targetTorsoY, smoothRate);
+          z.torso.rotation.x = lerp(z.torso.rotation.x, 1.24 - dropFrac * 0.55 - crawlSwipe * 0.36 + staggerTilt * 0.38, smoothRate);
+          z.torso.rotation.y = lerp(z.torso.rotation.y, stride * 0.16 + flinch * 0.32 * z.meleeFlinchSide + hitRoll * 0.5, smoothRate);
           z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.10 + flinch * 0.14 * z.meleeFlinchSide, smoothRate);
         }
         if (z.head) {
-          z.head.rotation.x = lerp(z.head.rotation.x, -0.82 + crawlSwipe * 0.24 + staggerTilt * 0.45, smoothRate);
-          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.12 - flinch * 0.16 * z.meleeFlinchSide, smoothRate);
+          z.head.rotation.x = lerp(z.head.rotation.x, -0.82 + dropFrac * 0.35 + crawlSwipe * 0.24 + staggerTilt * 0.42, smoothRate);
+          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.12 + headBias * 0.6 - flinch * 0.16 * z.meleeFlinchSide, smoothRate);
         }
         if (z.leftArm) {
           z.leftArm.rotation.x = lerp(z.leftArm.rotation.x, -1.25 + stride * 0.62 - crawlSwipe * 0.80 - flinch * 0.35, fastRate);
@@ -3058,74 +3265,105 @@ export class ZombieManager {
         }
       } else if (z.movementType === 'sprinter' || z.type === 'agile_subject') {
         const isBreaking = z.entryPhase === 'breaking_barricade';
+        const isEmerging = z.entryPhase === 'approaching_window' && z.root.position.y < -0.04;
         const isAgile = z.type === 'agile_subject';
         const isWindingLunge = isAgile && z.lungeWindupTimer > 0;
-        const strideAmp = isBreaking || isWindingLunge ? 0.08 : isAgile ? 0.92 : 0.76;
+        const strideAmp = isBreaking || isWindingLunge ? 0.06 : isEmerging ? 0.58 : isAgile ? 0.88 : 0.72;
         const isLunging = isAgile && z.lungeTimer > 0;
         const lungeArc = isLunging ? Math.sin((1 - z.lungeTimer / Math.max(0.01, z.lungeDuration)) * Math.PI) * 0.30 : 0;
         const crouchDip = isWindingLunge ? -0.14 : 0;
-        const runBounce = isBreaking || z.entryPhase === 'climbing_in' || isWindingLunge ? 0 : Math.abs(Math.cos(z.walkPhase)) * 0.052 * sb;
-        if (z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') {
+        const runBounce = isBreaking || z.entryPhase === 'climbing_in' || isWindingLunge || isEmerging ? 0 : Math.abs(Math.cos(phase)) * 0.044 * sb;
+        if ((z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') && !isEmerging) {
           z.root.position.y = Math.max(baseFloorY + crouchDip, baseFloorY + runBounce + lungeArc + crouchDip);
         }
         if (z.leftLeg) z.leftLeg.rotation.x = lerp(z.leftLeg.rotation.x, stride * strideAmp, fastRate);
         if (z.rightLeg) z.rightLeg.rotation.x = lerp(z.rightLeg.rotation.x, -stride * strideAmp, fastRate);
 
-        const swipe = Math.sin(z.attackAnim * Math.PI) * 1.25;
+        const swipe = attackReach * 1.08;
+        const idleSway = Math.sin(idlePhase) * 0.04 * idleWeight;
         if (z.torso) {
-          z.torso.position.y = z.torsoBaseY;
-          const tRx = (isWindingLunge ? 0.72 : isAgile ? 0.44 : 0.28) + staggerTilt;
+          z.torso.position.y = z.torsoBaseY + Math.sin(idlePhase * 1.4) * 0.014 * idleWeight;
+          const speedLean = sb * (isAgile ? 0.32 : 0.22);
+          const climbLean = isEmerging ? 0.28 : 0;
+          const tRx = (isWindingLunge ? 0.72 : (isAgile ? 0.16 : 0.08) + speedLean + climbLean + postureBias) + attackReach * 0.14 + staggerTilt;
           z.torso.rotation.x = lerp(z.torso.rotation.x, tRx, smoothRate);
-          z.torso.rotation.y = lerp(z.torso.rotation.y, stride * 0.13 + flinch * 0.38 * z.meleeFlinchSide, smoothRate);
-          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.08 + flinch * 0.14 * z.meleeFlinchSide, smoothRate);
+          // Natural counter-rotation of upper torso against leg stride
+          z.torso.rotation.y = lerp(z.torso.rotation.y, -stride * 0.14 + flinch * 0.38 * z.meleeFlinchSide + hitRoll * 0.7, smoothRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.06 + bank + idleSway + flinch * 0.14 * z.meleeFlinchSide + hitRoll * 0.5, smoothRate);
         }
         if (z.head) {
-          const hRx = (isWindingLunge ? -0.44 : isAgile ? -0.28 : -0.20) + staggerTilt * 0.75 - flinch * 0.22;
+          const hRx = (isWindingLunge ? -0.44 : isEmerging ? -0.34 : isAgile ? -0.26 : -0.18) + staggerTilt * 0.75 - flinch * 0.22 + hitPitch * 0.6;
           z.head.rotation.x = lerp(z.head.rotation.x, hRx, smoothRate);
-          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.11 - flinch * 0.20 * z.meleeFlinchSide, smoothRate);
+          z.head.rotation.y = lerp(z.head.rotation.y, Math.sin(idlePhase * 0.7) * 0.10 * idleWeight + stride * 0.06, smoothRate);
+          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.09 + headBias - flinch * 0.20 * z.meleeFlinchSide, smoothRate);
         }
-        // Natural forward reaching/sprinting arms matching relaxed-elbow GLB without clipping torso
-        const baseArmX = isWindingLunge ? -1.06 : isAgile ? -0.92 : -0.88;
-        const baseOutZ = isWindingLunge ? 0.22 : isAgile ? 0.12 : 0.09;
+        // Natural forward reaching/sprinting arms (overhead climbing reach when emerging from utility pit)
+        const baseArmX = isWindingLunge ? -1.06 : isEmerging ? -1.68 : isAgile ? -0.88 : -0.78 - sb * 0.14;
+        const baseOutZ = isWindingLunge ? 0.22 : isEmerging ? 0.16 : isAgile ? 0.12 : 0.09;
         if (z.leftArm) {
           z.leftArm.rotation.x = lerp(z.leftArm.rotation.x, baseArmX - stride * 0.46 - swipe - flinch * 0.48, fastRate);
           z.leftArm.rotation.z = lerp(z.leftArm.rotation.z, baseOutZ + flinch * 0.32, smoothRate);
         }
         if (z.rightArm) {
-          z.rightArm.rotation.x = lerp(z.rightArm.rotation.x, baseArmX + stride * 0.46 - swipe * 0.92 - flinch * 0.42, fastRate);
+          z.rightArm.rotation.x = lerp(z.rightArm.rotation.x, baseArmX + stride * 0.46 - swipe * 0.90 - flinch * 0.42, fastRate);
           z.rightArm.rotation.z = lerp(z.rightArm.rotation.z, -baseOutZ - flinch * 0.32, smoothRate);
+        }
+        // Secondary motion for Research lab coat tails
+        if (z.coatSkirtL) {
+          z.coatSkirtL.rotation.x = lerp(z.coatSkirtL.rotation.x, 0.14 * sb + Math.max(0, stride) * 0.26 + Math.abs(bank) * 0.4, smoothRate);
+          z.coatSkirtL.rotation.z = lerp(z.coatSkirtL.rotation.z, 0.05 + bank * 0.75, smoothRate);
+        }
+        if (z.coatSkirtR) {
+          z.coatSkirtR.rotation.x = lerp(z.coatSkirtR.rotation.x, 0.14 * sb + Math.max(0, -stride) * 0.26 + Math.abs(bank) * 0.4, smoothRate);
+          z.coatSkirtR.rotation.z = lerp(z.coatSkirtR.rotation.z, -0.04 + bank * 0.75, smoothRate);
         }
       } else {
         const isBreaking = z.entryPhase === 'breaking_barricade';
-        const strideAmp = isBreaking ? 0.06 : 0.44;
-        const walkBounce = isBreaking || z.entryPhase === 'climbing_in' ? 0 : Math.abs(Math.sin(z.walkPhase)) * 0.022 * sb;
-        if (z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') {
+        const isEmerging = z.entryPhase === 'approaching_window' && z.root.position.y < -0.04;
+        const strideAmp = isBreaking ? 0.05 : isEmerging ? 0.52 : 0.42;
+        const walkBounce = isBreaking || z.entryPhase === 'climbing_in' || isEmerging ? 0 : Math.abs(Math.sin(phase)) * 0.018 * sb;
+        if ((z.entryPhase === 'in_map' || z.entryPhase === 'approaching_window') && !isEmerging) {
           z.root.position.y = baseFloorY + walkBounce;
         }
         if (z.leftLeg) z.leftLeg.rotation.x = lerp(z.leftLeg.rotation.x, stride * strideAmp, smoothRate);
         if (z.rightLeg) z.rightLeg.rotation.x = lerp(z.rightLeg.rotation.x, -stride * strideAmp, smoothRate);
 
-        const swipe = Math.sin(z.attackAnim * Math.PI) * 0.95;
-        // Subtle per-zombie natural shamble asymmetry
-        const idleBreath = Math.sin(nowSec * 2.1 + z.id * 1.7) * 0.03;
+        const swipe = attackReach * 0.88;
+        // Organic desynchronized idle weight shifting & breathing
+        const idleBreath = Math.sin(idlePhase) * 0.032;
+        const idleShift = Math.sin(idlePhase * 0.65) * 0.048 * idleWeight;
         if (z.torso) {
-          z.torso.position.y = z.torsoBaseY;
-          z.torso.rotation.x = lerp(z.torso.rotation.x, 0.14 + idleBreath + staggerTilt, smoothRate);
-          z.torso.rotation.y = lerp(z.torso.rotation.y, stride * 0.07 + flinch * 0.38 * z.meleeFlinchSide, smoothRate);
-          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.06 + flinch * 0.14 * z.meleeFlinchSide, smoothRate);
+          z.torso.position.y = z.torsoBaseY + Math.sin(idlePhase * 1.1) * 0.012 * idleWeight;
+          const climbLean = isEmerging ? 0.26 : 0;
+          z.torso.rotation.x = lerp(z.torso.rotation.x, 0.11 + sb * 0.08 + climbLean + postureBias + idleBreath + attackReach * 0.12 + staggerTilt, smoothRate);
+          // Upper-body counter-rotation opposing stride + directional hit twist
+          z.torso.rotation.y = lerp(z.torso.rotation.y, -stride * 0.09 + flinch * 0.36 * z.meleeFlinchSide + hitRoll * 0.65, smoothRate);
+          z.torso.rotation.z = lerp(z.torso.rotation.z, stride * 0.055 + strideCos * 0.02 + bank * 0.85 + idleShift + flinch * 0.14 * z.meleeFlinchSide + hitRoll * 0.45, smoothRate);
         }
         if (z.head) {
-          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.09 + z.flankSign * 0.05 - flinch * 0.20 * z.meleeFlinchSide, smoothRate);
-          z.head.rotation.x = lerp(z.head.rotation.x, -0.06 + staggerTilt * 0.75 - flinch * 0.22, smoothRate);
+          z.head.rotation.z = lerp(z.head.rotation.z, -stride * 0.08 + headBias - flinch * 0.20 * z.meleeFlinchSide, smoothRate);
+          z.head.rotation.y = lerp(z.head.rotation.y, Math.sin(idlePhase * 0.55) * 0.11 * idleWeight, smoothRate);
+          z.head.rotation.x = lerp(z.head.rotation.x, (isEmerging ? -0.30 : -0.05) + idleBreath * 0.5 + staggerTilt * 0.72 - flinch * 0.22 + hitPitch * 0.65, smoothRate);
         }
-        // Natural outstretched zombie arms with slight outward clearance to prevent chest clipping
+        // Natural outstretched zombie arms (overhead climbing reach when emerging from utility pit)
+        const armRaise = isEmerging ? -1.62 : -0.48 - sb * 0.30;
+        const armSwing = isEmerging ? 0.44 : 0.24;
         if (z.leftArm) {
-          z.leftArm.rotation.x = lerp(z.leftArm.rotation.x, -0.78 + stride * 0.22 - swipe - flinch * 0.48, fastRate);
-          z.leftArm.rotation.z = lerp(z.leftArm.rotation.z, 0.09 + flinch * 0.30, smoothRate);
+          z.leftArm.rotation.x = lerp(z.leftArm.rotation.x, armRaise + stride * armSwing - swipe - flinch * 0.46 + idleBreath * 0.8, fastRate);
+          z.leftArm.rotation.z = lerp(z.leftArm.rotation.z, (isEmerging ? 0.15 : 0.09) + flinch * 0.30, smoothRate);
         }
         if (z.rightArm) {
-          z.rightArm.rotation.x = lerp(z.rightArm.rotation.x, -0.72 - stride * 0.22 - swipe * 0.85 - flinch * 0.42, fastRate);
-          z.rightArm.rotation.z = lerp(z.rightArm.rotation.z, -0.09 - flinch * 0.30, smoothRate);
+          z.rightArm.rotation.x = lerp(z.rightArm.rotation.x, armRaise - 0.06 - stride * armSwing - swipe * 0.82 - flinch * 0.40 - idleBreath * 0.6, fastRate);
+          z.rightArm.rotation.z = lerp(z.rightArm.rotation.z, (isEmerging ? -0.15 : -0.09) - flinch * 0.30, smoothRate);
+        }
+        // Secondary motion for Research lab coat tails
+        if (z.coatSkirtL) {
+          z.coatSkirtL.rotation.x = lerp(z.coatSkirtL.rotation.x, 0.08 * sb + Math.max(0, stride) * 0.18 + Math.abs(bank) * 0.35, smoothRate);
+          z.coatSkirtL.rotation.z = lerp(z.coatSkirtL.rotation.z, 0.05 + bank * 0.65 + idleShift * 0.5, smoothRate);
+        }
+        if (z.coatSkirtR) {
+          z.coatSkirtR.rotation.x = lerp(z.coatSkirtR.rotation.x, 0.08 * sb + Math.max(0, -stride) * 0.18 + Math.abs(bank) * 0.35, smoothRate);
+          z.coatSkirtR.rotation.z = lerp(z.coatSkirtR.rotation.z, -0.04 + bank * 0.65 + idleShift * 0.5, smoothRate);
         }
       }
     }

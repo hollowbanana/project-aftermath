@@ -88,47 +88,297 @@ function makeTacticalMapTexture(): THREE.CanvasTexture {
 
 function makeBulletinBoardTexture(title: string, accentHex: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
+  canvas.width = 1024;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#4a3a28';
-  ctx.fillRect(0, 0, 512, 256);
-  ctx.strokeStyle = '#24292e';
-  ctx.lineWidth = 14;
-  ctx.strokeRect(7, 7, 498, 242);
-
-  // Header strip
-  ctx.fillStyle = '#181c20';
-  ctx.fillRect(22, 20, 468, 30);
-  ctx.fillStyle = accentHex;
-  ctx.font = 'bold 16px monospace';
-  ctx.fillText(title, 34, 41);
-
-  // Pinned notices & schematic sheets
-  const sheets: Array<[number, number, number, number, string]> = [
-    [30, 64, 110, 146, '#d6ceb8'],
-    [154, 68, 126, 92, '#c8d6d0'],
-    [160, 170, 116, 60, '#e2d8b4'],
-    [296, 62, 184, 108, '#cfd8de'],
-    [302, 180, 170, 52, '#d8c8a8'],
-  ];
-  for (const [sx, sy, sw, sh, col] of sheets) {
-    ctx.fillStyle = col;
-    ctx.fillRect(sx, sy, sw, sh);
-    ctx.fillStyle = '#2d3338';
-    for (let ly = sy + 14; ly < sy + sh - 10; ly += 11) {
-      ctx.fillRect(sx + 10, ly, sw - 24 - ((ly * 7) % 28), 3);
-    }
-    // Red/amber pushpin
-    ctx.fillStyle = '#cc3322';
-    ctx.beginPath();
-    ctx.arc(sx + sw * 0.5, sy + 6, 4, 0, Math.PI * 2);
-    ctx.fill();
+  // Textured warm-aged corkboard backing with subtle vignette & wear
+  ctx.fillStyle = '#4e3c2a';
+  ctx.fillRect(0, 0, 1024, 512);
+  let seed = 1337 + title.length * 97;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 4200; i++) {
+    const gx = rand() * 1024;
+    const gy = rand() * 512;
+    const gw = 2 + rand() * 5;
+    const gh = 1 + rand() * 3;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(98, 76, 52, 0.28)' : 'rgba(34, 24, 16, 0.26)';
+    ctx.fillRect(gx, gy, gw, gh);
   }
+  const vig = ctx.createRadialGradient(512, 256, 120, 512, 256, 580);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(10,8,6,0.45)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, 1024, 512);
+
+  // Stenciled metal header plate
+  ctx.fillStyle = '#161b20';
+  ctx.fillRect(28, 22, 968, 56);
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(28, 74, 968, 5);
+  ctx.fillStyle = accentHex;
+  ctx.font = 'bold 28px monospace';
+  ctx.fillText(title, 48, 58, 590);
+  ctx.fillStyle = 'rgba(220,232,240,0.65)';
+  ctx.font = 'bold 16px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('FACILITY 09 // CLEARANCE VERIFIED', 978, 56);
+  ctx.textAlign = 'left';
+
+  // Helper to draw a realistic pinned document with drop shadow, header, readable text & wear
+  const drawDoc = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    paperCol: string,
+    header: string,
+    lines: string[],
+    rot = 0,
+    diagram: 'none' | 'wave' | 'grid' | 'hazard' = 'none'
+  ) => {
+    ctx.save();
+    ctx.translate(x + w * 0.5, y + h * 0.5);
+    ctx.rotate(rot);
+    ctx.translate(-w * 0.5, -h * 0.5);
+
+    // Drop shadow on cork
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.fillRect(5, 6, w, h);
+    // Paper sheet
+    ctx.fillStyle = paperCol;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(40, 34, 28, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+
+    // Document header bar
+    ctx.fillStyle = '#1e242a';
+    ctx.fillRect(10, 16, w - 20, 22);
+    ctx.fillStyle = '#eef2f5';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText(header, 16, 32, w - 32);
+
+    // Readable typed text lines
+    ctx.fillStyle = '#24292e';
+    ctx.font = '12px monospace';
+    let ty = 54;
+    for (const line of lines) {
+      if (line.startsWith('[REDACTED]')) {
+        ctx.fillStyle = '#15181c';
+        ctx.fillRect(14, ty - 10, w * 0.62, 12);
+        ctx.fillStyle = '#24292e';
+      } else {
+        ctx.fillText(line, 14, ty, w - 28);
+      }
+      ty += 18;
+    }
+
+    // Optional technical diagram
+    if (diagram === 'wave') {
+      ctx.strokeStyle = '#2a5a68';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(14, h - 68, w - 28, 52);
+      ctx.beginPath();
+      for (let px = 18; px < w - 18; px += 4) {
+        const py = h - 42 + Math.sin(px * 0.14) * 14 * Math.cos(px * 0.03);
+        if (px === 18) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    } else if (diagram === 'grid') {
+      ctx.strokeStyle = '#384852';
+      ctx.lineWidth = 1.5;
+      for (let gx = 16; gx <= w - 16; gx += 26) {
+        ctx.beginPath();
+        ctx.moveTo(gx, h - 72);
+        ctx.lineTo(gx, h - 16);
+        ctx.stroke();
+      }
+      for (let gy = h - 72; gy <= h - 16; gy += 18) {
+        ctx.beginPath();
+        ctx.moveTo(16, gy);
+        ctx.lineTo(w - 16, gy);
+        ctx.stroke();
+      }
+    } else if (diagram === 'hazard') {
+      ctx.strokeStyle = '#a82820';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(14, h - 46, w - 28, 30);
+      ctx.fillStyle = '#a82820';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText('LOCKDOWN LEVEL 4 // SEAL BULKHEADS', 22, h - 26, w - 44);
+    }
+
+    // Subtle paper crease / coffee ring stain
+    ctx.strokeStyle = 'rgba(110, 78, 46, 0.16)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(w - 28, h - 24, 16, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+  };
+
+  drawDoc(
+    36,
+    98,
+    220,
+    300,
+    '#dfd6be',
+    'DIRECTIVE 09-A',
+    [
+      '1. VERIFY AIRLOCK SEAL',
+      '2. CHECK BREAKER BUS',
+      '3. LOG SHIFT HANDOFF',
+      '[REDACTED]',
+      '4. REPORT ANOMALIES',
+      '   TO COMMAND IMMEDIATELY',
+      'AUTH: COL. HARROW',
+    ],
+    -0.025,
+    'hazard'
+  );
+  drawDoc(
+    274,
+    102,
+    256,
+    182,
+    '#d2ded8',
+    'TELEMETRY READOUT',
+    ['CORE TEMP: 412.6 K', 'CONTAINMENT: UNSTABLE', 'ECHO ARRAY: STANDBY', 'GRID LOAD: 88.4%'],
+    0.018,
+    'wave'
+  );
+  drawDoc(
+    284,
+    302,
+    240,
+    166,
+    '#e6dcb8',
+    'SHIFT ROSTER // B-WING',
+    ['00:00 - VANCE / CHEN', '04:00 - KOWALSKI / REID', '08:00 - [REDACTED]', 'STATUS: OVERDUE'],
+    -0.015,
+    'none'
+  );
+  drawDoc(
+    552,
+    98,
+    426,
+    208,
+    '#d4dde2',
+    'SECTOR ARCHITECTURE & CONDUIT ROUTING',
+    [
+      'PRIMARY BUS: POWER STATION -> TESTING CHAMBER -> REACTOR',
+      'AUXILIARY LINK: LAB 01 -> LOADING BAY -> SERVICE TUNNEL',
+      'WARNING: SUB-LEVEL RISER SHAFTS UNSEALED IN SECTORS 06-11',
+    ],
+    0.012,
+    'grid'
+  );
+  drawDoc(
+    564,
+    324,
+    396,
+    144,
+    '#ded0b2',
+    'INCIDENT NOTICE // 03:14 HRS',
+    [
+      'ALL PERSONNEL EVACUATE TO EXTERIOR CHECKPOINT.',
+      'DO NOT OPEN CONTAINMENT BULKHEADS WITHOUT POWER.',
+      '[REDACTED]',
+    ],
+    -0.02,
+    'none'
+  );
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function makePrintedDocumentTexture(header: string, accentHex = '#387898'): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 640;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#e0d8c0';
+  ctx.fillRect(0, 0, 512, 640);
+  // Subtle aged paper margin & wear
+  ctx.strokeStyle = 'rgba(72, 58, 42, 0.25)';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 502, 630);
+  // Top classification header
+  ctx.fillStyle = '#1c2228';
+  ctx.fillRect(28, 28, 456, 48);
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(28, 72, 456, 6);
+  ctx.fillStyle = '#eef2f5';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText(header, 42, 58, 428);
+
+  // Metadata block
+  ctx.fillStyle = '#2a3036';
+  ctx.font = 'bold 16px monospace';
+  ctx.fillText('FACILITY 09 // PROJECT AFTERMATH', 32, 110);
+  ctx.font = '14px monospace';
+  ctx.fillText('DOC ID: AF-09-441B    CLEARANCE: LVL 4', 32, 134);
+  ctx.strokeStyle = '#3a4046';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(32, 148);
+  ctx.lineTo(480, 148);
+  ctx.stroke();
+
+  // Body lines + redacted bar + schematic box
+  const rows = [
+    '01. POWER BUS ISOLATION VERIFIED AT 03:17.',
+    '02. CONTAINMENT SEALS SHOWING FATIGUE.',
+    '03. SPECIMEN ACTIVITY DETECTED IN SHAFTS.',
+    '04. MAINTAIN BARRICADES ON ALL PERIMETERS.',
+    '05. EMERGENCY WORKBENCH PARTS LOGGED.',
+  ];
+  let y = 184;
+  for (const r of rows) {
+    ctx.fillText(r, 32, y, 448);
+    y += 30;
+  }
+  ctx.fillStyle = '#181c20';
+  ctx.fillRect(32, y - 6, 260, 18);
+
+  // Technical diagram box
+  ctx.strokeStyle = '#2d4b58';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(32, 380, 448, 170);
+  ctx.beginPath();
+  for (let x = 44; x < 468; x += 6) {
+    const sy = 465 + Math.sin(x * 0.08) * 38 * Math.cos(x * 0.02);
+    if (x === 44) ctx.moveTo(x, sy);
+    else ctx.lineTo(x, sy);
+  }
+  ctx.stroke();
+
+  // Red stamp
+  ctx.save();
+  ctx.translate(360, 585);
+  ctx.rotate(-0.14);
+  ctx.strokeStyle = '#a82620';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(-92, -20, 184, 38);
+  ctx.fillStyle = '#a82620';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('CONFIDENTIAL', 0, 7);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -449,7 +699,7 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
     clip.rotation.y = -0.28;
     g.add(radio, clip);
 
-    // 2 tucked-in non-blocking folding briefing chairs on north/south edges
+    // 4 tucked-in non-blocking folding briefing chairs on north/south edges (grounded with legs)
     for (const cz of [-0.76, 0.76]) {
       for (const cx of [-0.55, 0.55]) {
         const seat = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.04, 0.36), oliveCabMat);
@@ -457,6 +707,13 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
         const back = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.04), oliveCabMat);
         back.position.set(cx, 0.66, cz + (cz > 0 ? 0.16 : -0.16));
         g.add(seat, back);
+        for (const lx of [-0.16, 0.16]) {
+          for (const lz of [-0.15, 0.15]) {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.46, 0.03), charcoalSteelMat);
+            leg.position.set(cx + lx, 0.23, cz + lz);
+            g.add(leg);
+          }
+        }
       }
     }
 
@@ -692,15 +949,97 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
     scene.add(g);
   };
 
+  // Shared printed facility report material for clipboards, tabletop documents & pinned notes
+  const printedDocTex = makePrintedDocumentTexture('SECTOR OPERATIONS LOG', '#4ca6c8');
+  const printedDocMat = new THREE.MeshStandardMaterial({
+    map: printedDocTex,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+  const pinRedMat = new THREE.MeshStandardMaterial({ color: 0xc82c24, roughness: 0.35, metalness: 0.15 });
+  const pinAmberMat = new THREE.MeshStandardMaterial({ color: 0xe0a430, roughness: 0.35, metalness: 0.15 });
+  const pinBlueMat = new THREE.MeshStandardMaterial({ color: 0x3b86c4, roughness: 0.35, metalness: 0.15 });
+  const tapeMat = new THREE.MeshStandardMaterial({
+    color: 0xd8cca8,
+    roughness: 0.72,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.76,
+  });
+  const boardFrameMat = new THREE.MeshStandardMaterial({ color: 0x343a42, roughness: 0.45, metalness: 0.68 });
+  const rubberDarkMat = new THREE.MeshStandardMaterial({ color: 0x1a1e22, roughness: 0.86, metalness: 0.08 });
+  const coffeeDarkMat = new THREE.MeshStandardMaterial({ color: 0x24160e, roughness: 0.22, metalness: 0.05 });
+
   const addWallBulletinBoard = (x: number, y: number, z: number, facing: number, title: string, accentHex: string) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = facing;
+
+    const bw = 1.78;
+    const bh = 0.94;
+    const frameThick = 0.048;
+    const frameDepth = 0.065;
+
+    // 1. Recessed corkboard backing with high-res 1024x512 facility protocol texture
     const tex = makeBulletinBoardTexture(title, accentHex);
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(1.75, 0.92, 0.06),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0.08 })
+    const backing = new THREE.Mesh(
+      new THREE.BoxGeometry(bw - frameThick * 1.4, bh - frameThick * 1.4, 0.028),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.04 })
     );
-    board.position.set(x, y, z);
-    board.rotation.y = facing;
-    scene.add(board);
+    backing.position.z = 0.008;
+    backing.receiveShadow = true;
+    g.add(backing);
+
+    // 2. Physical 3D mitered aluminum/steel frame rails + corner brackets
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(bw, frameThick, frameDepth), boardFrameMat);
+    topBar.position.set(0, bh * 0.5 - frameThick * 0.5, 0.022);
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(bw, frameThick, frameDepth), boardFrameMat);
+    botBar.position.set(0, -(bh * 0.5 - frameThick * 0.5), 0.022);
+    const leftBar = new THREE.Mesh(new THREE.BoxGeometry(frameThick, bh - frameThick * 2, frameDepth), boardFrameMat);
+    leftBar.position.set(-(bw * 0.5 - frameThick * 0.5), 0, 0.022);
+    const rightBar = new THREE.Mesh(new THREE.BoxGeometry(frameThick, bh - frameThick * 2, frameDepth), boardFrameMat);
+    rightBar.position.set(bw * 0.5 - frameThick * 0.5, 0, 0.022);
+    g.add(topBar, botBar, leftBar, rightBar);
+
+    for (const cx of [-bw * 0.5 + 0.028, bw * 0.5 - 0.028]) {
+      for (const cy of [-bh * 0.5 + 0.028, bh * 0.5 - 0.028]) {
+        const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, frameDepth + 0.008), propSteelMat);
+        bracket.position.set(cx, cy, 0.024);
+        g.add(bracket);
+      }
+    }
+
+    // Bottom aluminum marker/pin tray lip
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.62, 0.024, 0.085), propSteelMat);
+    tray.position.set(0, -bh * 0.5 + 0.012, 0.065);
+    g.add(tray);
+
+    // 3. Physical 3D pinned paper sheets with real thickness, staggered z-depth, pushpins & tape
+    const pinnedSheets: Array<[number, number, number, number, number, number, THREE.Material]> = [
+      [-0.58, -0.06, 0.34, 0.44, -0.03, 0.026, pinRedMat],
+      [-0.14, 0.06, 0.38, 0.28, 0.022, 0.028, pinBlueMat],
+      [0.44, -0.04, 0.56, 0.34, 0.014, 0.027, pinAmberMat],
+    ];
+    for (const [px, py, pw, ph, rotZ, pz, pinMat] of pinnedSheets) {
+      const sheet = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, 0.007), printedDocMat);
+      sheet.position.set(px, py, pz);
+      sheet.rotation.z = rotZ;
+      g.add(sheet);
+
+      // 3D colored pushpin at top center of each physical sheet
+      const pinHead = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.009, 0.014, 8), pinMat);
+      pinHead.rotation.x = Math.PI / 2;
+      pinHead.position.set(px, py + ph * 0.5 - 0.024, pz + 0.010);
+      g.add(pinHead);
+
+      // Translucent masking tape strip on one corner
+      const tape = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.024, 0.004), tapeMat);
+      tape.position.set(px + pw * 0.42, py - ph * 0.42, pz + 0.006);
+      tape.rotation.z = -0.65;
+      g.add(tape);
+    }
+
+    scene.add(g);
   };
 
   const addBenchClutter = (x: number, surfaceY: number, z: number, facing: number, kind: 'lab' | 'security' | 'ops') => {
@@ -708,34 +1047,61 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
     g.position.set(x, surfaceY, z);
     g.rotation.y = facing;
 
-    // Clipboard / report papers
-    const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.015, 0.30), paperMat);
-    sheet.position.set(-0.42, 0.008, 0.12);
-    sheet.rotation.y = 0.24;
-    g.add(sheet);
+    // Detailed clipboard: masonite backing + printed manifest sheet + steel spring clip
+    const clipGroup = new THREE.Group();
+    clipGroup.position.set(-0.46, 0.008, 0.12);
+    clipGroup.rotation.y = 0.20;
+    const clipBack = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.010, 0.31), folderMat);
+    const clipPaper = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.006, 0.265), printedDocMat);
+    clipPaper.position.set(0, 0.008, 0.008);
+    const clipMetal = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.016, 0.032), propSteelMat);
+    clipMetal.position.set(0, 0.014, -0.125);
+    clipGroup.add(clipBack, clipPaper, clipMetal);
+    g.add(clipGroup);
 
     if (kind === 'lab') {
-      // Specimen rack + glowing vials + sample tray
-      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.03, 0.22), labCreamMat);
-      tray.position.set(0.32, 0.015, 0.08);
-      g.add(tray);
-      for (const vx of [0.22, 0.32, 0.42]) {
-        const vial = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.16, 8), vialCyanMat);
-        vial.position.set(vx, 0.10, 0.08);
-        g.add(vial);
+      // Specimen rack + glowing vials + stainless sample tray
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.026, 0.18), labCreamMat);
+      tray.position.set(0.44, 0.013, 0.14);
+      const rackRail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.012, 0.08), propSteelMat);
+      rackRail.position.set(0.44, 0.095, 0.14);
+      g.add(tray, rackRail);
+      for (const vx of [0.36, 0.44, 0.52]) {
+        const vial = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.15, 10), vialCyanMat);
+        vial.position.set(vx, 0.095, 0.14);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.022, 10), rubberDarkMat);
+        cap.position.set(vx, 0.175, 0.14);
+        g.add(vial, cap);
       }
     } else if (kind === 'security') {
-      // Radio handset + mug + binder stack
-      const binder = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.24), folderMat);
-      binder.position.set(0.34, 0.03, -0.05);
-      const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.10, 8), labCreamMat);
-      mug.position.set(-0.12, 0.05, 0.18);
-      g.add(binder, mug);
+      // Ring binder stack with visible paper edges + ceramic coffee mug with handle
+      const binderCover = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.052, 0.29), oliveCabMat);
+      binderCover.position.set(0.44, 0.026, 0.08);
+      const binderPages = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.038, 0.27), paperMat);
+      binderPages.position.set(0.45, 0.026, 0.08);
+      const binderLabel = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.030, 0.12), paperMat);
+      binderLabel.position.set(0.312, 0.026, 0.08);
+      const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.036, 0.10, 12), labCreamMat);
+      mug.position.set(-0.48, 0.05, -0.10);
+      const coffee = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.008, 10), coffeeDarkMat);
+      coffee.position.set(-0.48, 0.098, -0.10);
+      const mugHandle = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.006, 6, 10, Math.PI), labCreamMat);
+      mugHandle.rotation.z = -Math.PI / 2;
+      mugHandle.position.set(-0.44, 0.052, -0.10);
+      g.add(binderCover, binderPages, binderLabel, mug, coffee, mugHandle);
     } else {
-      // Tactical folder + field radio
+      // Tactical field radio with speaker grille, brass dial & whip antenna
       const radio = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.16), oliveCabMat);
-      radio.position.set(0.38, 0.06, -0.06);
-      g.add(radio);
+      radio.position.set(0.46, 0.06, 0.06);
+      const grille = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, 0.012), rubberDarkMat);
+      grille.position.set(0.42, 0.062, 0.142);
+      const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.018, 8), brassMat);
+      dial.rotation.x = Math.PI / 2;
+      dial.position.set(0.53, 0.072, 0.145);
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.007, 0.36, 6), charcoalSteelMat);
+      antenna.position.set(0.54, 0.28, 0.02);
+      antenna.rotation.z = -0.12;
+      g.add(radio, grille, dial, antenna);
     }
 
     scene.add(g);
@@ -769,8 +1135,8 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
   addArmoryWeaponRack('annex_weapon_rack_se', -25.1, 29.0, -Math.PI / 2, 1.8);
   // South-west records filing cabinets (west of win_annex_south at x=-33.0)
   addFilingCabinetRow('annex_files_sw', -37.0, 30.35, Math.PI, 3, charcoalSteelMat);
-  // Wall-mounted Security Roster & Key/Badge Board (non-blocking)
-  addWallBulletinBoard(-24.32, 2.35, 12.6, -Math.PI / 2, 'SECTOR 13 // DUTY ROSTER & ACCESS LOG', '#6cb8ff');
+  // Wall-mounted Security Roster & Key/Badge Board (lowered cleanly below wall sign at y=3.0)
+  addWallBulletinBoard(-24.32, 2.15, 12.6, -Math.PI / 2, 'SECTOR 13 // DUTY ROSTER & ACCESS LOG', '#6cb8ff');
   addWallMountedCabinet(-41.55, 2.25, 22.8, Math.PI / 2, 1.5, 0.84, charcoalSteelMat);
   // Non-blocking desk clutter on guard table (-38.8, 22.8) and surveillance console (-40.2, 1.65, 10.2)
   addBenchClutter(-38.8, 0.82, 22.8, Math.PI / 2, 'security');
@@ -829,9 +1195,10 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
   // Purposeful scientific storage & tabletop details while keeping central floor & all doors open
   addScientificInstrumentRack('lab_specimen_rack_nw', -4.6, -6.35, 0, 1.45);
   addWallBulletinBoard(2.8, 2.15, -6.72, 0, 'SECTOR 01 // BIO-CONTAINMENT PROTOCOL', '#58b8ff');
-  addBenchClutter(-4.6, 0.96, -3.8, 0, 'lab');
-  // Clutter on west half of lab_bench_east (well clear of part_shield_1 at x=4.35, z=6.15)
-  addBenchClutter(3.25, 0.96, 6.15, Math.PI, 'lab');
+  // Clutter on front working edge of lab_bench_west (clear of centered CRT bank & keyboard)
+  addBenchClutter(-4.6, 0.96, -3.58, 0, 'lab');
+  // Clutter on west half of lab_bench_east (clear of labMon2 at x=3.15 & part_shield_1 at x=4.35)
+  addBenchClutter(3.35, 0.96, 6.05, Math.PI, 'lab');
 
   // ============================================================
   // 6. MILITARY BARRACKS (x: -10..10, z: -21..-7)
@@ -841,9 +1208,10 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
   addBunkGearDetails(-5.8, -14.2);
   addBunkGearDetails(5.8, -10.5);
   addBunkGearDetails(5.8, -14.2);
-  // Mirror personnel lockers on south-east wall (clear of door_barracks at x=0 & barracks_mess_se at 7.8, -8.35)
-  addFilingCabinetRow('barracks_gear_se', 3.6, -7.55, 0, 3, oliveCabMat);
-  addWallBulletinBoard(-3.6, 2.45, -7.28, 0, 'BARRACKS // WATCH SCHEDULE', '#6cb8ff');
+  // Personnel filing cabinets on south-east wall facing North into Barracks (clear of door_barracks & mess table)
+  addFilingCabinetRow('barracks_gear_se', 3.6, -7.55, Math.PI, 3, oliveCabMat);
+  // Watch schedule board on south-west wall facing North into Barracks (mounted cleanly above locker_barracks_sw)
+  addWallBulletinBoard(-3.6, 2.68, -7.28, Math.PI, 'BARRACKS // WATCH SCHEDULE', '#6cb8ff');
 
   // ============================================================
   // 7. MILITARY OPERATIONS CENTER (x: 7..24, z: -13..7)
@@ -852,8 +1220,8 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
   addTacticalBriefingTable('ops_tactical_table', 16.5, -7.2, 0);
   // Military Communications & Radio Rack along north wall (between locker_ops_sw and door_ops_research)
   addCommsRadioRack('ops_comms_rack_n', 16.2, -12.35, 0, 1.75);
-  // Tactical Status Board on upper overlook east wall (non-blocking)
-  addWallBulletinBoard(23.68, 2.85, 3.5, -Math.PI / 2, 'MILITARY OPS // COMMAND BRIEFING', '#68e89a');
+  // Tactical Status Board on upper overlook east wall (positioned cleanly below wall sign at y=3.52)
+  addWallBulletinBoard(23.68, 2.55, 3.5, -Math.PI / 2, 'MILITARY OPS // COMMAND BRIEFING', '#68e89a');
   addBenchClutter(22.2, 2.23, 1.8, -Math.PI / 2, 'ops');
 
   // ============================================================
@@ -872,16 +1240,16 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
   // ============================================================
   // Organized instrument rack along west wall south of door_research (-17.5)
   addScientificInstrumentRack('research_inst_rack_sw', 10.62, -14.8, Math.PI / 2, 1.45);
-  // Overhead glass-front chemical cabinet above research_lab_desk_sw (non-blocking)
-  addWallMountedCabinet(12.2, 2.35, -13.45, 0, 1.65, 0.78, labCreamMat);
+  // Overhead glass-front chemical cabinet on south wall facing North into Research Wing
+  addWallMountedCabinet(12.2, 2.35, -13.45, Math.PI, 1.65, 0.78, labCreamMat);
   addBenchClutter(23.2, 0.88, -19.0, -Math.PI / 2, 'lab');
 
   // ============================================================
   // 10. CENTRAL TESTING CHAMBER (x: -10..10, z: -37..-21)
   // ============================================================
-  // Flanking telemetry instrument racks along south wall (clear of rapid_fire at 5.5, ordnance at -5.5, and open center floor)
-  addScientificInstrumentRack('testing_inst_rack_sw', -2.4, -21.55, 0, 1.45);
-  addScientificInstrumentRack('testing_inst_rack_se', 2.4, -21.55, 0, 1.45);
+  // Flanking telemetry instrument racks along south wall facing North into Testing Chamber
+  addScientificInstrumentRack('testing_inst_rack_sw', -2.4, -21.55, Math.PI, 1.45);
+  addScientificInstrumentRack('testing_inst_rack_se', 2.4, -21.55, Math.PI, 1.45);
   // Non-blocking floor cable conduits from Overclock Station (0, -35.8) to Central Reactor Pedestal (0, -28.0)
   for (const cx of [-0.38, 0.38]) {
     const strip = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.03, 5.4), charcoalSteelMat);
@@ -892,8 +1260,8 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
   // ============================================================
   // 11. REACTOR COMPLEX (x: -10..10, z: -53..-37)
   // ============================================================
-  // Coolant valve manifold flush against south wall (clear of door_reactor_testing at -5.6 and shaft_win_testing_north at 6.2)
-  addCoolantManifold('reactor_coolant_manifold_s', 0.4, -37.55, 0, 2.2);
+  // Coolant valve manifold flush against south wall facing North into Reactor Complex
+  addCoolantManifold('reactor_coolant_manifold_s', 0.4, -37.55, Math.PI, 2.2);
   // Wall-mounted radiation & pressure status boards on elevated control platforms (non-blocking)
   addWallBulletinBoard(-9.68, 3.05, -49.6, Math.PI / 2, 'REACTOR CORE // PRESSURE LOG', '#ff9e38');
   addWallBulletinBoard(9.68, 3.05, -49.6, -Math.PI / 2, 'REACTOR CORE // COOLANT FLOW', '#ff9e38');

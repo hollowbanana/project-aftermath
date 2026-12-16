@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <meta name="pillowfort:desktop-only">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+  <meta name="pillowfort:mobile-ready">
   <title>PROJECT AFTERMATH</title>
   <script type="importmap">
   {
@@ -223,6 +223,356 @@
       color: #6ce89e;
       text-transform: uppercase;
     }
+    #harvester-hud {
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 6px;
+      background: rgba(8, 15, 17, 0.84);
+      border-left: 3px solid #3ce8b8;
+      border-right: 1px solid rgba(78, 242, 200, 0.22);
+      padding: 6px 10px;
+      max-width: 280px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+    }
+    #harvester-hud.visible { display: flex; }
+    #harvester-hud.completed { border-left-color: #4ef2c8; }
+    #harvester-hud.near-full { border-left-color: #ffd166; }
+    .harvester-hud-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #6ce8c8;
+      text-transform: uppercase;
+    }
+    #harvester-hud.near-full .harvester-hud-head { color: #ffd166; }
+    .harvester-hud-count {
+      font-family: 'SpaceMono', monospace;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-bright);
+    }
+    .harvester-hud-track {
+      width: 100%;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    #harvester-hud-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2cb89e, #4ef2c8);
+      transition: width 140ms ease-out;
+    }
+    #harvester-hud.near-full #harvester-hud-fill {
+      background: linear-gradient(90deg, #e0a838, #ffd166);
+    }
+    .harvester-hud-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: #9cb4be;
+      text-transform: uppercase;
+    }
+    body.mobile-hud-active #harvester-hud {
+      max-width: 220px;
+      padding: 5px 8px;
+      margin-top: 4px;
+    }
+    body.mobile-hud-active .harvester-hud-head,
+    body.mobile-hud-active .harvester-hud-meta {
+      font-size: 9px;
+    }
+    #xr9-quest-hud {
+      display: none;
+      flex-direction: column;
+      gap: 3px;
+      margin-top: 6px;
+      background: rgba(8, 13, 18, 0.86);
+      border-left: 3px solid #6ce8ff;
+      border-right: 1px solid rgba(108, 232, 255, 0.24);
+      padding: 6px 10px;
+      max-width: 290px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.58);
+    }
+    #xr9-quest-hud.visible { display: flex; }
+    #xr9-quest-hud.completed { border-left-color: #4ef2c8; }
+    .xr9-quest-hud-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #6ce8ff;
+      text-transform: uppercase;
+    }
+    .xr9-quest-hud-step {
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-bright);
+      line-height: 1.25;
+    }
+    .xr9-quest-hud-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: #9cb4be;
+      text-transform: uppercase;
+    }
+    body.mobile-hud-active #xr9-quest-hud {
+      max-width: 224px;
+      padding: 5px 8px;
+      margin-top: 4px;
+    }
+    body.mobile-hud-active .xr9-quest-hud-head,
+    body.mobile-hud-active .xr9-quest-hud-meta {
+      font-size: 9px;
+    }
+    body.mobile-hud-active .xr9-quest-hud-step {
+      font-size: 10px;
+    }
+    #genesis-hud {
+      display: none;
+      flex-direction: column;
+      gap: 3px;
+      margin-top: 6px;
+      background: rgba(10, 12, 16, 0.88);
+      border-left: 3px solid #e6a832;
+      border-right: 1px solid rgba(230, 168, 50, 0.28);
+      padding: 6px 10px;
+      max-width: 290px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.62);
+    }
+    #genesis-hud.visible { display: flex; }
+    #genesis-hud.alarm {
+      border-left-color: #e84838;
+      border-right-color: rgba(232, 72, 56, 0.38);
+      background: rgba(24, 10, 10, 0.90);
+    }
+    #genesis-hud.staged { border-left-color: #4ef2c8; }
+    .genesis-hud-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #e6a832;
+      text-transform: uppercase;
+    }
+    #genesis-hud.alarm .genesis-hud-head { color: #ff6b57; }
+    #genesis-hud.staged .genesis-hud-head { color: #4ef2c8; }
+    .genesis-hud-obj {
+      font-family: 'SpaceMono', monospace;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--text-bright);
+      line-height: 1.28;
+    }
+    .genesis-hud-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      color: #a6b4be;
+      text-transform: uppercase;
+    }
+    body.mobile-hud-active #genesis-hud {
+      max-width: 224px;
+      padding: 5px 8px;
+      margin-top: 4px;
+    }
+    body.mobile-hud-active .genesis-hud-head,
+    body.mobile-hud-active .genesis-hud-meta { font-size: 8.5px; }
+    body.mobile-hud-active .genesis-hud-obj { font-size: 9.5px; }
+
+    #genesis-dialogue-box {
+      position: absolute;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      width: min(560px, 86vw);
+      background: rgba(8, 12, 16, 0.92);
+      border: 1px solid rgba(230, 168, 50, 0.38);
+      border-left: 3px solid #e6a832;
+      padding: 10px 14px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.78);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      z-index: 20;
+    }
+    #genesis-dialogue-box.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #genesis-dialogue-box.speaker-julian { border-left-color: #6ce8ff; border-color: rgba(108, 232, 255, 0.42); }
+    #genesis-dialogue-box.speaker-thorne { border-left-color: #e84838; border-color: rgba(232, 72, 56, 0.48); }
+    #genesis-dialogue-box.speaker-system { border-left-color: #4ef2c8; border-color: rgba(78, 242, 200, 0.42); }
+    #genesis-dlg-speaker {
+      font-family: 'SpaceMono', monospace;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.13em;
+      color: #f0b248;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+    #genesis-dialogue-box.speaker-julian #genesis-dlg-speaker { color: #7ae8ff; }
+    #genesis-dialogue-box.speaker-thorne #genesis-dlg-speaker { color: #ff6b57; }
+    #genesis-dialogue-box.speaker-system #genesis-dlg-speaker { color: #54f0c4; }
+    #genesis-dlg-text {
+      font-family: 'SpaceMono', monospace;
+      font-size: 12px;
+      line-height: 1.44;
+      color: #edf3f7;
+    }
+    #genesis-dlg-meta {
+      margin-top: 5px;
+      font-family: 'SpaceMono', monospace;
+      font-size: 9.5px;
+      letter-spacing: 0.10em;
+      color: #9cb0be;
+      text-transform: uppercase;
+    }
+    body.mobile-hud-active #genesis-dialogue-box {
+      bottom: auto;
+      top: 56px;
+      width: min(420px, 84vw);
+      padding: 7px 10px;
+    }
+    body.mobile-hud-active #genesis-dlg-text { font-size: 10.5px; line-height: 1.35; }
+    #xr9-path-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 64;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(5, 8, 12, 0.78);
+      padding: 16px;
+      pointer-events: auto;
+    }
+    #xr9-path-modal.visible { display: flex; }
+    .xr9-path-panel {
+      width: min(760px, 96vw);
+      max-height: 92dvh;
+      overflow-y: auto;
+      background: rgba(11, 16, 22, 0.96);
+      border: 1px solid rgba(98, 226, 242, 0.42);
+      border-top: 3px solid #62e2f2;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.78);
+      padding: 16px 18px;
+      color: #e6f2f6;
+      font-family: 'SpaceMono', monospace;
+    }
+    .xr9-path-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid rgba(98, 226, 242, 0.22);
+      padding-bottom: 10px;
+    }
+    .xr9-path-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #62e2f2;
+      text-transform: uppercase;
+    }
+    .xr9-path-sub {
+      font-size: 11px;
+      color: #9cb4be;
+      margin-top: 3px;
+    }
+    .xr9-path-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 640px) {
+      .xr9-path-grid { grid-template-columns: 1fr; }
+      .xr9-path-panel { padding: 12px; }
+    }
+    .xr9-path-card {
+      background: rgba(18, 26, 34, 0.92);
+      border: 1px solid rgba(120, 150, 170, 0.28);
+      border-left: 4px solid #62e2f2;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      text-align: left;
+      cursor: pointer;
+      color: inherit;
+      font-family: inherit;
+      min-height: 88px;
+      transition: background 120ms ease, transform 120ms ease;
+    }
+    .xr9-path-card:hover,
+    .xr9-path-card:focus-visible {
+      background: rgba(26, 38, 50, 0.98);
+      transform: translateY(-1px);
+      outline: none;
+    }
+    .xr9-path-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+    .xr9-path-card-role {
+      font-size: 10px;
+      letter-spacing: 0.10em;
+      color: #b4c8d4;
+    }
+    .xr9-path-card-harv {
+      font-size: 10px;
+      color: #8ea6b4;
+      margin-top: 2px;
+    }
+    .xr9-path-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .xr9-path-btn {
+      min-height: 44px;
+      padding: 8px 14px;
+      background: rgba(24, 34, 44, 0.95);
+      border: 1px solid rgba(120, 160, 185, 0.42);
+      color: #e6f2f6;
+      font-family: 'SpaceMono', monospace;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    .xr9-path-btn.recharge {
+      border-color: #ffd166;
+      color: #ffd166;
+    }
+    .xr9-path-btn:hover { background: rgba(36, 52, 66, 0.98); }
     #hud-quest-step {
       font-family: 'SpaceMono', monospace;
       font-size: 11px;
@@ -727,6 +1077,7 @@
       gap: 4px;
     }
     .points-plate {
+      position: relative;
       display: flex;
       align-items: baseline;
       gap: 8px;
@@ -748,25 +1099,83 @@
       color: #ebd38a;
       text-shadow: 0 2px 8px rgba(0, 0, 0, 0.96);
       letter-spacing: 0.02em;
+      display: inline-block;
+      transition: color 0.14s ease, transform 0.14s ease;
+      will-change: transform;
+    }
+    #hud-points.earning {
+      color: #fff3bf;
+      transform: scale(1.06);
+    }
+    #hud-points.spending {
+      color: #f0867a;
+      transform: scale(0.97);
     }
     @keyframes pts-bump {
       0% { transform: scale(1.09); color: #fff4c8; }
       100% { transform: scale(1); color: #ebd38a; }
     }
-    #hud-points.bump { animation: pts-bump 0.24s ease-out; }
+    #hud-points.bump { animation: pts-bump 0.22s ease-out; }
 
-    #points-delta {
-      font-family: 'SpaceMono', monospace;
-      font-size: 12px;
-      font-weight: 700;
-      color: #7ee8a8;
-      opacity: 0;
-      transform: translateY(3px);
-      transition: opacity 0.2s ease, transform 0.2s ease;
-      text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95);
+    /* Pooled Floating Point Notifications (Addendum) */
+    #points-feed {
+      position: absolute;
+      left: 34px;
+      bottom: 24px;
+      width: 200px;
+      height: 120px;
+      pointer-events: none;
+      overflow: visible;
+      contain: layout style;
+      z-index: 6;
     }
-    #points-delta.show { opacity: 1; transform: translateY(0); }
-    #points-delta.neg { color: #f0685d; }
+    .pts-float {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      font-family: 'SpaceMono', monospace;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      line-height: 1;
+      white-space: nowrap;
+      color: #ebd38a;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.96), 0 0 8px rgba(0, 0, 0, 0.72);
+      opacity: 0;
+      pointer-events: none;
+      will-change: transform, opacity;
+      transform-origin: left center;
+      display: none;
+    }
+    .pts-float.active { display: block; }
+    .pts-float.cat-hit { color: #e8d8a0; font-size: 13px; }
+    .pts-float.cat-kill { color: #f6cd62; font-size: 14px; }
+    .pts-float.cat-headshot {
+      color: #ffe37d;
+      font-size: 15px;
+      text-shadow: 0 1px 5px rgba(0, 0, 0, 0.98), 0 0 8px rgba(255, 198, 72, 0.42);
+    }
+    .pts-float.cat-melee {
+      color: #ff9c66;
+      font-size: 15px;
+      text-shadow: 0 1px 5px rgba(0, 0, 0, 0.98), 0 0 8px rgba(255, 118, 64, 0.38);
+    }
+    .pts-float.cat-repair { color: #86dca8; font-size: 13px; }
+    .pts-float.cat-powerup {
+      color: #7ee6ff;
+      font-size: 15px;
+      text-shadow: 0 1px 5px rgba(0, 0, 0, 0.98), 0 0 8px rgba(82, 212, 255, 0.38);
+    }
+    .pts-float.cat-bonus { color: #ffd46a; font-size: 14px; }
+    .pts-float.cat-spend { color: #ef6e62; font-size: 13px; }
+    .pts-float .pts-tag {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      margin-left: 4px;
+      opacity: 0.86;
+      vertical-align: 1px;
+    }
 
     /* Slim, restrained health bar */
     .health-bar-wrap {
@@ -912,6 +1321,10 @@
       65% { opacity: 1; transform: translateY(-2px) scale(1.06); }
       100% { opacity: 1; transform: translateY(0) scale(1); }
     }
+    @keyframes perk-lose {
+      0% { opacity: 1; transform: translateY(0) scale(1); filter: brightness(1.3); }
+      100% { opacity: 0; transform: translateY(8px) scale(0.75); filter: brightness(0.4); }
+    }
     .perk-badge {
       position: relative;
       width: 44px;
@@ -925,7 +1338,12 @@
       border-top: 2px solid var(--stim-col, #38b8cf);
       border-bottom: 2px solid var(--stim-col, #38b8cf);
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.75), inset 0 0 12px color-mix(in srgb, var(--stim-col, #38b8cf) 18%, transparent);
-      animation: perk-acquire 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .perk-badge.perk-entering {
+      animation: perk-acquire 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .perk-badge.perk-losing {
+      animation: perk-lose 0.28s ease-in forwards;
     }
     .perk-badge::before {
       content: '';
@@ -1061,6 +1479,61 @@
       text-transform: uppercase;
       text-shadow: 0 1px 5px rgba(0, 0, 0, 0.96);
     }
+    #hud-reload-bar-wrap {
+      display: none;
+      width: 168px;
+      height: 3px;
+      margin-top: 3px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    #hud-reload-bar-wrap.visible { display: block; }
+    #hud-reload-bar-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #d89b32, #ffdf8a);
+      box-shadow: 0 0 8px rgba(216, 155, 50, 0.65);
+      transition: width 0.04s linear;
+    }
+    #hud-weapon-slots {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .weapon-slot-pill {
+      font-family: 'SpaceMono', monospace;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 1px 6px;
+      border-bottom: 2px solid rgba(176, 184, 192, 0.25);
+      color: rgba(176, 184, 192, 0.55);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+    }
+    .weapon-slot-pill.active {
+      border-bottom-color: var(--text-bright);
+      color: var(--text-bright);
+    }
+    .weapon-slot-pill.overclocked {
+      border-bottom-color: #63d8ed;
+      color: #63d8ed;
+    }
+    .weapon-slot-pill.prototype {
+      border-bottom-color: #ebd078;
+      color: #ebd078;
+    }
+    #hud-dual-badge {
+      display: none;
+      font-family: 'SpaceMono', monospace;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #ffbe5c;
+      text-shadow: 0 1px 5px rgba(0, 0, 0, 0.96);
+      margin-top: 2px;
+    }
+    #hud-dual-badge.visible { display: block; }
     #hud-proto-special {
       display: none;
       margin-top: 2px;
@@ -2122,6 +2595,534 @@
       .equip-disc { width: 36px; height: 36px; }
       .overlay-screen.menu-left { justify-content: center; padding-left: 18px; }
     }
+
+    /* ==================== PHASE 6.5.3: CODM-INSPIRED MOBILE HUD & EDITOR ==================== */
+    #mobile-hud-layer {
+      position: fixed;
+      inset: 0;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      z-index: 26;
+      pointer-events: none;
+      display: none;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    #mobile-hud-layer.visible {
+      display: block;
+    }
+    #mobile-camera-zone {
+      position: absolute;
+      inset: 0;
+      pointer-events: auto;
+      touch-action: none;
+      z-index: 1;
+    }
+    .mob-ctrl {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+      touch-action: none;
+      z-index: 4;
+      font-family: 'ChakraPetch', sans-serif;
+      color: var(--text-bright);
+      outline: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .mob-joystick {
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(16, 20, 25, 0.32) 0%, rgba(12, 14, 17, 0.66) 72%, rgba(152, 160, 168, 0.22) 100%);
+      border: 2px solid rgba(230, 226, 214, 0.28);
+      box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.55);
+    }
+    .mob-joystick.active {
+      border-color: rgba(230, 226, 214, 0.58);
+    }
+    .mob-joystick.sprinting {
+      border-color: rgba(216, 155, 50, 0.9);
+      box-shadow: 0 0 16px rgba(216, 155, 50, 0.35), inset 0 0 16px rgba(216, 155, 50, 0.22);
+    }
+    .mob-joystick-sprint-arc {
+      position: absolute;
+      top: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 44%;
+      height: 5px;
+      border-radius: 3px;
+      background: rgba(216, 155, 50, 0.32);
+      transition: background 0.12s ease;
+    }
+    .mob-joystick.sprinting .mob-joystick-sprint-arc {
+      background: #f0b23c;
+      box-shadow: 0 0 8px rgba(240, 178, 60, 0.8);
+    }
+    .mob-joystick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 42%;
+      height: 42%;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, rgba(244, 241, 232, 0.85), rgba(140, 148, 155, 0.65));
+      border: 2px solid rgba(12, 14, 17, 0.78);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
+      pointer-events: none;
+    }
+    .mob-btn-round {
+      border-radius: 50%;
+      border: 1.5px solid rgba(182, 190, 198, 0.38);
+      background: rgba(14, 17, 21, 0.74);
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      font-size: 11px;
+      line-height: 1.05;
+      cursor: pointer;
+      transition: transform 0.06s ease, border-color 0.08s ease, background 0.08s ease;
+    }
+    .mob-btn-round.pressed {
+      transform: translate(-50%, -50%) scale(0.92);
+      border-color: var(--text-bright);
+      background: rgba(42, 48, 56, 0.9);
+    }
+    .mob-btn-round.active {
+      border-color: var(--accent-amber);
+      background: rgba(216, 155, 50, 0.26);
+      color: #f7df9d;
+    }
+    .mob-btn-fire {
+      border: 2px solid rgba(201, 49, 38, 0.88);
+      background: radial-gradient(circle, rgba(201, 49, 38, 0.52) 0%, rgba(120, 22, 18, 0.78) 100%);
+      font-size: 13px;
+      box-shadow: 0 0 18px rgba(201, 49, 38, 0.35), inset 0 1px 0 rgba(255, 220, 210, 0.22);
+    }
+    .mob-btn-fire.pressed {
+      background: radial-gradient(circle, rgba(235, 62, 48, 0.85) 0%, rgba(165, 28, 22, 0.94) 100%);
+      border-color: #ffd0c9;
+    }
+    .mob-btn-fire-left {
+      display: none;
+      border: 2px solid rgba(56, 184, 207, 0.86);
+      background: radial-gradient(circle, rgba(56, 184, 207, 0.44) 0%, rgba(18, 72, 86, 0.78) 100%);
+      font-size: 12px;
+    }
+    .mob-btn-ads {
+      border-color: rgba(230, 226, 214, 0.48);
+      font-size: 12px;
+    }
+    .mob-btn-ads.active {
+      border-color: var(--accent-crimson);
+      background: rgba(201, 49, 38, 0.34);
+      color: #ffd8d4;
+    }
+    .mob-btn-xs { font-size: 10px; }
+    .mob-btn-melee { border-color: rgba(216, 155, 50, 0.48); }
+    .mob-btn-equip {
+      position: absolute;
+      overflow: hidden;
+    }
+    .mob-btn-equip.empty { opacity: 0.38 !important; }
+    .mob-btn-equip.cooking {
+      border-color: #ff5b4d;
+      box-shadow: 0 0 16px rgba(217, 56, 46, 0.75);
+    }
+    .mob-cook-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      opacity: 0.45;
+      pointer-events: none;
+    }
+    .mob-equip-lbl { font-size: 9px; letter-spacing: 0.05em; position: relative; z-index: 1; }
+    .mob-equip-cnt {
+      font-family: 'SpaceMono', monospace;
+      font-size: 13px;
+      font-weight: 700;
+      color: #f4f1e8;
+      position: relative;
+      z-index: 1;
+    }
+    .mob-btn-spec { border-color: rgba(56, 184, 207, 0.55); }
+    .mob-btn-proto {
+      display: none;
+      border-color: rgba(56, 184, 207, 0.75);
+      background: rgba(16, 56, 68, 0.78);
+      font-size: 9px;
+    }
+    .mob-btn-proto.ready {
+      box-shadow: 0 0 14px rgba(56, 184, 207, 0.55);
+      border-color: #7eeeff;
+    }
+    .mob-btn-deploy {
+      display: none;
+      border-color: rgba(63, 185, 114, 0.75);
+      background: rgba(18, 54, 34, 0.78);
+      font-size: 9px;
+    }
+    .mob-btn-interact {
+      display: none;
+      border-radius: 6px;
+      border: 1.5px solid rgba(216, 155, 50, 0.85);
+      background: linear-gradient(180deg, rgba(22, 26, 31, 0.92), rgba(11, 13, 16, 0.94));
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65), 0 0 12px rgba(216, 155, 50, 0.22);
+      padding: 6px 10px;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      cursor: pointer;
+    }
+    .mob-btn-interact.disabled {
+      border-color: rgba(152, 160, 168, 0.35);
+      opacity: 0.68 !important;
+    }
+    .mob-btn-interact.revive {
+      border-color: #3fb972;
+      box-shadow: 0 0 16px rgba(63, 185, 114, 0.45);
+    }
+    .mob-interact-mode {
+      font-family: 'SpaceMono', monospace;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 5px;
+      border-radius: 3px;
+      background: var(--accent-amber);
+      color: #0b0d10;
+      flex-shrink: 0;
+    }
+    .mob-btn-interact.revive .mob-interact-mode { background: #3fb972; }
+    .mob-interact-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text-bright);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 170px;
+    }
+    .mob-interact-cost {
+      font-family: 'SpaceMono', monospace;
+      font-size: 10px;
+      font-weight: 700;
+      color: #f0b23c;
+      flex-shrink: 0;
+    }
+    .mob-weapons-bar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 3px;
+      border-radius: 6px;
+      background: rgba(10, 12, 15, 0.72);
+      border: 1px solid rgba(152, 160, 168, 0.25);
+    }
+    .mob-weapons-bar.locked {
+      opacity: 0.45 !important;
+      pointer-events: none;
+    }
+    .mob-wpn-slot {
+      flex: 1 1 0;
+      min-width: 52px;
+      height: 100%;
+      border: 1px solid rgba(152, 160, 168, 0.28);
+      border-radius: 4px;
+      background: rgba(18, 22, 27, 0.85);
+      color: var(--text-dim);
+      font-family: 'ChakraPetch', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 4px;
+      cursor: pointer;
+    }
+    .mob-wpn-slot.active {
+      border-color: var(--accent-crimson);
+      background: rgba(201, 49, 38, 0.24);
+      color: var(--text-bright);
+    }
+    .mob-wpn-slot.mk2.active {
+      border-color: var(--accent-cyan);
+      background: rgba(56, 184, 207, 0.22);
+    }
+    .mob-wpn-idx { font-family: 'SpaceMono', monospace; font-size: 8px; opacity: 0.7; }
+    .mob-wpn-name { font-size: 9px; font-weight: 700; white-space: nowrap; }
+    .mob-wpn-ammo { font-family: 'SpaceMono', monospace; font-size: 9px; color: var(--text-bright); }
+    .mob-btn-util {
+      border-radius: 5px;
+      border: 1px solid rgba(152, 160, 168, 0.36);
+      background: rgba(12, 15, 19, 0.78);
+      color: var(--text-bright);
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .mob-btn-util.active {
+      border-color: var(--accent-amber);
+      color: #f0b23c;
+    }
+    .mob-btn-dev {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      width: 44px;
+      height: 44px;
+      pointer-events: auto;
+      touch-action: none;
+      z-index: 4;
+      border-color: rgba(56, 184, 207, 0.7);
+      color: #7eeeff;
+    }
+
+    /* Compact existing HUD margins when mobile controls are active (desktop untouched) */
+    body.mobile-hud-active #hud-controls-tag,
+    body.mobile-hud-active #pointer-hint,
+    body.mobile-hud-active #interact-prompt {
+      display: none !important;
+    }
+    body.mobile-hud-active #hud {
+      padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    }
+    body.mobile-hud-active .hud-bottom-left {
+      transform: scale(0.76);
+      transform-origin: bottom left;
+      bottom: max(6px, env(safe-area-inset-bottom));
+      left: max(8px, env(safe-area-inset-left));
+    }
+    body.mobile-hud-active .hud-bottom-right {
+      transform: scale(0.74);
+      transform-origin: bottom right;
+      bottom: max(6px, env(safe-area-inset-bottom));
+      right: max(8px, env(safe-area-inset-right));
+    }
+    body.mobile-hud-active .hud-top-left {
+      transform: scale(0.84);
+      transform-origin: top left;
+    }
+
+    /* Portrait Orientation Guidance Overlay (non-destructive) */
+    #mobile-orientation-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 95;
+      background: rgba(8, 10, 12, 0.92);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    #mobile-orientation-overlay.visible { display: flex; }
+    .mob-orient-card {
+      max-width: 340px;
+      width: 100%;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      border-top: 3px solid var(--accent-crimson);
+      padding: 22px 20px;
+      text-align: center;
+    }
+    .mob-orient-icon {
+      font-size: 38px;
+      color: var(--accent-crimson);
+      margin-bottom: 10px;
+    }
+    .mob-orient-title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--text-bright);
+      margin-bottom: 8px;
+    }
+    .mob-orient-sub {
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-dim);
+      margin-bottom: 16px;
+    }
+    .mob-orient-btn {
+      padding: 10px 16px;
+      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-bright);
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      cursor: pointer;
+    }
+
+    /* Mobile HUD Layout Editor */
+    #mobile-hud-editor {
+      position: fixed;
+      inset: 0;
+      z-index: 92;
+      background: rgba(8, 10, 13, 0.90);
+      display: none;
+      flex-direction: column;
+      touch-action: none;
+    }
+    #mobile-hud-editor.visible { display: flex; }
+    .mob-editor-stage {
+      position: relative;
+      flex: 1 1 auto;
+      width: 100%;
+      background-image:
+        linear-gradient(rgba(152, 160, 168, 0.08) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(152, 160, 168, 0.08) 1px, transparent 1px);
+      background-size: 40px 40px;
+      overflow: hidden;
+    }
+    .mob-ed-item {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      border-radius: 10px;
+      border: 1.5px dashed rgba(230, 226, 214, 0.55);
+      background: rgba(20, 24, 30, 0.82);
+      color: var(--text-bright);
+      font-family: 'SpaceMono', monospace;
+      font-size: 9px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 4px;
+      cursor: grab;
+      touch-action: none;
+    }
+    .mob-ed-item.selected {
+      border: 2px solid var(--accent-crimson);
+      background: rgba(201, 49, 38, 0.32);
+      box-shadow: 0 0 14px rgba(201, 49, 38, 0.55);
+      z-index: 6;
+    }
+    .mob-ed-item.hidden-item {
+      border-style: dotted;
+      color: var(--text-muted);
+    }
+    .mob-editor-toolbar {
+      background: var(--bg-panel);
+      border-top: 2px solid var(--accent-crimson);
+      padding: 10px 14px max(10px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 10;
+    }
+    .mob-editor-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .mob-editor-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--text-bright);
+    }
+    .mob-editor-hint {
+      font-family: 'SpaceMono', monospace;
+      font-size: 10px;
+      color: var(--text-dim);
+    }
+    .mob-editor-controls-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .mob-ed-field {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+    .mob-ed-badge {
+      font-family: 'SpaceMono', monospace;
+      font-size: 11px;
+      color: #f0b23c;
+      font-weight: 700;
+    }
+    .mob-editor-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    /* Compact landscape phone responsiveness (e.g. 844x390) — leaves desktop >=720px 100% untouched */
+    @media (max-height: 520px) {
+      .overlay-screen {
+        padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+        align-items: center;
+      }
+      .menu-card {
+        max-height: calc(100dvh - 16px);
+        overflow-y: auto;
+        padding: 12px 18px !important;
+        gap: 8px !important;
+      }
+      .game-title {
+        font-size: clamp(22px, 5.2vh, 30px) !important;
+        line-height: 1.02 !important;
+        margin-bottom: 2px !important;
+      }
+      .subtitle, .dossier-header-meta {
+        font-size: 10px !important;
+        margin-bottom: 4px !important;
+      }
+      .menu-stack {
+        gap: 6px !important;
+      }
+      .menu-btn {
+        padding: 7px 12px !important;
+        font-size: 12px !important;
+      }
+      .controls-summary,
+      .title-briefing-strip {
+        display: none !important;
+      }
+      .menu-frame {
+        max-height: calc(100dvh - 14px);
+        overflow-y: auto;
+        padding: 12px 18px !important;
+        gap: 6px !important;
+      }
+      #autodetect-banner {
+        padding: 7px 10px !important;
+        margin-top: 4px !important;
+      }
+      #autodetect-banner .dev-btn {
+        padding: 4px 8px !important;
+        font-size: 10px !important;
+      }
+      .settings-frame {
+        max-height: calc(100dvh - 16px) !important;
+        padding: 10px 14px !important;
+      }
+      .settings-scroll {
+        max-height: calc(100dvh - 150px) !important;
+      }
+      .mob-editor-toolbar {
+        padding: 6px 10px max(6px, env(safe-area-inset-bottom));
+        gap: 5px;
+      }
+      .mob-editor-hint { display: none; }
+    }
   </style>
 </head>
 <body>
@@ -2147,6 +3148,62 @@
       <div id="hud-quest-tracker">
         <div id="hud-quest-title">FACILITY PROTOCOL</div>
         <div id="hud-quest-step"></div>
+      </div>
+      <div id="harvester-hud" aria-live="polite">
+        <div class="harvester-hud-head">
+          <span id="harvester-hud-title">BKH-01 // RESEARCH WING</span>
+          <span id="harvester-hud-count" class="harvester-hud-count">0 / 15</span>
+        </div>
+        <div class="harvester-hud-track"><div id="harvester-hud-fill"></div></div>
+        <div class="harvester-hud-meta">
+          <span id="harvester-hud-status">STANDBY</span>
+          <span id="harvester-hud-total">0 / 3 CHARGED</span>
+        </div>
+      </div>
+      <div id="xr9-quest-hud" aria-live="polite">
+        <div class="xr9-quest-hud-head">
+          <span id="xr9-quest-hud-title">XR-9 UPGRADE</span>
+          <span id="xr9-quest-hud-progress">STEP 1/5</span>
+        </div>
+        <div class="xr9-quest-hud-step" id="xr9-quest-hud-step">LOCATE RESEARCH CLUE</div>
+        <div class="xr9-quest-hud-meta">
+          <span id="xr9-quest-hud-loc">RESEARCH WING</span>
+          <span id="xr9-quest-hud-harv">BKH-01: STANDBY</span>
+        </div>
+      </div>
+      <div id="genesis-hud" aria-live="polite">
+        <div class="genesis-hud-head">
+          <span id="genesis-hud-title">PROTOCOL: GENESIS</span>
+          <span id="genesis-hud-stage">STAGE 1/5</span>
+        </div>
+        <div class="genesis-hud-obj" id="genesis-hud-obj">CONTAINMENT DEBRIEF</div>
+        <div class="genesis-hud-meta">
+          <span id="genesis-hud-harv">HARVESTERS 0/3</span>
+          <span id="genesis-hud-xr9">XR-9 UPGRADED: 0/1</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="genesis-dialogue-box" aria-live="polite">
+      <div id="genesis-dlg-speaker">SUB-LEVEL ZERO INTERCOM</div>
+      <div id="genesis-dlg-text"></div>
+      <div id="genesis-dlg-meta"></div>
+    </div>
+
+    <div id="xr9-path-modal" role="dialog" aria-modal="true" aria-label="XR-9 Upgrade Path Calibration">
+      <div class="xr9-path-panel">
+        <div class="xr9-path-header">
+          <div>
+            <div class="xr9-path-title">SUB-LEVEL ZERO WORKBENCH // XR-9 PATH CALIBRATION</div>
+            <div class="xr9-path-sub">SELECT ONE UPGRADE PATH FOR THIS MATCH (PERMANENTLY LOCKED ONCE CHOSEN)</div>
+          </div>
+          <button type="button" class="xr9-path-btn" id="xr9-path-close">CLOSE</button>
+        </div>
+        <div class="xr9-path-grid" id="xr9-path-grid"></div>
+        <div class="xr9-path-actions">
+          <button type="button" class="xr9-path-btn recharge" id="xr9-path-recharge" style="display:none;">RECHARGE BASE XR-9 CELLS (1,500 PTS)</button>
+          <span class="xr9-path-sub" id="xr9-path-footer-note">ONLY 1 UPGRADED XR-9 REQUIRED ACROSS TEAM FOR PROTOCOL: GENESIS</span>
+        </div>
       </div>
     </div>
 
@@ -2264,7 +3321,7 @@
             <div class="points-plate">
               <span class="points-label">PTS</span>
               <span id="hud-points">500</span>
-              <span id="points-delta">+10</span>
+              <div id="points-feed" aria-hidden="true"></div>
             </div>
             <div class="health-bar-wrap">
               <div class="health-bar-header">
@@ -2310,8 +3367,11 @@
             <span class="ammo-slash">/</span>
             <span id="hud-ammo-reserve">80</span>
           </div>
+          <div id="hud-reload-bar-wrap"><div id="hud-reload-bar-fill"></div></div>
           <div class="ammo-divider"></div>
           <div id="hud-weapon-name">M9 SERVICE PISTOL</div>
+          <div id="hud-dual-badge">LMB LEFT • RMB RIGHT</div>
+          <div id="hud-weapon-slots"></div>
           <div id="hud-proto-special">[Q] SPECIAL READY</div>
         </div>
       </div>
@@ -2388,6 +3448,10 @@
         Original Cold-War underground survival experience built on Three.js WebGL2.<br>
         Typography: Chakra Petch &amp; Space Mono (SIL OFL 1.1).<br>
         Press <strong>F9</strong> in-game to access the isolated Developer Testing Sandbox.
+        <div id="lore-blackbox-entry" style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(78,242,200,0.28);display:none;">
+          <div style="color:#4ef2c8;font-weight:700;letter-spacing:0.06em;font-size:11px;">UNLOCKED LORE // PROJECT ECHO: BLACKBOX</div>
+          <div id="lore-blackbox-body" style="margin-top:4px;font-size:11px;line-height:1.45;color:#cfe2ee;"></div>
+        </div>
       </div>
 
       <div class="title-briefing-strip">
@@ -2502,6 +3566,7 @@
           <button id="tab-btn-graphics" class="settings-tab-btn">GRAPHICS</button>
           <button id="tab-btn-audio" class="settings-tab-btn">AUDIO</button>
           <button id="tab-btn-controls" class="settings-tab-btn active">CONTROLS</button>
+          <button id="tab-btn-mobile" class="settings-tab-btn">MOBILE</button>
         </div>
       </div>
       <div class="settings-scroll">
@@ -2671,6 +3736,137 @@
           </div>
           <div class="gfx-note" id="gfx-hw-info">Hardware detection ready. Changes apply immediately and are saved between sessions.</div>
         </div>
+
+        <!-- TAB 4: MOBILE CONTROLS -->
+        <div id="settings-panel-mobile" class="settings-tab-panel">
+          <div class="settings-section-title">PLATFORM &amp; TOUCH INPUT MODE</div>
+          <div class="preset-desc-bar" style="margin-bottom:12px;">
+            <span id="mob-env-status">Detected: Desktop Browser (Browser-Based Mobile Support)</span>
+            <button id="btn-mob-open-editor" class="dev-btn sm accent">CUSTOMIZE HUD LAYOUT</button>
+          </div>
+          <div class="slider-grid">
+            <div class="setting-row">
+              <label for="opt-mob-mode">Input Mode</label>
+              <div class="setting-ctrl">
+                <select id="opt-mob-mode" class="setting-select">
+                  <option value="auto">AUTO-DETECT</option>
+                  <option value="desktop">DESKTOP (KB + MOUSE)</option>
+                  <option value="mobile">MOBILE (TOUCH HUD)</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-preset">HUD Layout Preset</label>
+              <div class="setting-ctrl">
+                <select id="opt-mob-preset" class="setting-select">
+                  <option value="simple">SIMPLE</option>
+                  <option value="advanced">ADVANCED (CODM)</option>
+                  <option value="custom">CUSTOM</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section-title">TOUCH CAMERA &amp; SENSITIVITY</div>
+          <div class="slider-grid">
+            <div class="setting-row">
+              <label for="opt-mob-cam-sens">Camera Sensitivity</label>
+              <div class="setting-ctrl">
+                <input id="opt-mob-cam-sens" type="range" min="0.3" max="2.5" step="0.05" value="1.0">
+                <span class="setting-val" id="val-mob-cam-sens">1.00</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-ads-sens">ADS Sensitivity</label>
+              <div class="setting-ctrl">
+                <input id="opt-mob-ads-sens" type="range" min="0.2" max="1.5" step="0.05" value="0.65">
+                <span class="setting-val" id="val-mob-ads-sens">0.65</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-accel">Aim Acceleration</label>
+              <div class="setting-ctrl">
+                <input id="opt-mob-accel" type="range" min="0" max="1.0" step="0.05" value="0.25">
+                <span class="setting-val" id="val-mob-accel">25%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-gyro">Gyroscope Aim</label>
+              <div class="setting-ctrl">
+                <button id="opt-mob-gyro" class="kb-btn">OFF</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section-title">HUD SIZING, OPACITY &amp; ERGONOMICS</div>
+          <div class="slider-grid">
+            <div class="setting-row">
+              <label for="opt-mob-joy-size">Joystick Size</label>
+              <div class="setting-ctrl">
+                <input id="opt-mob-joy-size" type="range" min="0.7" max="1.4" step="0.05" value="1.0">
+                <span class="setting-val" id="val-mob-joy-size">100%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-joy-op">Joystick Opacity</label>
+              <div class="setting-ctrl">
+                <input id="opt-mob-joy-op" type="range" min="0.25" max="1.0" step="0.05" value="0.75">
+                <span class="setting-val" id="val-mob-joy-op">75%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-btn-size">Button Size</label>
+              <div class="setting-ctrl">
+                <input id="opt-mob-btn-size" type="range" min="0.7" max="1.4" step="0.05" value="1.0">
+                <span class="setting-val" id="val-mob-btn-size">100%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-btn-op">Button Opacity</label>
+              <div class="setting-ctrl">
+                <input id="opt-mob-btn-op" type="range" min="0.25" max="1.0" step="0.05" value="0.82">
+                <span class="setting-val" id="val-mob-btn-op">82%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-autosprint">Auto-Sprint</label>
+              <div class="setting-ctrl">
+                <button id="opt-mob-autosprint" class="kb-btn">ON</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-adsmode">ADS Mode</label>
+              <div class="setting-ctrl">
+                <select id="opt-mob-adsmode" class="setting-select">
+                  <option value="toggle">TOGGLE</option>
+                  <option value="hold">HOLD</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-firemode">Fire Button Behavior</label>
+              <div class="setting-ctrl">
+                <select id="opt-mob-firemode" class="setting-select">
+                  <option value="hold">STANDARD FIRE</option>
+                  <option value="tap_ads">ADS + FIRE</option>
+                </select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-lefthand">Left-Handed HUD</label>
+              <div class="setting-ctrl">
+                <button id="opt-mob-lefthand" class="kb-btn">OFF</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opt-mob-haptics">Haptic Feedback</label>
+              <div class="setting-ctrl">
+                <button id="opt-mob-haptics" class="kb-btn">ON</button>
+              </div>
+            </div>
+          </div>
+          <div class="gfx-note">Mobile controls operate as a browser-based touchscreen layer over the existing gameplay systems and remain separate from graphics presets.</div>
+        </div>
       </div>
       <div class="settings-footer">
         <button id="btn-settings-reset" class="cta-btn secondary" style="padding: 8px 16px; font-size: 12px;">RESET DEFAULTS</button>
@@ -2706,6 +3902,9 @@
           <div class="stat-label">TIME SURVIVED</div>
           <div class="stat-value" id="go-time">00:00</div>
         </div>
+      </div>
+      <div id="go-blackbox-badge" style="display:none;margin:0 auto 14px;padding:7px 14px;border:1px solid rgba(78,242,200,0.6);background:rgba(16,44,42,0.72);color:#4ef2c8;font-family:'Space Mono',monospace;font-size:12px;font-weight:700;letter-spacing:0.1em;text-align:center;">
+        BLACKBOX: DECRYPTED
       </div>
       <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
         <button id="btn-restart" class="cta-btn">REDEPLOY</button>

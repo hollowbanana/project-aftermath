@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { WeaponDef, WeaponId, WeaponOpticConfig } from './types';
+import { GraphicsPresetId, WeaponDef, WeaponId, WeaponOpticConfig } from './types';
 import {
   WeaponMaterialPalette,
   getEnergyMaterial,
   getTritiumSightMaterial,
   getWeaponMaterialPalette,
 } from './weaponMaterials';
+import { Xr9LodTier, resolveXr9LodTier } from './xr9Resonance';
 
 export interface OpticBuilders {
   buildTelescopicScope: (
@@ -277,7 +278,8 @@ export function buildOverhauledWeaponMesh(
   overclocked: boolean,
   accentHex: number,
   opticBuilders: OpticBuilders,
-  includeHands = false
+  includeHands = false,
+  graphicsPreset: GraphicsPresetId = 'medium'
 ): THREE.Group {
   const g = new THREE.Group();
   const pal = getWeaponMaterialPalette(overclocked, accentHex);
@@ -1134,7 +1136,454 @@ export function buildOverhauledWeaponMesh(
     return g;
   }
 
+  // =========================================================================
+  // 15. XR-9 RESONANCE EMITTER & FOUR-PATH UPGRADE VARIANTS
+  // Preserves the iconic Cold-War XR-9 silhouette while giving Borealis, Voltaic,
+  // Helios, and Singularity unmistakable variant-specific components & materials.
+  // 4-tier LOD optimization: Ultra, Medium, Low, Potato / Chromebook
+  // =========================================================================
+  if (
+    id === 'xr9_resonance' ||
+    id === 'xr9_borealis' ||
+    id === 'xr9_voltaic' ||
+    id === 'xr9_helios' ||
+    id === 'xr9_singularity'
+  ) {
+    const lod: Xr9LodTier = resolveXr9LodTier(graphicsPreset);
+    const segCyl = lod === 'ultra' ? 16 : lod === 'medium' ? 12 : lod === 'low' ? 10 : 8;
+    const segTorus = lod === 'ultra' ? 18 : lod === 'medium' ? 14 : lod === 'low' ? 10 : 8;
+    const coilCount = lod === 'ultra' ? 5 : lod === 'medium' ? 4 : 3;
+
+    const variantKey =
+      id === 'xr9_borealis'
+        ? 'borealis'
+        : id === 'xr9_voltaic'
+        ? 'voltaic'
+        : id === 'xr9_helios'
+        ? 'helios'
+        : id === 'xr9_singularity'
+        ? 'singularity'
+        : 'base';
+
+    // Variant-specific cached stencil markings & analog gauge
+    const markingsMat = getXr9MarkingsMaterial(variantKey);
+    const gaugeMat = getXr9AnalogGaugeMaterial();
+
+    // Variant-specific palette, core emissive, and glass tint
+    const receiverMat =
+      variantKey === 'borealis'
+        ? pal.researchSlate
+        : variantKey === 'voltaic'
+        ? pal.parkerized
+        : variantKey === 'helios'
+        ? pal.blued
+        : variantKey === 'singularity'
+        ? pal.polymer
+        : pal.parkerized;
+    const trimAccentMat =
+      variantKey === 'borealis'
+        ? pal.chrome
+        : variantKey === 'voltaic'
+        ? pal.brass
+        : variantKey === 'helios'
+        ? pal.copper
+        : variantKey === 'singularity'
+        ? pal.wornSteel
+        : pal.blued;
+
+    const glassTintHex =
+      variantKey === 'borealis'
+        ? 0xc4f6ff
+        : variantKey === 'voltaic'
+        ? 0x8cc8ff
+        : variantKey === 'helios'
+        ? 0xffc88a
+        : variantKey === 'singularity'
+        ? 0xc298ff
+        : 0xaad6e2;
+
+    const tubeGlassMat = new THREE.MeshStandardMaterial({
+      color: glassTintHex,
+      roughness: variantKey === 'borealis' ? 0.24 : 0.16,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    });
+
+    const cathodeFilamentMat =
+      variantKey === 'borealis'
+        ? getEnergyMaterial(0xbef7ff, 0x4ad8f5, 1.55)
+        : variantKey === 'voltaic'
+        ? getEnergyMaterial(0x7cc8ff, 0x2a8cff, 1.65)
+        : variantKey === 'helios'
+        ? getEnergyMaterial(0xffb84d, 0xff5a12, 1.75)
+        : variantKey === 'singularity'
+        ? getEnergyMaterial(0xc88aff, 0x7c2eff, 1.70)
+        : getEnergyMaterial(0xffb454, 0xe88628, 1.35);
+
+    const resonanceCoreMat =
+      variantKey === 'borealis'
+        ? getEnergyMaterial(0x6ce8ff, 0x30b4d8, 1.25)
+        : variantKey === 'voltaic'
+        ? getEnergyMaterial(0xffe066, 0x3c9aff, 1.35)
+        : variantKey === 'helios'
+        ? getEnergyMaterial(0xff7b29, 0xe64510, 1.35)
+        : variantKey === 'singularity'
+        ? getEnergyMaterial(0xa462ff, 0x6c24e0, 1.40)
+        : getEnergyMaterial(0x58d8e8, 0x269eb4, 1.05);
+
+    const cellStripMat =
+      variantKey === 'borealis'
+        ? getEnergyMaterial(0x8af0ff, 0x3ab8dc, 1.10)
+        : variantKey === 'voltaic'
+        ? getEnergyMaterial(0x66b8ff, 0x2e7ae6, 1.15)
+        : variantKey === 'helios'
+        ? getEnergyMaterial(0xff9238, 0xd84c14, 1.15)
+        : variantKey === 'singularity'
+        ? getEnergyMaterial(0xb97aff, 0x6f2ee0, 1.20)
+        : getEnergyMaterial(0x62e2f2, 0x2898ae, 0.95);
+
+    // 1. Heavy Dark Industrial Steel Receiver (shared XR-9 silhouette)
+    addMesh(g, new THREE.BoxGeometry(0.074, 0.082, 0.34), receiverMat, 0, 0.012, -0.01);
+    addMesh(g, new THREE.BoxGeometry(0.064, 0.016, 0.31), trimAccentMat, 0, 0.056, -0.02);
+    addMesh(g, new THREE.BoxGeometry(0.066, 0.026, 0.25), pal.blued, 0, -0.030, -0.01);
+
+    // Bolted reinforcement plates & variant stencil markings on left & right receiver flanks
+    if (lod !== 'potato') {
+      addMesh(g, new THREE.BoxGeometry(0.004, 0.056, 0.20), markingsMat, -0.0385, 0.014, 0.015, 0, Math.PI, 0, 'Xr9MarkingL');
+      addMesh(g, new THREE.BoxGeometry(0.004, 0.056, 0.20), markingsMat, 0.0385, 0.014, 0.015, 0, 0, 0, 'Xr9MarkingR');
+    } else {
+      addMesh(g, new THREE.BoxGeometry(0.078, 0.044, 0.18), trimAccentMat, 0, 0.014, 0.015);
+    }
+
+    // 2. Heavy Mechanical Charging / Vent Lever (left side, animated on fire & reload)
+    const bolt = new THREE.Group();
+    bolt.name = 'BoltHandle';
+    addMesh(bolt, new THREE.CylinderGeometry(0.006, 0.006, 0.038, 8), pal.wornSteel, -0.046, 0.030, -0.09, 0, 0, Math.PI / 2);
+    addMesh(bolt, new THREE.BoxGeometry(0.016, 0.022, 0.020), variantKey === 'helios' ? pal.copper : pal.bakelite, -0.064, 0.030, -0.09);
+    g.add(bolt);
+
+    // 3. Protected Vacuum-Tube / Variant Resonance Core
+    addMesh(g, new THREE.BoxGeometry(0.060, 0.050, 0.15), pal.polymer, 0, 0.016, -0.22);
+    addMesh(g, new THREE.CylinderGeometry(0.018, 0.018, 0.135, segCyl), tubeGlassMat, 0, 0.018, -0.22, Math.PI / 2, 0, 0, 'Xr9VacuumGlass');
+    if (variantKey === 'borealis') {
+      // Crystalline faceted cryo condenser core
+      addMesh(g, new THREE.CylinderGeometry(0.009, 0.009, 0.12, 6), cathodeFilamentMat, 0, 0.018, -0.22, Math.PI / 2, 0, 0, 'ProtoCore');
+    } else if (variantKey === 'singularity') {
+      // Suspended gravimetric singularity core orb + counter-rotating gimbal rings
+      addMesh(g, new THREE.OctahedronGeometry(0.014, 1), cathodeFilamentMat, 0, 0.018, -0.22, 0, 0, 0, 'ProtoCore');
+      addMesh(g, new THREE.TorusGeometry(0.024, 0.0032, 6, segTorus), resonanceCoreMat, 0, 0.018, -0.22, 0, 0, 0, 'ProtoRing2');
+      if (lod !== 'potato') {
+        addMesh(g, new THREE.TorusGeometry(0.029, 0.0026, 6, segTorus), pal.wornSteel, 0, 0.018, -0.22, Math.PI / 3, 0, 0, 'ProtoRing3');
+      }
+    } else {
+      addMesh(g, new THREE.CylinderGeometry(0.008, 0.008, 0.115, segCyl), cathodeFilamentMat, 0, 0.018, -0.22, Math.PI / 2, 0, 0, 'ProtoCore');
+    }
+    const socketMat = variantKey === 'borealis' ? pal.chrome : variantKey === 'singularity' ? pal.wornSteel : pal.brass;
+    addMesh(g, new THREE.CylinderGeometry(0.011, 0.011, 0.022, segCyl), socketMat, 0, 0.018, -0.154, Math.PI / 2);
+    addMesh(g, new THREE.CylinderGeometry(0.011, 0.011, 0.022, segCyl), socketMat, 0, 0.018, -0.286, Math.PI / 2);
+
+    // Protective cage bars around core
+    addMesh(g, new THREE.BoxGeometry(0.008, 0.008, 0.16), trimAccentMat, -0.036, 0.042, -0.22);
+    addMesh(g, new THREE.BoxGeometry(0.008, 0.008, 0.16), trimAccentMat, 0.036, 0.042, -0.22);
+    addMesh(g, new THREE.BoxGeometry(0.008, 0.008, 0.16), trimAccentMat, -0.036, -0.006, -0.22);
+    addMesh(g, new THREE.BoxGeometry(0.008, 0.008, 0.16), trimAccentMat, 0.036, -0.006, -0.22);
+
+    // 4. Heavy Accelerator Barrel + Variant-Specific Emitter Assembly
+    addBarrelWithCrown(g, pal.blued, boreMat, 0.016, 0.34, 0.018, -0.44, segCyl);
+    addMesh(g, new THREE.BoxGeometry(0.010, 0.014, 0.30), receiverMat, -0.034, 0.018, -0.43);
+    addMesh(g, new THREE.BoxGeometry(0.010, 0.014, 0.30), receiverMat, 0.034, 0.018, -0.43);
+
+    const coilStartZ = -0.315;
+    const coilSpan = 0.21;
+    const coilStep = coilCount > 1 ? coilSpan / (coilCount - 1) : 0;
+
+    if (variantKey === 'borealis') {
+      // Cryogenic twin frost-coolant feed tubes + frosted condenser collars + hexagonal shard diffuser
+      addMesh(g, new THREE.CylinderGeometry(0.007, 0.007, 0.28, segCyl), resonanceCoreMat, -0.044, 0.024, -0.43, Math.PI / 2, 0, 0, 'ProtoCanL');
+      addMesh(g, new THREE.CylinderGeometry(0.007, 0.007, 0.28, segCyl), resonanceCoreMat, 0.044, 0.024, -0.43, Math.PI / 2, 0, 0, 'ProtoCanR');
+      for (let i = 0; i < coilCount; i++) {
+        const cz = coilStartZ - i * coilStep;
+        addMesh(g, new THREE.CylinderGeometry(0.028, 0.028, 0.014, 6), pal.chrome, 0, 0.018, cz, Math.PI / 2);
+      }
+      // Flared hexagonal cryo-shard diffuser nozzle
+      addMesh(g, new THREE.CylinderGeometry(0.032, 0.022, 0.058, 6), pal.researchSlate, 0, 0.018, -0.605, Math.PI / 2);
+      addMesh(g, new THREE.TorusGeometry(0.028, 0.0042, 6, 6), resonanceCoreMat, 0, 0.018, -0.630, 0, 0, 0, 'ProtoRing1');
+    } else if (variantKey === 'voltaic') {
+      // Heavy copper Tesla coil windings + ceramic insulator discs + twin arc-discharge prongs
+      for (let i = 0; i < coilCount; i++) {
+        const cz = coilStartZ - i * coilStep;
+        const radius = 0.030 - i * 0.0012;
+        if (lod === 'potato') {
+          addMesh(g, new THREE.CylinderGeometry(radius, radius, 0.024, segCyl), pal.copper, 0, 0.018, cz, Math.PI / 2);
+        } else {
+          addMesh(g, new THREE.TorusGeometry(radius, 0.0076, 6, segTorus), pal.copper, 0, 0.018, cz);
+          addMesh(g, new THREE.TorusGeometry(radius + 0.003, 0.0028, 6, segTorus), pal.brass, 0, 0.018, cz + 0.012);
+        }
+      }
+      // Twin high-voltage Tesla emitter prongs flanking the muzzle
+      addMesh(g, new THREE.BoxGeometry(0.008, 0.012, 0.11), pal.brass, -0.028, 0.018, -0.635);
+      addMesh(g, new THREE.BoxGeometry(0.008, 0.012, 0.11), pal.brass, 0.028, 0.018, -0.635);
+      addMesh(g, new THREE.SphereGeometry(0.007, 8, 8), resonanceCoreMat, -0.028, 0.018, -0.692);
+      addMesh(g, new THREE.SphereGeometry(0.007, 8, 8), resonanceCoreMat, 0.028, 0.018, -0.692);
+      addMesh(g, new THREE.TorusGeometry(0.023, 0.0042, 6, segTorus), resonanceCoreMat, 0, 0.018, -0.618, 0, 0, 0, 'ProtoRing1');
+    } else if (variantKey === 'helios') {
+      // Louvered bronze thermal heat-sink shroud + pressurized plasma vent canisters + flared thermal nozzle
+      addMesh(g, new THREE.BoxGeometry(0.056, 0.010, 0.26), pal.copper, 0, 0.044, -0.43);
+      for (let i = 0; i < coilCount; i++) {
+        const cz = coilStartZ - i * coilStep;
+        addMesh(g, new THREE.BoxGeometry(0.068, 0.042, 0.014), pal.copper, 0, 0.018, cz);
+        if (lod !== 'potato') {
+          addMesh(g, new THREE.BoxGeometry(0.052, 0.008, 0.018), resonanceCoreMat, 0, 0.018, cz - 0.014);
+        }
+      }
+      // Twin side thermal vent canisters
+      addMesh(g, new THREE.CylinderGeometry(0.011, 0.011, 0.16, segCyl), pal.copper, -0.048, 0.006, -0.36, Math.PI / 2, 0, 0, 'ProtoCanL');
+      addMesh(g, new THREE.CylinderGeometry(0.011, 0.011, 0.16, segCyl), pal.copper, 0.048, 0.006, -0.36, Math.PI / 2, 0, 0, 'ProtoCanR');
+      // Heavy flared thermal plasma muzzle bell
+      addMesh(g, new THREE.CylinderGeometry(0.030, 0.020, 0.054, segCyl), pal.blued, 0, 0.018, -0.605, Math.PI / 2);
+      addMesh(g, new THREE.TorusGeometry(0.026, 0.0048, 6, segTorus), resonanceCoreMat, 0, 0.018, -0.628, 0, 0, 0, 'ProtoRing1');
+    } else if (variantKey === 'singularity') {
+      // Dark magnetic containment rings + tripartite gravity-shear focal prongs
+      for (let i = 0; i < coilCount; i++) {
+        const cz = coilStartZ - i * coilStep;
+        const radius = 0.029 - i * 0.001;
+        if (lod === 'potato') {
+          addMesh(g, new THREE.CylinderGeometry(radius, radius, 0.018, segCyl), pal.wornSteel, 0, 0.018, cz, Math.PI / 2);
+        } else {
+          addMesh(g, new THREE.TorusGeometry(radius, 0.006, 6, segTorus), pal.wornSteel, 0, 0.018, cz);
+        }
+      }
+      // Tripartite gravity-shear focal prongs around the muzzle
+      for (let pIdx = 0; pIdx < 3; pIdx++) {
+        const ang = (pIdx / 3) * Math.PI * 2 + Math.PI / 6;
+        const px = Math.cos(ang) * 0.028;
+        const py = 0.018 + Math.sin(ang) * 0.028;
+        addMesh(g, new THREE.BoxGeometry(0.009, 0.009, 0.10), pal.wornSteel, px, py, -0.63);
+        addMesh(g, new THREE.BoxGeometry(0.006, 0.006, 0.022), resonanceCoreMat, px, py, -0.682);
+      }
+      addMesh(g, new THREE.TorusGeometry(0.024, 0.0042, 6, segTorus), resonanceCoreMat, 0, 0.018, -0.618, 0, 0, 0, 'ProtoRing1');
+    } else {
+      // Base XR-9: Exposed wound copper resonance coils + industrial crown
+      for (let i = 0; i < coilCount; i++) {
+        const cz = coilStartZ - i * coilStep;
+        const radius = 0.028 - i * 0.0012;
+        if (lod === 'potato') {
+          addMesh(g, new THREE.CylinderGeometry(radius, radius, 0.022, segCyl), pal.copper, 0, 0.018, cz, Math.PI / 2);
+        } else {
+          addMesh(g, new THREE.TorusGeometry(radius, 0.0072, 6, segTorus), pal.copper, 0, 0.018, cz);
+          if (lod === 'ultra') {
+            addMesh(g, new THREE.TorusGeometry(radius + 0.002, 0.0024, 6, segTorus), pal.brass, 0, 0.018, cz + 0.010);
+          }
+        }
+      }
+      addMesh(g, new THREE.CylinderGeometry(0.024, 0.021, 0.044, segCyl), pal.blued, 0, 0.018, -0.60, Math.PI / 2);
+      addMesh(g, new THREE.TorusGeometry(0.022, 0.0038, 6, segTorus), resonanceCoreMat, 0, 0.018, -0.618, 0, 0, 0, 'ProtoRing1');
+    }
+
+    // 5. Visible Analog Gauges & Mechanical Adjustment Components
+    const gaugeHousing = new THREE.Group();
+    gaugeHousing.name = 'Xr9AnalogGauge';
+    gaugeHousing.position.set(-0.044, 0.042, 0.118);
+    gaugeHousing.rotation.set(0.12, -0.22, 0.14);
+    addMesh(gaugeHousing, new THREE.CylinderGeometry(0.018, 0.019, 0.014, segCyl), socketMat, 0, 0, 0, Math.PI / 2);
+    addMesh(gaugeHousing, new THREE.CircleGeometry(0.0155, segCyl), gaugeMat, 0, 0, 0.0075);
+    const needlePivot = new THREE.Group();
+    needlePivot.name = 'Xr9GaugeNeedle';
+    needlePivot.position.set(0, -0.004, 0.0085);
+    addMesh(needlePivot, new THREE.BoxGeometry(0.0018, 0.013, 0.001), pal.shellRed, 0, 0.005, 0);
+    gaugeHousing.add(needlePivot);
+    g.add(gaugeHousing);
+
+    if (lod !== 'potato') {
+      addMesh(g, new THREE.CylinderGeometry(0.010, 0.010, 0.014, 10), socketMat, 0.042, 0.026, -0.06, 0, 0, Math.PI / 2);
+      addMesh(g, new THREE.CylinderGeometry(0.006, 0.006, 0.012, 8), pal.wornSteel, 0.042, 0.004, -0.03, 0, 0, Math.PI / 2);
+      if (lod === 'ultra' || lod === 'medium') {
+        addMesh(g, new THREE.CylinderGeometry(0.013, 0.013, 0.012, segCyl), socketMat, 0.041, 0.030, 0.065, 0, 0, Math.PI / 2);
+        const leadMat = variantKey === 'borealis' ? pal.chrome : variantKey === 'singularity' ? pal.wornSteel : pal.copper;
+        addMesh(g, new THREE.CylinderGeometry(0.004, 0.004, 0.18, 6), leadMat, -0.040, -0.016, -0.24, Math.PI / 2);
+        addMesh(g, new THREE.CylinderGeometry(0.004, 0.004, 0.18, 6), leadMat, 0.040, -0.016, -0.24, Math.PI / 2);
+      }
+    }
+
+    // Insulated Cold-War ribbed polymer foregrip cradle
+    addMesh(g, new THREE.BoxGeometry(0.054, 0.034, 0.20), pal.polymer, 0, -0.028, -0.32);
+    if (lod === 'ultra' || lod === 'medium') {
+      for (let i = 0; i < 4; i++) {
+        addMesh(g, new THREE.BoxGeometry(0.058, 0.010, 0.018), pal.rubberGrip, 0, -0.032, -0.245 - i * 0.046);
+      }
+    }
+
+    // 6. Detachable Resonance Cell Magazine (WeaponMag, variant-tinted charge strip)
+    const mag = new THREE.Group();
+    mag.name = 'WeaponMag';
+    addMesh(mag, new THREE.BoxGeometry(0.044, 0.128, 0.076), pal.researchSlate, 0, -0.094, -0.092, -0.08);
+    addMesh(mag, new THREE.BoxGeometry(0.048, 0.016, 0.080), socketMat, 0, -0.156, -0.098, -0.08);
+    addMesh(mag, new THREE.BoxGeometry(0.046, 0.056, 0.014), cellStripMat, 0, -0.098, -0.062, -0.08);
+    g.add(mag);
+    addMesh(g, new THREE.BoxGeometry(0.054, 0.034, 0.088), pal.blued, 0, -0.036, -0.090);
+
+    // 7. Trigger assembly, bakelite/rubber carbine grip, and heavy Cold-War carbine stock
+    addTriggerAssembly(g, pal.blued, pal.wornSteel, -0.036, 0.035, 0.016);
+    addPistolGrip(g, pal.bakelite, pal.rubberGrip, -0.086, 0.094, 0.118, 0.22, 0.040);
+    addMesh(g, new THREE.BoxGeometry(0.052, 0.088, 0.24), pal.polymer, 0, -0.008, 0.265);
+    addMesh(g, new THREE.BoxGeometry(0.056, 0.022, 0.15), variantKey === 'singularity' ? pal.wornSteel : pal.bakelite, 0, 0.034, 0.255);
+    addMesh(g, new THREE.BoxGeometry(0.054, 0.096, 0.028), pal.rubberGrip, 0, -0.008, 0.388);
+
+    // 8. Transparent Cold-War Open Collimator Sight (aligned dead-on firing ray)
+    addPicatinnyRail(g, pal.blued, 0, 0.065, -0.035, 0.20, 0.024);
+    opticBuilders.buildOpenReflexSight(g, pal.blued, receiverMat, optic, false, 0.036, 0.028, 0.066, 0.0038);
+
+    if (includeHands) {
+      addFirstPersonHands(g, pal, [0, -0.090, 0.098], [0, -0.038, -0.32], 'both');
+    }
+    return g;
+  }
+
   return g;
+}
+
+const cachedXr9MarkingsMats = new Map<string, THREE.MeshStandardMaterial>();
+let cachedXr9GaugeMat: THREE.MeshStandardMaterial | null = null;
+
+function getXr9MarkingsMaterial(variantKey: 'base' | 'borealis' | 'voltaic' | 'helios' | 'singularity' = 'base'): THREE.MeshStandardMaterial {
+  const existing = cachedXr9MarkingsMats.get(variantKey);
+  if (existing) return existing;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 96;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const bgHex =
+      variantKey === 'borealis'
+        ? '#263946'
+        : variantKey === 'voltaic'
+        ? '#293445'
+        : variantKey === 'helios'
+        ? '#3b2c25'
+        : variantKey === 'singularity'
+        ? '#2c253b'
+        : '#333a42';
+    const accentHex =
+      variantKey === 'borealis'
+        ? '#6ce8ff'
+        : variantKey === 'voltaic'
+        ? '#ffe066'
+        : variantKey === 'helios'
+        ? '#ff8636'
+        : variantKey === 'singularity'
+        ? '#c288ff'
+        : '#d89b38';
+    const subTag =
+      variantKey === 'borealis'
+        ? 'BOREALIS'
+        : variantKey === 'voltaic'
+        ? 'VOLTAIC'
+        : variantKey === 'helios'
+        ? 'HELIOS'
+        : variantKey === 'singularity'
+        ? 'SINGULARITY'
+        : 'CHIMERA-0';
+    const footer =
+      variantKey === 'borealis'
+        ? 'CRYO-STATIC CONVERTER // MK-B'
+        : variantKey === 'voltaic'
+        ? 'ARC-TESLA RESONATOR // MK-V'
+        : variantKey === 'helios'
+        ? 'THERMAL-PLASMA EMITTER // MK-H'
+        : variantKey === 'singularity'
+        ? 'GRAVITY-SHEAR PROJECTOR // MK-S'
+        : 'RESONANCE EMITTER // PROTOTYPE 00';
+
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = '#56606b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, 248, 88);
+    ctx.fillStyle = '#1d2228';
+    for (const [rx, ry] of [
+      [14, 14],
+      [242, 14],
+      [14, 82],
+      [242, 82],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#e4dfd0';
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('XR-9', 22, 34);
+    ctx.fillStyle = accentHex;
+    ctx.font = 'bold 15px monospace';
+    ctx.fillText(subTag, 102, 34);
+    ctx.fillStyle = '#b0bcc6';
+    ctx.font = 'bold 10.5px monospace';
+    ctx.fillText(footer, 22, 66);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: 0.46,
+    metalness: 0.66,
+  });
+  cachedXr9MarkingsMats.set(variantKey, mat);
+  return mat;
+}
+
+function getXr9AnalogGaugeMaterial(): THREE.MeshStandardMaterial {
+  if (cachedXr9GaugeMat) return cachedXr9GaugeMat;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const cx = 64;
+    const cy = 64;
+    ctx.fillStyle = '#181c1a';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = '#d9d3be';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+    ctx.fill();
+    // Scale ticks
+    ctx.strokeStyle = '#242926';
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= 8; i++) {
+      const a = Math.PI * 0.8 + (i / 8) * Math.PI * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 38, cy + Math.sin(a) * 38);
+      ctx.lineTo(cx + Math.cos(a) * 50, cy + Math.sin(a) * 50);
+      ctx.stroke();
+    }
+    // Redline zone
+    ctx.strokeStyle = '#b82e24';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 44, Math.PI * 1.85, Math.PI * 2.2);
+    ctx.stroke();
+    // Center label
+    ctx.fillStyle = '#1e2422';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('kHz', cx, 92);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedXr9GaugeMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: 0.35,
+    metalness: 0.1,
+    emissive: 0x3a3220,
+    emissiveIntensity: 0.35,
+  });
+  return cachedXr9GaugeMat;
 }
 
 /**

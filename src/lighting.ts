@@ -299,6 +299,24 @@ const ZONE_PROFILES: Record<ZoneId, ZoneLightingProfile> = {
     lumOn: 0.70,
     lumOff: 0.36,
   }),
+  sublevel_zero: makeProfile({
+    dept: 'research',
+    fogHex: 0x091015,
+    fogFar: 0.026,
+    fogMed: 0.032,
+    fogNear: 0.039,
+    hemiSkyOn: 0x68889a,
+    hemiSkyOff: 0x5c4a3e,
+    hemiGroundOn: 0x1d2a32,
+    hemiGroundOff: 0x1d1714,
+    hemiOn: 1.08,
+    hemiOff: 0.90,
+    dirColor: 0xc8e4f0,
+    dirOn: 0.38,
+    dirOff: 0.30,
+    lumOn: 0.66,
+    lumOff: 0.38,
+  }),
 
   // --- MILITARY & SECURITY (cool industrial overhead + muted amber/tungsten concrete bounce) ---
   barracks: makeProfile({

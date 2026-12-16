@@ -12,9 +12,15 @@ import {
   LastShotTelemetry,
   MeleeWeaponDef,
   MeleeWeaponId,
+  MobileAdsMode,
+  MobileFireBehavior,
+  MobileHudPresetId,
+  MobileInputMode,
   OpticDiagnosticsSnapshot,
+  OrdnanceRewardCategory,
   PlayerSettings,
   PlayerStance,
+  PointFeedbackCategory,
   PowerUpType,
   ProjectEchoClueId,
   ProjectEchoRuntimeState,
@@ -28,6 +34,11 @@ import {
   ZombieMovementType,
   ZoneId,
 } from './types';
+import {
+  MobileControlsController,
+  MobileInteractionInfo,
+  parsePromptForMobile,
+} from './mobileControls';
 import { SoundEngine } from './audio';
 import { ExteriorWeatherSystem } from './weather';
 import {
@@ -59,7 +70,12 @@ import {
   createWeaponInstance,
   getEffectiveStats,
   getOrdnanceDisplayPoolIds,
+  getOrdnanceRelocationChance,
+  getOrdnanceRewardCategory,
+  getOrdnanceRoundTier,
+  getWeaponHandlingProfile,
   getWeaponOpticConfig,
+  getWeaponRarityTier,
   getOrdnancePoolWeights,
   rollOrdnanceWeapon,
 } from './weapons';
@@ -77,10 +93,32 @@ import {
 import { buildFacilityMap, FacilityMap } from './map';
 import { NavGrid, resolveCircleColliders } from './navgrid';
 import { ZombieManager } from './zombies';
-import { DroppedPowerUp, POWERUP_META, PowerUpManager } from './powerups';
+import { ALL_POWERUP_TYPES, DroppedPowerUp, POWERUP_META, PowerUpDropContext, PowerUpManager } from './powerups';
+import { runSurvivalCoopValidation } from './survivalCoop';
 import { TrapManager } from './traps';
 import { ALL_BUILDABLE_IDS, BUILDABLE_RECIPES, BuildableManager } from './buildables';
-import { saveBestRound } from './platform';
+import {
+  loadBlackboxLoreUnlockedAsync,
+  loadBlackboxLoreUnlockedSync,
+  saveBestRound,
+  saveBlackboxLoreUnlocked,
+} from './platform';
+import {
+  BLACKBOX_BONUS_POINTS,
+  BLACKBOX_LORE_ENTRY,
+  BLACKBOX_UPLOAD_DURATION_SEC,
+  BLACKBOX_VALVE_ORDER,
+  BLACKBOX_VALVE_TIMER_SEC,
+  BlackboxDevSnapshot,
+  BlackboxGaugeId,
+  BlackboxRuntimeState,
+  BlackboxTapeId,
+  BlackboxValveId,
+  createInitialBlackboxState,
+  getBlackboxStageLabel,
+  pickEligibleRewardStim,
+  runBlackboxCoopValidation,
+} from './blackboxQuest';
 import {
   KEYBIND_ACTION_LIST,
   SPECIAL_GRENADE_DEFS,
@@ -122,6 +160,93 @@ import {
   MapValidationReport,
   runAutomatedMapValidation,
 } from './mapDebug';
+import {
+  XR9_AMMO_TYPE_LABEL,
+  XR9_BOLT_MAX_LIFE,
+  XR9_BOLT_SPEED,
+  XR9_BOREALIS_ARMORED_CHILL_DURATION,
+  XR9_BOREALIS_BOLT_LIFE,
+  XR9_BOREALIS_BOLT_SPEED,
+  XR9_BOREALIS_CHILL_DURATION,
+  XR9_BOREALIS_CONE_SPREAD,
+  XR9_BOREALIS_FREEZE_DURATION,
+  XR9_BOREALIS_FREEZE_IMMUNITY_SEC,
+  XR9_BOREALIS_SHARD_COUNT,
+  XR9_BOREALIS_SHATTER_DAMAGE,
+  XR9_BOREALIS_SHATTER_RADIUS,
+  XR9_CHAIN_DAMAGE_MULT,
+  XR9_CHAIN_MAX_TARGETS,
+  XR9_CHAIN_RADIUS,
+  XR9_CHAIN_STANDARD_STAGGER_DURATION,
+  XR9_DISPLAY_NAME,
+  XR9_HELIOS_BOLT_LIFE,
+  XR9_HELIOS_BOLT_SPEED,
+  XR9_HELIOS_MAX_ACTIVE_ZONES,
+  XR9_HELIOS_ZONE_DURATION,
+  XR9_HELIOS_ZONE_RADIUS,
+  XR9_HELIOS_ZONE_TICK_DAMAGE,
+  XR9_HELIOS_ZONE_TICK_INTERVAL,
+  XR9_MAG_SIZE,
+  XR9_RESERVE_MAX,
+  XR9_SINGULARITY_ARMORED_BYPASS_RATIO,
+  XR9_SINGULARITY_BOLT_LIFE,
+  XR9_SINGULARITY_BOLT_SPEED,
+  XR9_SINGULARITY_MAX_ACTIVE_PULSES,
+  XR9_SINGULARITY_PULL_DURATION,
+  XR9_SINGULARITY_PULL_RADIUS,
+  XR9_SINGULARITY_PULL_SPEED,
+  XR9_SINGULARITY_SHOCKWAVE_DAMAGE,
+  XR9_SINGULARITY_SHOCKWAVE_RADIUS,
+  XR9_SINGULARITY_TICK_DAMAGE,
+  XR9_SINGULARITY_TICK_INTERVAL,
+  XR9_STANDARD_STAGGER_DURATION,
+  XR9_VARIANT_META,
+  XR9_VOLTAIC_AGILE_CHAIN_EVADE_CHANCE,
+  XR9_VOLTAIC_ARMOR_SHRED_MULT,
+  XR9_VOLTAIC_BOLT_LIFE,
+  XR9_VOLTAIC_BOLT_SPEED,
+  XR9_VOLTAIC_CHAIN_DECAY,
+  XR9_VOLTAIC_CHAIN_MAX_TARGETS,
+  XR9_VOLTAIC_CHAIN_RADIUS,
+  XR9_VOLTAIC_STUN_CHAIN,
+  XR9_VOLTAIC_STUN_PRIMARY,
+  XR9_WEAPON_ID,
+  Xr9UpgradeVariant,
+  Xr9VariantId,
+  Xr9WeaponId,
+  Xr9WorkbenchManager,
+  computeXr9EnemyDamageMult,
+  getXr9RechargeCost,
+  getXr9Variant,
+  getXr9VariantMeta,
+  getXr9WeaponIdForVariant,
+  isXr9Weapon,
+  runXr9SystemValidation,
+} from './xr9Resonance';
+import { summarizeXr9UpgradeInfrastructure } from './xr9UpgradeInfrastructure';
+import {
+  XR9_QUEST_PATHS,
+  Xr9UpgradeQuestManager,
+  runXr9UpgradeQuestValidation,
+} from './xr9UpgradeQuests';
+import {
+  BioKineticHarvesterManager,
+  HARVESTER_IDS,
+  HARVESTER_SPECS,
+  HarvesterId,
+  runHarvesterSystemValidation,
+} from './bioKineticHarvester';
+import {
+  GENESIS_CELL_A_INTERCOM_POS,
+  GENESIS_CELL_B_INTERCOM_POS,
+  GENESIS_ENCOUNTER_CONSOLE_POS,
+  GENESIS_TERMINAL_POS,
+  GenesisDialogueBeat,
+  GenesisExternalState,
+  GenesisStage,
+  ProtocolGenesisManager,
+  runProtocolGenesisValidation,
+} from './protocolGenesis';
 
 interface Tracer {
   line: THREE.Line;
@@ -132,7 +257,8 @@ interface Tracer {
 interface CryoOrbProjectile {
   kind: 'cryo_orb';
   mesh: THREE.Group;
-  light: THREE.PointLight;
+  lightColor: number;
+  lightIntensity: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   life: number;
@@ -147,7 +273,8 @@ interface SingularityOrbProjectile {
   kind: 'singularity_orb';
   mesh: THREE.Group;
   ringMesh: THREE.Mesh;
-  light: THREE.PointLight;
+  lightColor: number;
+  lightIntensity: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   state: 'flying' | 'active';
@@ -166,7 +293,8 @@ interface SingularityOrbProjectile {
 interface VortexPulseProjectile {
   kind: 'vortex_pulse_orb';
   mesh: THREE.Group;
-  light: THREE.PointLight;
+  lightColor: number;
+  lightIntensity: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   life: number;
@@ -181,7 +309,54 @@ interface VortexPulseProjectile {
   secondaryColor?: number;
 }
 
-type PrototypeProjectile = CryoOrbProjectile | SingularityOrbProjectile | VortexPulseProjectile;
+interface Xr9BoltProjectile {
+  kind: 'xr9_bolt';
+  variant: Xr9VariantId;
+  weaponId: Xr9WeaponId;
+  mesh: THREE.Group;
+  pooled: boolean;
+  lightColor: number;
+  lightIntensity: number;
+  pos: THREE.Vector3;
+  origin: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+  damage: number;
+  headshotMult: number;
+  effectiveRange: number;
+  maxFalloffRange: number;
+  minDamageMult: number;
+  trailTimer: number;
+}
+
+interface Xr9ThermalZone {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  mesh: THREE.Group;
+}
+
+interface Xr9GravityPulse {
+  x: number;
+  y: number;
+  z: number;
+  pullRadius: number;
+  shockwaveRadius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  mesh: THREE.Group;
+}
+
+type PrototypeProjectile =
+  | CryoOrbProjectile
+  | SingularityOrbProjectile
+  | VortexPulseProjectile
+  | Xr9BoltProjectile;
 
 interface ImpactParticle {
   mesh: THREE.Mesh;
@@ -310,6 +485,12 @@ class ProjectAftermathGame {
   private shockwaves: ShockwaveVfx[] = [];
   private pendingHoundStrikes: PendingHoundStrike[] = [];
   private prototypeProjectiles: PrototypeProjectile[] = [];
+  private xr9BoltPool: THREE.Group[] = [];
+  private xr9ThermalZones: Xr9ThermalZone[] = [];
+  private xr9ThermalZonePool: THREE.Group[] = [];
+  private xr9GravityPulses: Xr9GravityPulse[] = [];
+  private xr9GravityPulsePool: THREE.Group[] = [];
+  private xr9WorkbenchMgr = new Xr9WorkbenchManager();
   private raycaster = new THREE.Raycaster();
   private sparkGeo = new THREE.BoxGeometry(0.045, 0.045, 0.045);
   private sparkMats = new Map<number, THREE.MeshBasicMaterial>();
@@ -404,6 +585,7 @@ class ProjectAftermathGame {
   private defibMachineRemoved = false;
   private downedWithDefib = false;
   private startingPistolOverclocked = false;
+  private roundRepairPointsEarned = 0;
   private dataCoresFound = 0;
   private claimedQuestRewards = new Set<string>();
   // 3-Tier Quest Overhaul Runtime Trackers
@@ -414,6 +596,47 @@ class ProjectAftermathGame {
   private echoCompleted = false;
   private echoRewardGranted = false;
   private echoLogTimer = 0;
+  // Medium Easter Egg: PROJECT ECHO: BLACKBOX independent per-match state
+  private blackboxState: BlackboxRuntimeState = createInitialBlackboxState();
+  private blackboxDefenseSpawnTimer = 0;
+  private blackboxTapeSpinTimer = 0;
+  private blackboxDialErrorTimer = 0;
+  private blackboxLorePersisted = loadBlackboxLoreUnlockedSync();
+  private blackboxCoopPlayerCount = 1; // 1 = solo, 2..4 = simulated co-op scaling
+  // Phase 6.7.4: Bio-Kinetic Harvester System
+  private harvesterMgr!: BioKineticHarvesterManager;
+  private elHarvesterHud = document.getElementById('harvester-hud');
+  private elHarvesterHudTitle = document.getElementById('harvester-hud-title');
+  private elHarvesterHudCount = document.getElementById('harvester-hud-count');
+  private elHarvesterHudFill = document.getElementById('harvester-hud-fill');
+  private elHarvesterHudStatus = document.getElementById('harvester-hud-status');
+  private elHarvesterHudTotal = document.getElementById('harvester-hud-total');
+  // Phase 6.7.5: XR-9 Four-Path Upgrade Quests
+  private xr9QuestMgr!: Xr9UpgradeQuestManager;
+  private xr9PathModalOpen = false;
+  private elXr9QuestHud = document.getElementById('xr9-quest-hud');
+  private elXr9QuestHudTitle = document.getElementById('xr9-quest-hud-title');
+  private elXr9QuestHudProgress = document.getElementById('xr9-quest-hud-progress');
+  private elXr9QuestHudStep = document.getElementById('xr9-quest-hud-step');
+  private elXr9QuestHudLoc = document.getElementById('xr9-quest-hud-loc');
+  private elXr9QuestHudHarv = document.getElementById('xr9-quest-hud-harv');
+  private elXr9PathModal = document.getElementById('xr9-path-modal');
+  private elXr9PathGrid = document.getElementById('xr9-path-grid');
+  private elXr9PathClose = document.getElementById('xr9-path-close');
+  private elXr9PathRecharge = document.getElementById('xr9-path-recharge');
+  // Phase 6.7.6: PROTOCOL: GENESIS Main Easter Egg Progression Integration
+  private genesisMgr!: ProtocolGenesisManager;
+  private elGenesisHud = document.getElementById('genesis-hud');
+  private elGenesisHudTitle = document.getElementById('genesis-hud-title');
+  private elGenesisHudStage = document.getElementById('genesis-hud-stage');
+  private elGenesisHudObj = document.getElementById('genesis-hud-obj');
+  private elGenesisHudHarv = document.getElementById('genesis-hud-harv');
+  private elGenesisHudXr9 = document.getElementById('genesis-hud-xr9');
+  private elGenesisDlgBox = document.getElementById('genesis-dialogue-box');
+  private elGenesisDlgSpeaker = document.getElementById('genesis-dlg-speaker');
+  private elGenesisDlgText = document.getElementById('genesis-dlg-text');
+  private elGenesisDlgMeta = document.getElementById('genesis-dlg-meta');
+  private genesisAlarmFogColor = new THREE.Color(0x280c0a);
   private vortexAmbushTriggered = false;
   private vortexAmbushCleared = false;
   private cryoSequenceStep = 0;
@@ -489,6 +712,7 @@ class ProjectAftermathGame {
   private reloadTimer = 0;
   private reloadDurationTotal = 1.5;
   private reloading = false;
+  private reloadMagSeatPlayed = false;
   private inspectTimer = 0;
   private readonly inspectDuration = 2.2;
   private adsBlend = 0;
@@ -497,12 +721,15 @@ class ProjectAftermathGame {
   private recoilPitch = 0;
   private recoilRoll = 0;
   private weaponDrawTimer = 0;
-  private readonly weaponDrawDuration = 0.20;
+  private weaponDrawDuration = 0.20;
   private sprintAnimBlend = 0;
+  private viewmodelLandDip = 0;
+  private viewmodelAirOffset = 0;
   private actionCycleTimer = 0;
   private actionCycleDuration = 0.42;
   private slideBlowback = 0;
   private bobPhase = 0;
+  private projectileLightPool: THREE.PointLight[] = [];
   private hitmarkerTimer = 0;
   private hitmarkerHead = false;
   private hitmarkerHeadKill = false;
@@ -549,7 +776,23 @@ class ProjectAftermathGame {
   private roundBannerTimer = 0;
   private powerUpBannerTimer = 0;
   private toastTimer = 0;
-  private pointsDeltaTimer = 0;
+  // Smooth animated HUD points counter & pooled floating notifications (Addendum)
+  private displayedPoints = 500;
+  private pointsCounterAnimState: 'idle' | 'earning' | 'spending' = 'idle';
+  private pointsCascadeSlot = 0;
+  private lastPointsSpawnTime = -10;
+  private pointsFeedPool: Array<{
+    el: HTMLDivElement;
+    active: boolean;
+    age: number;
+    duration: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    amount: number;
+    category: PointFeedbackCategory;
+  }> = [];
   private exteriorWeather: ExteriorWeatherSystem | null = null;
   private lightingCtrl: LightingController | null = null;
 
@@ -587,12 +830,22 @@ class ProjectAftermathGame {
   private elEchoMeta = document.getElementById('echo-terminal-meta')!;
   private elSbEchoRow = document.getElementById('sb-echo-row')!;
   private elSbEchoStatus = document.getElementById('sb-echo-status')!;
+  private elSbBlackboxRow = document.getElementById('sb-blackbox-row');
+  private elSbBlackboxStatus = document.getElementById('sb-blackbox-status');
+  private elSbBlackboxClueRow = document.getElementById('sb-blackbox-clue-row');
+  private elGoBlackboxBadge = document.getElementById('go-blackbox-badge');
+  private elLoreBlackboxEntry = document.getElementById('lore-blackbox-entry');
+  private elLoreBlackboxBody = document.getElementById('lore-blackbox-body');
   private elRound = document.getElementById('hud-round')!;
   private elPoints = document.getElementById('hud-points')!;
-  private elPointsDelta = document.getElementById('points-delta')!;
+  private elPointsFeed = document.getElementById('points-feed')!;
   private elHealthNum = document.getElementById('hud-health-num')!;
   private elHealthFill = document.getElementById('hud-health-fill')!;
   private elStimBar = document.getElementById('stim-bar')!;
+  private perkBadgeEls = new Map<StimId, HTMLDivElement>();
+  private shieldChipEl: HTMLDivElement | null = null;
+  private deployableChipEl: HTMLDivElement | null = null;
+  private lastInteractPromptHtml = '';
   private elStance = document.getElementById('hud-stance')!;
   private elWeaponName = document.getElementById('hud-weapon-name')!;
   private elAmmoMag = document.getElementById('hud-ammo-mag')!;
@@ -602,6 +855,11 @@ class ProjectAftermathGame {
   private elSpecialLabel = document.getElementById('hud-special-label')!;
   private elSpecialCount = document.getElementById('hud-special-count')!;
   private elReloadStatus = document.getElementById('hud-reload-status')!;
+  private elReloadBarWrap = document.getElementById('hud-reload-bar-wrap')!;
+  private elReloadBarFill = document.getElementById('hud-reload-bar-fill')!;
+  private elWeaponSlots = document.getElementById('hud-weapon-slots')!;
+  private elDualBadge = document.getElementById('hud-dual-badge')!;
+  private lastHudSlotsHtml = '';
   private elInteract = document.getElementById('interact-prompt')!;
   private elCrosshair = document.getElementById('crosshair')!;
   private elHitmarker = document.getElementById('hitmarker')!;
@@ -646,9 +904,11 @@ class ProjectAftermathGame {
   private elTabBtnControls = document.getElementById('tab-btn-controls')!;
   private elTabBtnAudio = document.getElementById('tab-btn-audio')!;
   private elTabBtnGraphics = document.getElementById('tab-btn-graphics')!;
+  private elTabBtnMobile = document.getElementById('tab-btn-mobile')!;
   private elPanelControls = document.getElementById('settings-panel-controls')!;
   private elPanelAudio = document.getElementById('settings-panel-audio')!;
   private elPanelGraphics = document.getElementById('settings-panel-graphics')!;
+  private elPanelMobile = document.getElementById('settings-panel-mobile')!;
   private elOperatorPortrait = document.getElementById('hud-operator-portrait');
   private elFragDisc = document.getElementById('hud-frag-disc');
   private elSpecialWrap = document.getElementById('hud-special-wrap');
@@ -673,7 +933,17 @@ class ProjectAftermathGame {
   private elFpsHudWarn = document.getElementById('fps-hud-warn')!;
 
   private graphicsPipeline!: GraphicsPipelineController;
-  private settingsTab: 'controls' | 'graphics' | 'audio' = 'graphics';
+  private mobileCtrl!: MobileControlsController;
+  private lastMobileInteraction: MobileInteractionInfo = {
+    visible: false,
+    label: '',
+    costText: '',
+    holdMode: false,
+    canTrigger: false,
+    isRevive: false,
+    revivePct: 0,
+  };
+  private settingsTab: 'controls' | 'graphics' | 'audio' | 'mobile' = 'graphics';
   private pausePendingConfirm: 'restart' | 'mainmenu' | null = null;
   private lastHudRound = -1;
   private lastHudPoints = -1;
@@ -785,6 +1055,14 @@ class ProjectAftermathGame {
     this.muzzleLight.position.set(0, 0.05, -0.62);
     this.camera.add(this.muzzleLight);
 
+    // Pre-allocate 2 permanently-attached projectile lights (toggled via intensity = 0; zero shader recompiles)
+    for (let i = 0; i < 2; i++) {
+      const pl = new THREE.PointLight(0x38f2ff, 0, 11.5, 1.5);
+      pl.position.set(0, -40, 0);
+      this.scene.add(pl);
+      this.projectileLightPool.push(pl);
+    }
+
     this.controls = new PointerLockControls(this.camera, this.canvas);
     this.controls.pointerSpeed = this.settings.sensitivity;
     this.timer = new THREE.Timer();
@@ -804,6 +1082,74 @@ class ProjectAftermathGame {
     this.bindInputs();
     this.renderSettingsUI();
     this.refreshKeybindLabels();
+    this.mobileCtrl = new MobileControlsController({
+      getSettings: () => this.settings.mobile,
+      saveSettings: () => savePlayerSettings(this.settings),
+      getInvertY: () => this.settings.invertY,
+      isPlaying: () => this.screen === 'playing' && !this.settingsOpen && !this.devPanelOpen,
+      unlockAudio: () => this.sound.unlock(),
+      rotateCamera: (deltaYaw, deltaPitch) => {
+        if (this.screen !== 'playing' || this.settingsOpen || this.devPanelOpen) return;
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ').setFromQuaternion(this.camera.quaternion);
+        euler.y += deltaYaw;
+        euler.x = THREE.MathUtils.clamp(euler.x + deltaPitch, -Math.PI / 2, Math.PI / 2);
+        this.camera.quaternion.setFromEuler(euler);
+      },
+      fireDualWieldHand: (hand) => {
+        if (this.screen !== 'playing' || this.settingsOpen || this.devPanelOpen) return;
+        this.fireDualWieldHand(hand);
+      },
+      triggerReload: () => this.tryStartReload(),
+      triggerJump: () => this.handleActionPress(this.settings.keybinds.jump),
+      triggerCrouch: () => this.handleActionPress(this.settings.keybinds.crouch),
+      triggerProne: () => this.handleActionPress(this.settings.keybinds.prone),
+      triggerMelee: () => this.tryMeleeAttack(),
+      triggerInteractTap: () => {
+        if (this.screen !== 'playing' || this.settingsOpen || this.devPanelOpen) return;
+        this.interactPressedThisFrame = true;
+      },
+      switchWeaponSlot: (slot) => {
+        if (this.screen !== 'playing' || this.lastStandActive || this.downed) return;
+        if (slot >= 0 && slot < this.loadout.length) {
+          this.switchWeapon(slot);
+        }
+      },
+      startCookFrag: () => this.startCookFrag('MobileFrag'),
+      releaseCookedFrag: () => {
+        if (this.cookingFrag) this.releaseCookedFrag();
+      },
+      triggerSpecialGrenade: () => this.tryThrowSpecialGrenade(),
+      triggerProtoSpecial: () => this.triggerPrototypeSpecialAttack(),
+      triggerDeployBuildable: () => {
+        if (this.downed || this.devFlightMode || this.devNoclipMode || !this.buildableMgr) return;
+        if (this.tryDeployBuildableInFront()) {
+          const rName = this.buildableMgr.activeDeployable
+            ? BUILDABLE_RECIPES[this.buildableMgr.activeDeployable].name.toUpperCase()
+            : 'BUILDABLE DEFENSE EQUIPMENT';
+          this.showToast(`DEPLOYED ${rName}!`);
+        } else {
+          this.showToast('CANNOT DEPLOY (CRAFT AT WORKBENCH OR CLEAR SPACE)');
+        }
+      },
+      triggerPause: () => this.pauseGame(),
+      toggleScoreboard: () => {
+        if (this.screen !== 'playing') return;
+        this.scoreboardVisible = !this.scoreboardVisible;
+        this.elScoreboard.classList.toggle('visible', this.scoreboardVisible);
+        if (this.scoreboardVisible) this.updateScoreboardUI();
+      },
+      toggleDevPanel: () => {
+        if (this.devModeActive) this.toggleDeveloperPanel();
+      },
+      onMobileActiveChanged: (active) => {
+        if (active && this.controls.isLocked) {
+          this.controls.unlock();
+        }
+        if (active) {
+          this.elPointerHint.classList.remove('visible');
+        }
+      },
+    });
     this.registerWindowHandle();
     this.initAsync();
   }
@@ -824,6 +1170,17 @@ class ProjectAftermathGame {
 
   private async initAsync(): Promise<void> {
     this.settings = await loadPlayerSettingsAsync();
+    this.mobileCtrl?.refreshActivation();
+    this.mobileCtrl?.applyLayout();
+    loadBlackboxLoreUnlockedAsync()
+      .then((unlocked) => {
+        if (unlocked) {
+          this.blackboxLorePersisted = true;
+          this.blackboxState.loreUnlocked = true;
+          this.syncBlackboxVisuals();
+        }
+      })
+      .catch(() => {});
     this.applySettings();
 
     this.facility = await buildFacilityMap(this.scene);
@@ -858,6 +1215,126 @@ class ProjectAftermathGame {
     this.zombieMgr.onArmorBroken = (x, y, z) => {
       this.spawnImpactSparks(new THREE.Vector3(x, y, z), 0xffe28a, 16);
       this.spawnImpactSparks(new THREE.Vector3(x, y, z), 0x44f0ff, 10);
+    };
+    this.harvesterMgr = new BioKineticHarvesterManager(this.scene, this.facility.harvesters, {
+      onActivate: (h) => {
+        this.sound.playHarvesterActivate();
+        this.showToast(`${h.code} ACTIVATED — ELIMINATE ${h.lockedRequiredKills} HOSTILES IN RANGE`);
+      },
+      onAbsorb: (_h, _pos, ratio) => {
+        this.sound.playHarvesterAbsorb(ratio);
+      },
+      onNearComplete: (h) => {
+        this.sound.playHarvesterNearComplete();
+        this.showToast(`${h.code} (${h.zoneLabel}) APPROACHING FULL CHARGE`);
+      },
+      onComplete: (h, allCompleted) => {
+        this.sound.playHarvesterComplete();
+        this.showToast(
+          allCompleted
+            ? `${h.code} CHARGED — ALL 3 BIO-KINETIC HARVESTERS LOCKED`
+            : `${h.code} (${h.zoneLabel}) FULLY CHARGED & LOCKED`
+        );
+      },
+    });
+    this.harvesterMgr.setGraphicsPreset(this.settings.graphics.preset);
+    this.xr9QuestMgr = new Xr9UpgradeQuestManager(this.xr9WorkbenchMgr, this.harvesterMgr);
+    this.genesisMgr = new ProtocolGenesisManager(this.harvesterMgr, this.xr9WorkbenchMgr, this.xr9QuestMgr, {
+      onDialogueStart: (beat: GenesisDialogueBeat) => {
+        this.renderGenesisDialogue(beat);
+        if (this.facility?.vance) {
+          if (beat.speaker === 'VANCE') {
+            this.facility.vance.setDialogueState(true, beat.vanceMood ?? 'pragmatic');
+            this.facility.vance.triggerDialogueGesture(beat.vanceMood ?? 'pragmatic');
+          } else if (beat.vanceMood) {
+            this.facility.vance.setDialogueState(false, beat.vanceMood);
+          }
+        }
+        if (this.facility?.julian) {
+          if (beat.speaker === 'JULIAN') {
+            this.facility.julian.setDialogueState(true, beat.julianMood ?? 'analytical');
+            this.facility.julian.triggerDialogueGesture(beat.julianMood ?? 'analytical');
+          } else if (beat.julianMood) {
+            this.facility.julian.setDialogueState(false, beat.julianMood);
+          }
+        }
+      },
+      onDialogueEnd: () => {
+        this.renderGenesisDialogue(null);
+        this.facility?.vance?.setDialogueState(false, 'serious');
+        this.facility?.julian?.setDialogueState(false, 'composed');
+      },
+      onAudioCue: (cue) => {
+        this.sound.playGenesisCue(cue);
+      },
+      onStageChanged: (nextStage, prevStage) => {
+        this.devController?.log('info', 'GENESIS', `Stage transition ${prevStage} -> ${nextStage}.`);
+        if (nextStage === 1) {
+          this.spawnImpactSparks(
+            new THREE.Vector3(GENESIS_TERMINAL_POS.x, GENESIS_TERMINAL_POS.y + 1.2, GENESIS_TERMINAL_POS.z),
+            0x6ce8ff,
+            18
+          );
+          this.showToast('PROTOCOL: GENESIS ACTIVATED — SUB-LEVEL ZERO INTERCOMS UNSEALED');
+        } else if (nextStage === 3) {
+          this.showToast('HARVESTERS & XR-9 READY — RETURN TO SUB-LEVEL ZERO TERMINAL');
+        } else if (nextStage === 4) {
+          this.spawnImpactSparks(
+            new THREE.Vector3(GENESIS_TERMINAL_POS.x, GENESIS_TERMINAL_POS.y + 1.2, GENESIS_TERMINAL_POS.z),
+            0xff5238,
+            24
+          );
+          this.spawnImpactSparks(new THREE.Vector3(29.1, -6.5, -70.6), 0xff8c24, 24);
+          this.showToast('WARNING: FACILITY ENERGY DIVERTED TO CELL A — CONTAINMENT ALARM!');
+        } else if (nextStage === 5) {
+          this.showToast('PREPARATION WINDOW OPEN — STAGE AT CENTRAL TESTING CHAMBER WHEN READY');
+        } else if (nextStage === 6) {
+          this.showToast('VANCE ENCOUNTER STAGED — CENTRAL TESTING CHAMBER READY');
+        }
+        this.updateHUD();
+      },
+      onBaseXr9AccessGranted: () => {
+        this.xr9WorkbenchMgr.setComponentsReady('local', true);
+      },
+    });
+    this.elXr9PathClose?.addEventListener('click', () => this.closeXr9PathModal());
+    this.elXr9PathRecharge?.addEventListener('click', () => {
+      this.tryRechargeLocalBaseXr9FromModal();
+    });
+    this.zombieMgr.onEnemyDefeated = (z) => {
+      if (this.harvesterMgr) {
+        const spawnSource =
+          z.spawnSource ??
+          (z.questTag ? 'quest' : z.type === 'ember_hound' ? (this.isSpecialRound ? 'special_round' : 'round') : 'round');
+        this.harvesterMgr.recordAuthoritativeEnemyDefeat({
+          enemyId: z.id,
+          enemyType: z.type,
+          spawnSource,
+          x: z.root.position.x,
+          y: z.root.position.y,
+          z: z.root.position.z,
+          currentRound: this.round,
+          isSpecialRound: this.isSpecialRound,
+          killerPlayerId: 'local',
+        });
+      }
+      if (this.xr9QuestMgr) {
+        const qRes = this.xr9QuestMgr.recordEnemyDefeatForQuests(z.id, z.type, 'local');
+        for (const cred of qRes.creditedPlayers) {
+          if (cred.playerId !== 'local') continue;
+          const pDef = XR9_QUEST_PATHS[cred.variant];
+          if (cred.stepCompleted) {
+            const nextStep = pDef.steps[3];
+            this.sound.playQuestStep();
+            this.showToast(`${pDef.shortName} STEP 3/5 COMPLETE — NEXT: ${nextStep.title.toUpperCase()} (${nextStep.locationLabel})`);
+            this.devController?.log('info', 'XR-9 QUEST', `${pDef.shortName} Step 3 combat objective completed.`);
+          } else {
+            this.sound.playEchoClue();
+            this.showToast(`${pDef.shortName} SURGE PROGRESS: ${cred.progress}/${cred.target}`);
+          }
+          this.updateHUD();
+        }
+      }
     };
     this.powerUpMgr = new PowerUpManager(this.scene);
     this.trapMgr = new TrapManager(this.facility.traps, this.sound);
@@ -1012,6 +1489,9 @@ class ProjectAftermathGame {
       this.zombieMgr.setSimplifiedEffects(g.effectsQuality === 'off' || g.effectsQuality === 'low');
     }
     this.bossMgr?.applyGraphicsSettings(g);
+    this.facility?.vance?.applyGraphicsSettings(g);
+    this.facility?.julian?.applyGraphicsSettings(g);
+    this.harvesterMgr?.setGraphicsPreset(g.preset);
     this.elFpsHud.classList.toggle('visible', g.showFpsCounter);
     this.fpsHudUpdateTimer = 1;
     if (g.showFpsCounter) {
@@ -1019,6 +1499,10 @@ class ProjectAftermathGame {
     }
     if (window.game?.state) {
       window.game.state.graphicsPreset = g.preset;
+    }
+    const activeW = this.loadout[this.activeSlot];
+    if (activeW && isXr9Weapon(activeW.id) && !(this.downed && this.lastStandActive)) {
+      this.rebuildViewmodel();
     }
   }
 
@@ -1105,7 +1589,7 @@ class ProjectAftermathGame {
     fwd.normalize();
     const base = new THREE.Vector3(
       this.playerX + fwd.x * 4.5,
-      Math.max(0.8, this.playerY - 0.3),
+      this.playerY - 0.3,
       this.playerZ + fwd.z * 4.5
     );
     const colors = [0xffa038, 0x38d6f0, 0xd980ff, 0xff4422];
@@ -1185,9 +1669,18 @@ class ProjectAftermathGame {
 
   private isSprintingForward(): boolean {
     if (this.downed || !this.grounded || this.diving || this.stance !== 'standing') return false;
-    const movingForward = this.isActionHeld('moveForward') || this.activeInputs.has('ArrowUp');
-    const isAds = this.adsOverride || this.isActionHeld('ads');
-    return this.isActionHeld('sprint') && movingForward && !isAds && !this.reloading && !this.cookingFrag;
+    const mobileActive = this.mobileCtrl?.isActive() ?? false;
+    const movingForward =
+      this.isActionHeld('moveForward') ||
+      this.activeInputs.has('ArrowUp') ||
+      (mobileActive && this.mobileCtrl.moveY > 0.25);
+    const isAds =
+      this.adsOverride ||
+      this.isActionHeld('ads') ||
+      (mobileActive && this.mobileCtrl.isAdsRequested());
+    const wantSprintInput =
+      this.isActionHeld('sprint') || (mobileActive && this.mobileCtrl.isSprinting());
+    return wantSprintInput && movingForward && !isAds && !this.reloading && !this.cookingFrag;
   }
 
   private tryInitiateTacticalDive(): boolean {
@@ -1314,20 +1807,23 @@ class ProjectAftermathGame {
     }
   }
 
-  private setSettingsTab(tab: 'controls' | 'graphics' | 'audio'): void {
+  private setSettingsTab(tab: 'controls' | 'graphics' | 'audio' | 'mobile'): void {
     this.settingsTab = tab;
     this.elTabBtnControls.classList.toggle('active', tab === 'controls');
     this.elTabBtnAudio.classList.toggle('active', tab === 'audio');
     this.elTabBtnGraphics.classList.toggle('active', tab === 'graphics');
+    this.elTabBtnMobile.classList.toggle('active', tab === 'mobile');
     this.elPanelControls.classList.toggle('active', tab === 'controls');
     this.elPanelAudio.classList.toggle('active', tab === 'audio');
     this.elPanelGraphics.classList.toggle('active', tab === 'graphics');
+    this.elPanelMobile.classList.toggle('active', tab === 'mobile');
   }
 
-  private openSettings(returnTo: 'title' | 'paused', initialTab: 'controls' | 'graphics' | 'audio' = 'graphics'): void {
+  private openSettings(returnTo: 'title' | 'paused', initialTab: 'controls' | 'graphics' | 'audio' | 'mobile' = 'graphics'): void {
     this.settingsOpen = true;
     this.settingsReturnScreen = returnTo;
     this.rebindingAction = null;
+    this.mobileCtrl?.clearAllInputs();
     this.elTitle.classList.remove('visible');
     this.elPause.classList.remove('visible');
     this.elSettings.classList.add('visible');
@@ -1415,6 +1911,87 @@ class ProjectAftermathGame {
       row.appendChild(lbl);
       row.appendChild(btn);
       this.elKeybindList.appendChild(row);
+    }
+
+    this.renderMobileSettingsUI();
+  }
+
+  private renderMobileSettingsUI(): void {
+    const m = this.settings.mobile;
+    const env = this.mobileCtrl ? this.mobileCtrl.getEnvironment() : null;
+    const statusEl = document.getElementById('mob-env-status');
+    if (statusEl && env) {
+      const modeLabel = this.mobileCtrl.isActive() ? 'ACTIVE' : 'INACTIVE';
+      statusEl.textContent = `Detected: ${env.platformLabel} • Touch HUD: ${modeLabel} (Browser-Based Support)`;
+    }
+    const modeSel = document.getElementById('opt-mob-mode') as HTMLSelectElement | null;
+    if (modeSel) modeSel.value = m.inputMode;
+    const presetSel = document.getElementById('opt-mob-preset') as HTMLSelectElement | null;
+    if (presetSel) presetSel.value = m.layoutPreset;
+
+    const camSens = document.getElementById('opt-mob-cam-sens') as HTMLInputElement | null;
+    const camVal = document.getElementById('val-mob-cam-sens');
+    if (camSens) camSens.value = m.cameraSensitivity.toFixed(2);
+    if (camVal) camVal.textContent = m.cameraSensitivity.toFixed(2);
+
+    const adsSens = document.getElementById('opt-mob-ads-sens') as HTMLInputElement | null;
+    const adsVal = document.getElementById('val-mob-ads-sens');
+    if (adsSens) adsSens.value = m.adsSensitivity.toFixed(2);
+    if (adsVal) adsVal.textContent = m.adsSensitivity.toFixed(2);
+
+    const accel = document.getElementById('opt-mob-accel') as HTMLInputElement | null;
+    const accelVal = document.getElementById('val-mob-accel');
+    if (accel) accel.value = m.aimAcceleration.toFixed(2);
+    if (accelVal) accelVal.textContent = `${Math.round(m.aimAcceleration * 100)}%`;
+
+    const gyroBtn = document.getElementById('opt-mob-gyro');
+    if (gyroBtn) {
+      gyroBtn.textContent = m.gyroscopeEnabled ? 'ON' : 'OFF';
+      gyroBtn.classList.toggle('listening', m.gyroscopeEnabled);
+    }
+
+    const joySz = document.getElementById('opt-mob-joy-size') as HTMLInputElement | null;
+    const joySzVal = document.getElementById('val-mob-joy-size');
+    if (joySz) joySz.value = m.joystickSize.toFixed(2);
+    if (joySzVal) joySzVal.textContent = `${Math.round(m.joystickSize * 100)}%`;
+
+    const joyOp = document.getElementById('opt-mob-joy-op') as HTMLInputElement | null;
+    const joyOpVal = document.getElementById('val-mob-joy-op');
+    if (joyOp) joyOp.value = m.joystickOpacity.toFixed(2);
+    if (joyOpVal) joyOpVal.textContent = `${Math.round(m.joystickOpacity * 100)}%`;
+
+    const btnSz = document.getElementById('opt-mob-btn-size') as HTMLInputElement | null;
+    const btnSzVal = document.getElementById('val-mob-btn-size');
+    if (btnSz) btnSz.value = m.buttonSize.toFixed(2);
+    if (btnSzVal) btnSzVal.textContent = `${Math.round(m.buttonSize * 100)}%`;
+
+    const btnOp = document.getElementById('opt-mob-btn-op') as HTMLInputElement | null;
+    const btnOpVal = document.getElementById('val-mob-btn-op');
+    if (btnOp) btnOp.value = m.buttonOpacity.toFixed(2);
+    if (btnOpVal) btnOpVal.textContent = `${Math.round(m.buttonOpacity * 100)}%`;
+
+    const autoSprintBtn = document.getElementById('opt-mob-autosprint');
+    if (autoSprintBtn) {
+      autoSprintBtn.textContent = m.autoSprint ? 'ON' : 'OFF';
+      autoSprintBtn.classList.toggle('listening', m.autoSprint);
+    }
+
+    const adsModeSel = document.getElementById('opt-mob-adsmode') as HTMLSelectElement | null;
+    if (adsModeSel) adsModeSel.value = m.adsMode;
+
+    const fireModeSel = document.getElementById('opt-mob-firemode') as HTMLSelectElement | null;
+    if (fireModeSel) fireModeSel.value = m.fireButtonBehavior;
+
+    const leftBtn = document.getElementById('opt-mob-lefthand');
+    if (leftBtn) {
+      leftBtn.textContent = m.leftHanded ? 'ON' : 'OFF';
+      leftBtn.classList.toggle('listening', m.leftHanded);
+    }
+
+    const hapBtn = document.getElementById('opt-mob-haptics');
+    if (hapBtn) {
+      hapBtn.textContent = m.hapticsEnabled ? 'ON' : 'OFF';
+      hapBtn.classList.toggle('listening', m.hapticsEnabled);
     }
   }
 
@@ -1519,6 +2096,8 @@ class ProjectAftermathGame {
       savePlayerSettings(this.settings);
       this.applySettings();
       this.applyGraphicsSettings();
+      this.mobileCtrl?.refreshActivation();
+      this.mobileCtrl?.applyLayout();
       this.renderSettingsUI();
       this.refreshKeybindLabels();
     });
@@ -1527,6 +2106,98 @@ class ProjectAftermathGame {
     this.elTabBtnControls.addEventListener('click', () => this.setSettingsTab('controls'));
     this.elTabBtnAudio.addEventListener('click', () => this.setSettingsTab('audio'));
     this.elTabBtnGraphics.addEventListener('click', () => this.setSettingsTab('graphics'));
+    this.elTabBtnMobile.addEventListener('click', () => this.setSettingsTab('mobile'));
+
+    // Mobile Controls Settings bindings
+    document.getElementById('btn-mob-open-editor')?.addEventListener('click', () => {
+      this.mobileCtrl?.openHudEditor();
+    });
+    document.getElementById('opt-mob-mode')?.addEventListener('change', (e) => {
+      const val = (e.target as HTMLSelectElement).value as MobileInputMode;
+      this.settings.mobile.inputMode = val;
+      savePlayerSettings(this.settings);
+      this.mobileCtrl?.refreshActivation();
+      this.mobileCtrl?.applyLayout();
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-preset')?.addEventListener('change', (e) => {
+      const val = (e.target as HTMLSelectElement).value as MobileHudPresetId;
+      this.settings.mobile.layoutPreset = val;
+      savePlayerSettings(this.settings);
+      this.mobileCtrl?.applyLayout();
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-cam-sens')?.addEventListener('input', (e) => {
+      this.settings.mobile.cameraSensitivity = Number((e.target as HTMLInputElement).value);
+      savePlayerSettings(this.settings);
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-ads-sens')?.addEventListener('input', (e) => {
+      this.settings.mobile.adsSensitivity = Number((e.target as HTMLInputElement).value);
+      savePlayerSettings(this.settings);
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-accel')?.addEventListener('input', (e) => {
+      this.settings.mobile.aimAcceleration = Number((e.target as HTMLInputElement).value);
+      savePlayerSettings(this.settings);
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-gyro')?.addEventListener('click', async () => {
+      const next = !this.settings.mobile.gyroscopeEnabled;
+      await this.mobileCtrl?.setGyroscopeEnabled(next);
+      savePlayerSettings(this.settings);
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-joy-size')?.addEventListener('input', (e) => {
+      this.settings.mobile.joystickSize = Number((e.target as HTMLInputElement).value);
+      savePlayerSettings(this.settings);
+      this.mobileCtrl?.applyLayout();
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-joy-op')?.addEventListener('input', (e) => {
+      this.settings.mobile.joystickOpacity = Number((e.target as HTMLInputElement).value);
+      savePlayerSettings(this.settings);
+      this.mobileCtrl?.applyLayout();
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-btn-size')?.addEventListener('input', (e) => {
+      this.settings.mobile.buttonSize = Number((e.target as HTMLInputElement).value);
+      savePlayerSettings(this.settings);
+      this.mobileCtrl?.applyLayout();
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-btn-op')?.addEventListener('input', (e) => {
+      this.settings.mobile.buttonOpacity = Number((e.target as HTMLInputElement).value);
+      savePlayerSettings(this.settings);
+      this.mobileCtrl?.applyLayout();
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-autosprint')?.addEventListener('click', () => {
+      this.settings.mobile.autoSprint = !this.settings.mobile.autoSprint;
+      savePlayerSettings(this.settings);
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-adsmode')?.addEventListener('change', (e) => {
+      this.settings.mobile.adsMode = (e.target as HTMLSelectElement).value as MobileAdsMode;
+      savePlayerSettings(this.settings);
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-firemode')?.addEventListener('change', (e) => {
+      this.settings.mobile.fireButtonBehavior = (e.target as HTMLSelectElement).value as MobileFireBehavior;
+      savePlayerSettings(this.settings);
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-lefthand')?.addEventListener('click', () => {
+      this.settings.mobile.leftHanded = !this.settings.mobile.leftHanded;
+      savePlayerSettings(this.settings);
+      this.mobileCtrl?.applyLayout();
+      this.renderMobileSettingsUI();
+    });
+    document.getElementById('opt-mob-haptics')?.addEventListener('click', () => {
+      this.settings.mobile.hapticsEnabled = !this.settings.mobile.hapticsEnabled;
+      savePlayerSettings(this.settings);
+      this.renderMobileSettingsUI();
+    });
 
     // Auto-detect banner actions on Title Screen
     document.getElementById('btn-autodetect-accept')?.addEventListener('click', () => {
@@ -1730,7 +2401,16 @@ class ProjectAftermathGame {
     window.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('wheel', (e) => {
-      if (this.screen !== 'playing' || this.settingsOpen || this.devPanelOpen || this.loadout.length < 2) return;
+      if (
+        this.screen !== 'playing' ||
+        this.settingsOpen ||
+        this.devPanelOpen ||
+        this.downed ||
+        this.lastStandActive ||
+        this.loadout.length < 2
+      ) {
+        return;
+      }
       if (Math.abs(e.deltaY) > 4) {
         const dir = e.deltaY > 0 ? 1 : this.loadout.length - 1;
         this.switchWeapon((this.activeSlot + dir) % this.loadout.length);
@@ -1743,6 +2423,28 @@ class ProjectAftermathGame {
       if (this.devController.isRebindingShortcut()) {
         e.preventDefault();
         this.devController.handleShortcutRebindKey(code);
+        return;
+      }
+
+      if (this.xr9PathModalOpen) {
+        if (code === 'Escape') {
+          e.preventDefault();
+          this.closeXr9PathModal();
+          return;
+        }
+        const digitMap: Record<string, Xr9UpgradeVariant> = {
+          Digit1: 'borealis',
+          Digit2: 'voltaic',
+          Digit3: 'helios',
+          Digit4: 'singularity',
+        };
+        const chosen = digitMap[code];
+        if (chosen) {
+          e.preventDefault();
+          const btn = this.elXr9PathGrid?.querySelector(`[data-xr9-select-path="${chosen}"]`) as HTMLButtonElement | null;
+          btn?.click();
+          return;
+        }
         return;
       }
 
@@ -1767,7 +2469,9 @@ class ProjectAftermathGame {
       }
 
       if (code === 'Escape') {
-        if (this.devPanelOpen) {
+        if (this.mobileCtrl?.isEditorOpen()) {
+          this.mobileCtrl.closeHudEditor(false);
+        } else if (this.devPanelOpen) {
           this.toggleDeveloperPanel(false);
         } else if (this.settingsOpen) {
           this.closeSettings();
@@ -1835,6 +2539,7 @@ class ProjectAftermathGame {
 
     window.addEventListener('blur', () => {
       this.activeInputs.clear();
+      this.mobileCtrl?.clearAllInputs();
       this.sprintLockedFromDive = false;
       if (this.cookingFrag) {
         this.releaseCookedFrag();
@@ -1847,7 +2552,7 @@ class ProjectAftermathGame {
       this.elPointerHint.classList.remove('visible');
     });
     this.controls.addEventListener('unlock', () => {
-      if (this.screen === 'playing' && !this.settingsOpen && !this.devPanelOpen) {
+      if (this.screen === 'playing' && !this.settingsOpen && !this.devPanelOpen && !this.mobileCtrl?.isActive()) {
         this.elPointerHint.classList.add('visible');
       }
     });
@@ -1937,6 +2642,7 @@ class ProjectAftermathGame {
   }
 
   private safeLockPointer(): void {
+    if (this.mobileCtrl?.isActive()) return;
     if (this.controls.isLocked) return;
     const now = performance.now();
     if (now - this.lastPointerUnlockTime < 1250) return;
@@ -1965,6 +2671,7 @@ class ProjectAftermathGame {
     this.activeInputs.clear();
     this.points = 500;
     this.totalPointsEarned = 500;
+    this.resetPointsFeedback();
     this.kills = 0;
     this.headshots = 0;
     this.meleeKills = 0;
@@ -1983,12 +2690,19 @@ class ProjectAftermathGame {
     this.unlockedZones = new Set<ZoneId>(['lab']);
     this.openDoors = new Set<string>();
     this.ownedStims = new Set<StimId>();
+    this.perkBadgeEls.clear();
+    this.shieldChipEl = null;
+    this.deployableChipEl = null;
+    this.elStimBar.innerHTML = '';
+    this.lastInteractPromptHtml = '';
     this.emergencyDefibPurchases = 0;
     this.defibMachineRemoved = false;
     this.downedWithDefib = false;
     this.startingPistolOverclocked = false;
+    this.roundRepairPointsEarned = 0;
     this.setEmergencyDefibMachineRemoved(false);
     this.dataCoresFound = 0;
+    this.harvesterMgr?.reset(['local']);
     this.claimedQuestRewards.clear();
     this.vortexAmbushTriggered = false;
     this.vortexAmbushCleared = false;
@@ -2050,6 +2764,11 @@ class ProjectAftermathGame {
     this.applySettings();
 
     // Reset weapons, grenades & melee
+    this.xr9WorkbenchMgr.resetAll();
+    this.xr9QuestMgr?.resetAll();
+    this.genesisMgr?.reset();
+    this.renderGenesisDialogue(null);
+    this.closeXr9PathModal();
     this.loadout = [createWeaponInstance('m9_pistol')];
     this.activeSlot = 0;
     this.reloading = false;
@@ -2149,10 +2868,13 @@ class ProjectAftermathGame {
       ped.light.intensity = 1.2;
     }
     this.resetProjectEcho(true);
+    this.resetBlackbox(true);
     const loc0 = this.facility.ordnanceLocations[0];
     const ol = this.facility.ordnanceLocker;
     ol.locationIndex = 0;
     ol.usesAtLocation = 0;
+    ol.totalRelocations = 0;
+    ol.activeUserId = null;
     ol.state = 'idle';
     ol.timer = 0;
     ol.rolledWeaponId = null;
@@ -2166,12 +2888,15 @@ class ProjectAftermathGame {
     if (ol.lid) ol.lid.rotation.x = 0;
     ol.previewGroup.clear();
     ol.prototypeBeam.visible = false;
+    if (ol.rarityRing) ol.rarityRing.visible = false;
 
     const oc = this.facility.overclockStation;
     oc.state = 'idle';
     oc.timer = 0;
     oc.storedWeapon = null;
+    oc.transformedMeshShown = false;
     oc.previewGroup.clear();
+    if (oc.forgeRing) oc.forgeRing.visible = false;
 
     this.facility.setPowerState(false);
     this.navGrid.setColliders(this.facility.colliders, this.openDoors);
@@ -2255,6 +2980,7 @@ class ProjectAftermathGame {
     this.elDevPanel.classList.remove('visible');
     this.scoreboardVisible = false;
     this.activeInputs.clear();
+    this.mobileCtrl?.clearAllInputs();
     this.elScoreboard.classList.remove('visible');
     this.elPause.classList.add('visible');
     this.elPointerHint.classList.remove('visible');
@@ -2283,6 +3009,8 @@ class ProjectAftermathGame {
 
   private triggerGameOver(): void {
     this.screen = 'gameover';
+    this.mobileCtrl?.clearAllInputs();
+    this.sound.stopBlackboxFinalTransmission();
     this.bossMgr?.onPlayerGameOver();
     this.devPanelOpen = false;
     this.elDevPanel.classList.remove('visible');
@@ -2301,6 +3029,9 @@ class ProjectAftermathGame {
     document.getElementById('go-points')!.textContent = String(this.totalPointsEarned);
     document.getElementById('go-time')!.textContent =
       `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    if (this.elGoBlackboxBadge) {
+      this.elGoBlackboxBadge.style.display = this.blackboxState.completed ? 'block' : 'none';
+    }
     if (!this.devModeUsedInSession) {
       saveBestRound(this.round).catch(() => {});
     }
@@ -2308,6 +3039,7 @@ class ProjectAftermathGame {
 
   private beginRound(r: number, forceSpecial = false): void {
     this.round = r;
+    this.roundRepairPointsEarned = 0;
     this.powerUpMgr?.onNewRound();
     this.clearPendingHoundStrikes();
     this.lastHoundKillPos = null;
@@ -2378,24 +3110,242 @@ class ProjectAftermathGame {
     this.toastTimer = 2.8;
   }
 
-  private addPoints(amount: number, eligibleForDouble = true): void {
+  private ensurePointsFeedPool(): void {
+    if (this.pointsFeedPool.length > 0 || !this.elPointsFeed) return;
+    const poolSize = 16;
+    for (let i = 0; i < poolSize; i++) {
+      const el = document.createElement('div');
+      el.className = 'pts-float';
+      this.elPointsFeed.appendChild(el);
+      this.pointsFeedPool.push({
+        el,
+        active: false,
+        age: 0,
+        duration: 1.0,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        amount: 0,
+        category: 'hit',
+      });
+    }
+  }
+
+  private resetPointsFeedback(): void {
+    this.displayedPoints = this.points;
+    this.lastHudPoints = this.points;
+    this.pointsCounterAnimState = 'idle';
+    this.pointsCascadeSlot = 0;
+    this.lastPointsSpawnTime = -10;
+    this.elPoints.textContent = this.points.toLocaleString('en-US');
+    this.elPoints.classList.remove('earning', 'spending', 'bump');
+    for (const item of this.pointsFeedPool) {
+      item.active = false;
+      item.age = 0;
+      item.el.classList.remove('active');
+      item.el.style.opacity = '0';
+    }
+  }
+
+  private getMaxConcurrentPointFloats(): number {
+    return this.settings?.graphics.particleQuality === 'minimal' ? 8 : 16;
+  }
+
+  private spawnFloatingPoints(finalAmount: number, category: PointFeedbackCategory): void {
+    if (finalAmount === 0) return;
+    this.ensurePointsFeedPool();
+    if (this.pointsFeedPool.length === 0) return;
+
+    const maxConcurrent = Math.min(this.pointsFeedPool.length, this.getMaxConcurrentPointFloats());
+
+    // Pick first inactive slot within current performance cap, or recycle oldest active slot
+    let slot = this.pointsFeedPool.find((p, idx) => idx < maxConcurrent && !p.active);
+    if (!slot) {
+      let oldest = this.pointsFeedPool[0];
+      for (let i = 1; i < maxConcurrent; i++) {
+        if (this.pointsFeedPool[i].age > oldest.age) {
+          oldest = this.pointsFeedPool[i];
+        }
+      }
+      slot = oldest;
+    }
+
+    // Controlled cascade staggering when multiple rewards occur rapidly
+    const now = this.timeSurvived;
+    const rapid = now - this.lastPointsSpawnTime < 0.42;
+    this.lastPointsSpawnTime = now;
+    if (rapid) {
+      this.pointsCascadeSlot = (this.pointsCascadeSlot + 1) % 5;
+    } else {
+      this.pointsCascadeSlot = 0;
+    }
+
+    const isSpend = finalAmount < 0 || category === 'spend';
+    const laneOffsetsX = [0, 56, 16, 72, 32];
+    const startX = laneOffsetsX[this.pointsCascadeSlot];
+    let startY = isSpend ? 6 : -4;
+
+    // Guarantee clean vertical separation from all active floats so simultaneous rewards never overlap
+    for (let pass = 0; pass < 8; pass++) {
+      let collided = false;
+      for (let i = 0; i < maxConcurrent; i++) {
+        const other = this.pointsFeedPool[i];
+        if (!other.active || other === slot) continue;
+        if (Math.abs(other.x - startX) < 110 && Math.abs(other.y - startY) < 22) {
+          startY = isSpend ? Math.max(startY + 22, other.y + 22) : Math.min(startY - 22, other.y - 22);
+          collided = true;
+          break;
+        }
+      }
+      if (!collided) break;
+    }
+
+    // Clamp vertical start so rapid cascades stay in lower-left HUD and never approach crosshair
+    startY = Math.max(-150, Math.min(34, startY));
+
+    const isEmphasized = category === 'headshot' || category === 'melee' || category === 'powerup';
+    slot.active = true;
+    slot.age = 0;
+    slot.duration = isSpend ? 0.92 : isEmphasized ? 1.15 : 0.98;
+    slot.x = startX;
+    slot.y = startY;
+    slot.vx = isSpend ? 6 : 12;
+    // Uniform upward velocity ensures newer floats never overtake older floats mid-flight
+    slot.vy = isSpend ? 22 : -44;
+    slot.amount = finalAmount;
+    slot.category = category;
+
+    const sign = finalAmount > 0 ? '+' : '';
+    const formatted = `${sign}${finalAmount.toLocaleString('en-US')}`;
+    const tag =
+      category === 'headshot'
+        ? '<span class="pts-tag">HS</span>'
+        : category === 'melee'
+        ? '<span class="pts-tag">MELEE</span>'
+        : category === 'repair'
+        ? '<span class="pts-tag">REPAIR</span>'
+        : category === 'powerup'
+        ? '<span class="pts-tag">BONUS</span>'
+        : '';
+
+    slot.el.className = `pts-float active cat-${category}`;
+    slot.el.innerHTML = `${formatted}${tag}`;
+    slot.el.style.opacity = '0';
+    slot.el.style.transform = `translate3d(${slot.x.toFixed(1)}px, ${slot.y.toFixed(1)}px, 0) scale(0.82)`;
+  }
+
+  private updatePointsFeedback(dt: number): void {
+    const safeDt = Math.max(0, Math.min(0.1, dt));
+
+    // 1. Smoothly animate displayed HUD score toward authoritative this.points
+    const diff = this.points - this.displayedPoints;
+    if (Math.abs(diff) > 0.01) {
+      const rate = Math.max(36, Math.abs(diff) * 14.5);
+      const step = rate * safeDt;
+      if (Math.abs(diff) <= step || safeDt <= 0) {
+        this.displayedPoints = this.points;
+      } else {
+        this.displayedPoints += Math.sign(diff) * step;
+      }
+      const nextState: 'earning' | 'spending' = diff > 0 ? 'earning' : 'spending';
+      if (this.pointsCounterAnimState !== nextState) {
+        this.pointsCounterAnimState = nextState;
+        this.elPoints.classList.toggle('earning', nextState === 'earning');
+        this.elPoints.classList.toggle('spending', nextState === 'spending');
+      }
+    } else if (this.pointsCounterAnimState !== 'idle') {
+      this.displayedPoints = this.points;
+      this.pointsCounterAnimState = 'idle';
+      this.elPoints.classList.remove('earning', 'spending');
+    }
+
+    const roundedDisplay = Math.round(this.displayedPoints);
+    if (this.lastHudPoints !== roundedDisplay) {
+      this.elPoints.textContent = roundedDisplay.toLocaleString('en-US');
+      this.lastHudPoints = roundedDisplay;
+    }
+
+    // 2. Step pooled floating point notifications with GPU-composited transforms
+    for (let i = 0; i < this.pointsFeedPool.length; i++) {
+      const p = this.pointsFeedPool[i];
+      if (!p.active) continue;
+      p.age += safeDt;
+      if (p.age >= p.duration) {
+        p.active = false;
+        p.el.classList.remove('active');
+        p.el.style.opacity = '0';
+        continue;
+      }
+      const t = p.age / p.duration;
+      // Gentle deceleration as the number drifts upward/outward
+      const drag = Math.max(0.28, 1 - t * 0.72);
+      p.x += p.vx * drag * safeDt;
+      p.y += p.vy * drag * safeDt;
+
+      // Subtle scale pop on entry, crisp hold, natural fade-out
+      let scale = 1.0;
+      let opacity = 1.0;
+      if (t < 0.14) {
+        const u = t / 0.14;
+        scale = 0.8 + 0.3 * Math.sin(u * Math.PI * 0.65);
+        opacity = Math.min(1, u * 1.4);
+      } else if (t < 0.26) {
+        const u = (t - 0.14) / 0.12;
+        scale = 1.08 - 0.08 * u;
+        opacity = 1.0;
+      } else if (t > 0.64) {
+        const u = (t - 0.64) / 0.36;
+        opacity = Math.max(0, 1 - u * u);
+        scale = 1.0 - 0.06 * u;
+      }
+
+      p.el.style.opacity = opacity.toFixed(3);
+      p.el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+    }
+  }
+
+  private addPoints(
+    amount: number,
+    eligibleForDouble = true,
+    category?: PointFeedbackCategory
+  ): void {
     const mult = amount > 0 && eligibleForDouble && this.powerUpMgr?.isActive('double_points') ? 2 : 1;
     const finalAmount = amount * mult;
+    // Award authoritative points immediately (animation is strictly visual)
     this.points += finalAmount;
     if (finalAmount > 0) this.totalPointsEarned += finalAmount;
-    this.elPointsDelta.textContent = finalAmount >= 0 ? `+${finalAmount}` : `${finalAmount}`;
-    this.elPointsDelta.classList.toggle('neg', finalAmount < 0);
-    this.elPointsDelta.classList.add('show');
-    this.pointsDeltaTimer = 0.85;
+    const resolvedCategory: PointFeedbackCategory =
+      category ?? (finalAmount < 0 ? 'spend' : finalAmount <= 10 ? 'hit' : 'bonus');
+    this.spawnFloatingPoints(finalAmount, resolvedCategory);
   }
 
   private getOrdnanceLockerCost(): number {
     return this.powerUpMgr?.isActive('fire_sale') ? 10 : this.facility.ordnanceLocker.cost;
   }
 
+  private getPowerUpDropContext(): PowerUpDropContext {
+    let damagedWindowsCount = 0;
+    let missingPlanksTotal = 0;
+    if (this.facility) {
+      for (const win of this.facility.windows) {
+        const missing = Math.max(0, win.maxPlanks - win.planks);
+        if (missing > 0) {
+          damagedWindowsCount += 1;
+          missingPlanksTotal += missing;
+        }
+      }
+    }
+    return {
+      damagedWindowsCount,
+      missingPlanksTotal,
+      ordnanceRelocated: Boolean(this.facility && this.facility.ordnanceLocker.totalRelocations > 0),
+    };
+  }
+
   private maybeDropPowerUpFromKill(canDrop: boolean, pos: THREE.Vector3): void {
     if (!canDrop || !this.powerUpMgr) return;
-    const dropped = this.powerUpMgr.tryRollDropAt(pos.x, pos.z);
+    const dropped = this.powerUpMgr.tryRollDropAt(pos.x, pos.z, this.getPowerUpDropContext());
     if (dropped) {
       this.sound.playPowerUpDrop();
     }
@@ -2448,7 +3398,7 @@ class ProjectAftermathGame {
           this.spawnImpactSparks(new THREE.Vector3(p.x, 0.9, p.z), 0xff8828, 10);
         }
         const awarded = this.powerUpMgr.isActive('double_points') ? 800 : 400;
-        this.addPoints(400);
+        this.addPoints(400, true, 'powerup');
         this.nukeFlashAlpha = 0.95;
         this.elNukeFlash.style.opacity = String(this.nukeFlashAlpha);
         this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.55);
@@ -2466,7 +3416,7 @@ class ProjectAftermathGame {
           }
         }
         const awarded = this.powerUpMgr.isActive('double_points') ? 400 : 200;
-        this.addPoints(200);
+        this.addPoints(200, true, 'powerup');
         this.sound.playPowerUpCarpenter();
         this.showPowerUpBanner('carpenter', `ALL FACILITY BARRICADES RESTORED • +${awarded} PTS`);
         break;
@@ -2525,11 +3475,16 @@ class ProjectAftermathGame {
     }
     this.inspectTimer = this.inspectDuration;
     this.adsOverride = false;
+    const activeW = this.loadout[this.activeSlot];
+    if (activeW && isXr9Weapon(activeW.id)) {
+      this.sound.playXr9Inspect();
+    }
     return true;
   }
 
   private enterLastStand(explosiveVariant: boolean): void {
     this.downed = true;
+    this.mobileCtrl?.clearAllInputs();
     this.downedWithDefib = true;
     this.lastStandActive = true;
     this.lastStandExplosive = explosiveVariant;
@@ -2602,7 +3557,7 @@ class ProjectAftermathGame {
       this.muzzleFlashMesh.visible = false;
       return;
     }
-    this.viewmodelMesh = buildWeaponMesh(inst.id, inst.overclocked, true);
+    this.viewmodelMesh = buildWeaponMesh(inst.id, inst.overclocked, true, this.settings.graphics.preset);
     this.viewmodelPivot.add(this.viewmodelMesh);
     const muzzleZById: Record<WeaponId, number> = {
       m9_pistol: -0.24,
@@ -2619,6 +3574,11 @@ class ProjectAftermathGame {
       cryo_vortex: -0.55,
       singularity_rift: -0.50,
       vortex_pulse_pistol: -0.43,
+      xr9_resonance: -0.64,
+      xr9_borealis: -0.65,
+      xr9_voltaic: -0.70,
+      xr9_helios: -0.65,
+      xr9_singularity: -0.69,
     };
     this.muzzleFlashMesh.position.set(0, 0.026, muzzleZById[inst.id] ?? -0.62);
   }
@@ -2756,7 +3716,7 @@ class ProjectAftermathGame {
               this.recoilPitch = Math.min(0.06, this.recoilPitch + 0.032);
               this.sound.playMeleeHit(bRes.killed);
               this.spawnImpactSparks(bossPt, bRes.resisted ? 0xffe08a : 0xff6b4a, bRes.killed ? 12 : 7);
-              this.addPoints(meleeDef.hitPoints);
+              this.addPoints(meleeDef.hitPoints, true, 'melee');
               return { hit: true, killed: bRes.killed, zombieId: null, damage: bRes.appliedDamage, hitsTaken: 1 };
             }
           }
@@ -2795,7 +3755,7 @@ class ProjectAftermathGame {
       res.killed ? 10 : 6
     );
     if (res.armorBrokenNow) {
-      this.addPoints(30);
+      this.addPoints(30, true, 'bonus');
     }
 
     if (res.killed) {
@@ -2803,7 +3763,7 @@ class ProjectAftermathGame {
       this.meleeKills += 1;
       const killBonus =
         res.enemyType === 'armored_unit' ? 200 : res.enemyType === 'agile_subject' ? 140 : meleeDef.killPoints;
-      this.addPoints(killBonus);
+      this.addPoints(killBonus, true, 'melee');
       if (res.enemyType === 'ember_hound') {
         this.lastHoundKillPos = res.pos.clone();
         this.spawnImpactSparks(new THREE.Vector3(res.pos.x, 0.55, res.pos.z), 0xff6e1a, 14);
@@ -2811,7 +3771,7 @@ class ProjectAftermathGame {
       this.onQuestEnemyEliminated(res.pos);
       this.maybeDropPowerUpFromKill(res.canDrop, res.dropPos);
     } else {
-      this.addPoints(meleeDef.hitPoints);
+      this.addPoints(meleeDef.hitPoints, true, 'melee');
     }
 
     return {
@@ -2876,22 +3836,31 @@ class ProjectAftermathGame {
     this.activeSlot = slot;
     this.reloading = false;
     this.reloadTimer = 0;
+    this.reloadMagSeatPlayed = false;
     this.inspectTimer = 0;
     this.burstRemaining = 0;
     this.burstTimer = 0;
-    this.fireCooldown = 0.20;
+    const nextInst = this.loadout[this.activeSlot];
+    const handling = nextInst ? getWeaponHandlingProfile(nextInst.id) : null;
+    this.weaponDrawDuration = handling ? handling.drawDuration : 0.20;
+    this.fireCooldown = Math.min(0.22, this.weaponDrawDuration);
     this.weaponDrawTimer = this.weaponDrawDuration;
     this.rebuildViewmodel();
+    if (nextInst && isXr9Weapon(nextInst.id)) {
+      this.sound.playXr9Charge(getXr9Variant(nextInst.id));
+    }
   }
 
   private giveWeapon(weaponId: WeaponId, overclocked = false): void {
-    if (weaponId === 'm9_pistol' && overclocked) {
+    const isXr9 = isXr9Weapon(weaponId);
+    const effectiveOverclocked = isXr9 ? false : overclocked;
+    if (weaponId === 'm9_pistol' && effectiveOverclocked) {
       this.startingPistolOverclocked = true;
     }
     const existingIdx = this.loadout.findIndex((w) => w.id === weaponId);
     if (existingIdx !== -1) {
       const w = this.loadout[existingIdx];
-      if (overclocked) w.overclocked = true;
+      if (effectiveOverclocked) w.overclocked = true;
       const stats = this.getStatsFor(w);
       w.mag = stats.magSize;
       w.reserve = stats.reserveMax;
@@ -2902,9 +3871,14 @@ class ProjectAftermathGame {
       this.rebuildViewmodel();
       return;
     }
-    const inst = createWeaponInstance(weaponId, overclocked);
+    const inst = createWeaponInstance(weaponId, effectiveOverclocked);
+    // Prevent carrying multiple XR-9 variants simultaneously: upgrade/swap replaces existing XR-9 slot
+    const existingOtherXr9Idx = isXr9 ? this.loadout.findIndex((w) => isXr9Weapon(w.id)) : -1;
     const maxSlots = this.getMaxWeaponSlots();
-    if (this.loadout.length < maxSlots) {
+    if (existingOtherXr9Idx !== -1) {
+      this.loadout[existingOtherXr9Idx] = inst;
+      this.activeSlot = existingOtherXr9Idx;
+    } else if (this.loadout.length < maxSlots) {
       this.loadout.push(inst);
       this.activeSlot = this.loadout.length - 1;
     } else {
@@ -2912,30 +3886,50 @@ class ProjectAftermathGame {
     }
     this.reloading = false;
     this.reloadTimer = 0;
+    this.reloadMagSeatPlayed = false;
     this.inspectTimer = 0;
     this.burstRemaining = 0;
     this.burstTimer = 0;
+    this.weaponDrawDuration = getWeaponHandlingProfile(weaponId).drawDuration;
     this.weaponDrawTimer = this.weaponDrawDuration;
     this.rebuildViewmodel();
+    if (isXr9) {
+      this.sound.playXr9Charge(getXr9Variant(weaponId));
+    }
   }
 
   private giveWeaponInstance(inst: WeaponInstance): void {
     if (inst.id === 'm9_pistol' && inst.overclocked) {
       this.startingPistolOverclocked = true;
     }
-    const maxSlots = this.getMaxWeaponSlots();
-    if (this.loadout.length < maxSlots) {
-      this.loadout.push(inst);
-      this.activeSlot = this.loadout.length - 1;
+    const existingIdx = this.loadout.findIndex((w) => w.id === inst.id);
+    if (existingIdx !== -1) {
+      const existing = this.loadout[existingIdx];
+      existing.overclocked = existing.overclocked || inst.overclocked;
+      const stats = this.getStatsFor(existing);
+      existing.mag = Math.min(stats.magSize, Math.max(existing.mag, inst.mag));
+      existing.reserve = Math.min(stats.reserveMax, Math.max(existing.reserve, inst.reserve));
+      this.activeSlot = existingIdx;
     } else {
-      this.loadout[this.activeSlot] = inst;
+      const maxSlots = this.getMaxWeaponSlots();
+      if (this.loadout.length < maxSlots) {
+        this.loadout.push(inst);
+        this.activeSlot = this.loadout.length - 1;
+      } else {
+        this.activeSlot = Math.max(0, Math.min(this.activeSlot, this.loadout.length - 1));
+        this.loadout[this.activeSlot] = inst;
+      }
     }
-    this.reloading = false;
-    this.reloadTimer = 0;
-    this.inspectTimer = 0;
-    this.burstRemaining = 0;
-    this.burstTimer = 0;
-    this.weaponDrawTimer = this.weaponDrawDuration;
+    if (!this.downed && !this.lastStandActive) {
+      this.reloading = false;
+      this.reloadTimer = 0;
+      this.reloadMagSeatPlayed = false;
+      this.inspectTimer = 0;
+      this.burstRemaining = 0;
+      this.burstTimer = 0;
+      this.weaponDrawDuration = getWeaponHandlingProfile(inst.id).drawDuration;
+      this.weaponDrawTimer = this.weaponDrawDuration;
+    }
     this.rebuildViewmodel();
   }
 
@@ -2945,9 +3939,10 @@ class ProjectAftermathGame {
     if (this.downed && this.lastStandActive) {
       if (this.lastStandMag >= this.lastStandMagSize || (!this.devUnlimitedAmmo && this.lastStandReserve <= 0)) return;
       this.reloading = true;
+      this.reloadMagSeatPlayed = false;
       this.reloadDurationTotal = this.lastStandExplosive ? 1.85 : 1.55;
       this.reloadTimer = this.reloadDurationTotal;
-      this.sound.playReloadStart();
+      this.sound.playReloadStart('pistol');
       return;
     }
     const inst = this.loadout[this.activeSlot];
@@ -2955,6 +3950,7 @@ class ProjectAftermathGame {
     const stats = this.getStatsFor(inst);
     if (inst.mag >= stats.magSize || (!this.devUnlimitedAmmo && inst.reserve <= 0)) return;
     this.reloading = true;
+    this.reloadMagSeatPlayed = false;
     this.burstRemaining = 0;
     this.burstTimer = 0;
     this.reloadDurationTotal = stats.reloadTime * (this.downed ? 1.25 : 1.0);
@@ -2967,7 +3963,7 @@ class ProjectAftermathGame {
     ) {
       this.sound.playPrototypeReload(stats.def.category, inst.overclocked);
     } else {
-      this.sound.playReloadStart();
+      this.sound.playReloadStart(stats.def.category);
     }
   }
 
@@ -3078,6 +4074,8 @@ class ProjectAftermathGame {
 
     if (isDownedDual && this.lastStandMag === 0 && this.lastStandReserve > 0 && !this.devUnlimitedAmmo) {
       this.tryStartReload();
+    } else if (!isDownedDual && inst && inst.mag === 0 && inst.reserve > 0 && !this.devUnlimitedAmmo) {
+      this.tryStartReload();
     }
 
     return {
@@ -3113,10 +4111,6 @@ class ProjectAftermathGame {
     g.position.copy(origin);
     this.scene.add(g);
 
-    const light = new THREE.PointLight(primaryColor, upgraded ? 10.0 : 7.5, 9.5, 1.5);
-    light.position.copy(origin);
-    this.scene.add(light);
-
     const speed = upgraded ? 34.0 : 29.0;
     const roundScale = 1 + Math.max(0, this.round - 1) * 0.11;
     const directDamage = Math.round(
@@ -3135,7 +4129,8 @@ class ProjectAftermathGame {
     this.prototypeProjectiles.push({
       kind: 'vortex_pulse_orb',
       mesh: g,
-      light,
+      lightColor: primaryColor,
+      lightIntensity: upgraded ? 10.0 : 7.5,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(speed),
       life: 2.4,
@@ -3266,15 +4261,31 @@ class ProjectAftermathGame {
       this.vfxMgr.ejectShellCasing(ejectOrigin, rightDir, upDir, fwdDir, stats.def.category);
     }
 
-    // Experimental Prototype bespoke projectile mechanics (Cryo-Vortex, Singularity Rift & Vortex Pulse Pistol)
+    // Experimental Prototype bespoke projectile mechanics (Cryo-Vortex, Singularity Rift, Vortex Pulse Pistol & XR-9 + 4 Upgrade Variants)
     const protoCfg = getPrototypeConfig(inst.id);
+    const isXr9Mechanic =
+      protoCfg &&
+      (protoCfg.mechanic === 'xr9_bolt' ||
+        protoCfg.mechanic === 'xr9_borealis' ||
+        protoCfg.mechanic === 'xr9_voltaic' ||
+        protoCfg.mechanic === 'xr9_helios' ||
+        protoCfg.mechanic === 'xr9_singularity');
     if (
       protoCfg &&
       (protoCfg.mechanic === 'cryo_orb' ||
         protoCfg.mechanic === 'singularity_orb' ||
-        protoCfg.mechanic === 'vortex_pulse_orb')
+        protoCfg.mechanic === 'vortex_pulse_orb' ||
+        isXr9Mechanic)
     ) {
-      const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      let sx = 0;
+      let sy = 0;
+      if (isXr9Mechanic && spread > 0) {
+        const r = Math.sqrt(Math.random()) * spread;
+        const ang = Math.random() * Math.PI * 2;
+        sx = Math.cos(ang) * r;
+        sy = Math.sin(ang) * r;
+      }
+      const camDir = new THREE.Vector3(sx, sy, -1).normalize().applyQuaternion(this.camera.quaternion).normalize();
       // Converge projectile direction from muzzleWorld onto the exact crosshair target point
       this.raycaster.set(this.camera.position, camDir);
       this.raycaster.near = 0.25;
@@ -3287,10 +4298,58 @@ class ProjectAftermathGame {
       const targetPoint = this.camera.position.clone().addScaledVector(camDir, Math.max(1.2, aimDist));
       const aimDir = targetPoint.sub(muzzleWorld).normalize();
 
+      let emittedCount = 1;
       if (protoCfg.mechanic === 'cryo_orb') {
         this.spawnCryoOrb(muzzleWorld, aimDir, stats.damage, inst.overclocked);
       } else if (protoCfg.mechanic === 'singularity_orb') {
         this.spawnSingularityOrb(muzzleWorld, aimDir, stats.damage, inst.overclocked);
+      } else if (isXr9Mechanic) {
+        const variant = getXr9Variant(inst.id);
+        if (variant === 'borealis') {
+          // Borealis fires concentrated cryogenic shards in a controlled 5-shard cone (1 center + 4 surrounding)
+          emittedCount = XR9_BOREALIS_SHARD_COUNT;
+          const shardRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+          const shardUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+          const coneOffsets: Array<[number, number]> = [
+            [0, 0],
+            [XR9_BOREALIS_CONE_SPREAD, 0.018],
+            [-XR9_BOREALIS_CONE_SPREAD, 0.018],
+            [0.032, -XR9_BOREALIS_CONE_SPREAD * 0.72],
+            [-0.032, XR9_BOREALIS_CONE_SPREAD * 0.72],
+          ];
+          const perShardDamage = Math.max(1, Math.round(stats.damage * 0.42));
+          for (let s = 0; s < emittedCount; s++) {
+            const [ox, oy] = coneOffsets[s] ?? [0, 0];
+            const shardDir = aimDir
+              .clone()
+              .addScaledVector(shardRight, ox)
+              .addScaledVector(shardUp, oy)
+              .normalize();
+            this.spawnXr9Bolt(
+              muzzleWorld,
+              shardDir,
+              perShardDamage,
+              stats.headshotMult,
+              stats.effectiveRange,
+              stats.maxFalloffRange,
+              stats.minDamageMult,
+              'borealis',
+              inst.id as Xr9WeaponId
+            );
+          }
+        } else {
+          this.spawnXr9Bolt(
+            muzzleWorld,
+            aimDir,
+            stats.damage,
+            stats.headshotMult,
+            stats.effectiveRange,
+            stats.maxFalloffRange,
+            stats.minDamageMult,
+            variant,
+            inst.id as Xr9WeaponId
+          );
+        }
       } else {
         this.spawnVortexPulseOrb(muzzleWorld, aimDir, stats.damage, inst.overclocked);
       }
@@ -3299,7 +4358,7 @@ class ProjectAftermathGame {
         this.burstTimer = 0;
         this.tryStartReload();
       }
-      return { fired: true, hits: [], totalDamage: 0, pelletCount: 1, blockedByWall: false };
+      return { fired: true, hits: [], totalDamage: 0, pelletCount: emittedCount, blockedByWall: false };
     }
 
     let anyHit = false;
@@ -3409,7 +4468,7 @@ class ProjectAftermathGame {
           if (res.weakPointHit) anyHeadshot = true;
           if (!damagedZombieIds.has(entry.zombieId)) {
             damagedZombieIds.add(entry.zombieId);
-            this.addPoints(10);
+            this.addPoints(10, true, 'hit');
           }
 
           if (res.armorHit) {
@@ -3424,7 +4483,7 @@ class ProjectAftermathGame {
             this.vfxMgr?.spawnSurfaceImpact(entry.point, null, 'flesh', entry.isHead ? 0xff4433 : 0xb8241c);
           }
           if (res.armorBrokenNow) {
-            this.addPoints(30);
+            this.addPoints(30, true, 'bonus');
           }
           if (isIncendiary) {
             this.spawnImpactSparks(entry.point, 0xff9d2e, 4);
@@ -3448,7 +4507,7 @@ class ProjectAftermathGame {
                 : entry.isHead
                 ? 100
                 : 60;
-            this.addPoints(killPts);
+            this.addPoints(killPts, true, entry.isHead || res.weakPointHit ? 'headshot' : 'kill');
             if (res.enemyType === 'ember_hound') {
               this.lastHoundKillPos = res.pos.clone();
               this.spawnImpactSparks(new THREE.Vector3(res.pos.x, 0.55, res.pos.z), 0xff6e1a, 14);
@@ -3485,7 +4544,7 @@ class ProjectAftermathGame {
               if (cRes.hit) {
                 totalDamage += chainDmg;
                 damagedZombieIds.add(ct.id);
-                this.addPoints(10);
+                this.addPoints(10, true, 'hit');
                 const cPt = new THREE.Vector3(
                   ct.root.position.x,
                   ct.isCrawler ? 0.35 : ct.type === 'ember_hound' ? 0.55 : 1.15,
@@ -3495,7 +4554,7 @@ class ProjectAftermathGame {
                 this.spawnImpactSparks(cPt, 0x38f2ff, 5);
                 if (cRes.killed) {
                   this.kills += 1;
-                  this.addPoints(60);
+                  this.addPoints(60, true, 'kill');
                   if (cRes.enemyType === 'ember_hound') {
                     this.lastHoundKillPos = cRes.pos.clone();
                     this.spawnImpactSparks(new THREE.Vector3(cRes.pos.x, 0.55, cRes.pos.z), 0xff6e1a, 14);
@@ -3673,7 +4732,7 @@ class ProjectAftermathGame {
       return false;
     }
     const inst = this.loadout[this.activeSlot];
-    if (!inst || !isPrototypeWeapon(inst.id)) return false;
+    if (!inst || !isPrototypeWeapon(inst.id) || isXr9Weapon(inst.id)) return false;
 
     const stats = this.getStatsFor(inst);
     const oc = inst.overclocked;
@@ -3921,7 +4980,6 @@ class ProjectAftermathGame {
             p.implodeDamage = Math.round(p.implodeDamage * 1.35);
             this.implodeSingularityOrb(p);
             this.scene.remove(p.mesh);
-            this.scene.remove(p.light);
             this.prototypeProjectiles.splice(i, 1);
           }
         }
@@ -3981,17 +5039,14 @@ class ProjectAftermathGame {
     g.position.copy(origin);
     this.scene.add(g);
 
-    const light = new THREE.PointLight(coreColor, overclocked ? 9.0 : 6.5, 9.0, 1.6);
-    light.position.copy(origin);
-    this.scene.add(light);
-
     const speed = overclocked ? 26.0 : 21.0;
     const baseRadius = this.prototypeTuning.cryoAoeRadius;
     const baseDur = this.prototypeTuning.cryoFreezeDuration;
     this.prototypeProjectiles.push({
       kind: 'cryo_orb',
       mesh: g,
-      light,
+      lightColor: coreColor,
+      lightIntensity: overclocked ? 9.0 : 6.5,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(speed),
       life: 2.8,
@@ -4144,7 +5199,6 @@ class ProjectAftermathGame {
         const oldest = this.prototypeProjectiles[oldestIdx] as SingularityOrbProjectile;
         this.implodeSingularityOrb(oldest);
         this.scene.remove(oldest.mesh);
-        this.scene.remove(oldest.light);
         this.prototypeProjectiles.splice(oldestIdx, 1);
       }
     }
@@ -4182,10 +5236,6 @@ class ProjectAftermathGame {
     g.position.copy(origin);
     this.scene.add(g);
 
-    const light = new THREE.PointLight(overclocked ? 0xff5ce6 : 0xb84dff, 10, 14, 1.5);
-    light.position.copy(origin);
-    this.scene.add(light);
-
     const pullRadius = overclocked
       ? this.prototypeTuning.singularityOverclockRadius
       : this.prototypeTuning.singularityRadius;
@@ -4197,7 +5247,8 @@ class ProjectAftermathGame {
       kind: 'singularity_orb',
       mesh: g,
       ringMesh,
-      light,
+      lightColor: overclocked ? 0xff5ce6 : 0xb84dff,
+      lightIntensity: 10,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(14.0),
       state: 'flying',
@@ -4306,10 +5357,6 @@ class ProjectAftermathGame {
     g.position.copy(origin);
     this.scene.add(g);
 
-    const light = new THREE.PointLight(coreColor, overclocked ? 11.0 : 8.0, 10.5, 1.5);
-    light.position.copy(origin);
-    this.scene.add(light);
-
     const speed = overclocked ? 34.0 : 28.0;
     const roundScale = this.getVortexRoundScale();
     const directDamage = Math.round(baseDirectDamage * roundScale * powerScale);
@@ -4327,7 +5374,8 @@ class ProjectAftermathGame {
     this.prototypeProjectiles.push({
       kind: 'vortex_pulse_orb',
       mesh: g,
-      light,
+      lightColor: coreColor,
+      lightIntensity: overclocked ? 11.0 : 8.0,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(speed),
       life: 2.6,
@@ -4521,7 +5569,7 @@ class ProjectAftermathGame {
     // - Respects solid geometry (never damages player through walls!)
     if (this.reviveRecoveryTimer <= 0 && !this.ownedStims.has('blast_shield') && !this.devInvulnerable) {
       const selfRadius = proj.splashRadius * 0.85;
-      const playerChest = new THREE.Vector3(this.playerX, Math.max(0.55, this.playerY - 0.35), this.playerZ);
+      const playerChest = new THREE.Vector3(this.playerX, this.playerY - 0.35, this.playerZ);
       const dist3D = impactVec.distanceTo(playerChest);
       if (dist3D < selfRadius && proj.selfDamageMax > 0) {
         const blockedByWall = this.isPathBlockedByWorld(impactVec, playerChest, solidTargets);
@@ -4543,16 +5591,787 @@ class ProjectAftermathGame {
     }
   }
 
+  private xr9BoltCoreGeo: THREE.CylinderGeometry | null = null;
+  private xr9BoltHaloGeo: THREE.CylinderGeometry | null = null;
+  private xr9BoltMats = new Map<Xr9VariantId, { core: THREE.MeshBasicMaterial; halo: THREE.MeshBasicMaterial }>();
+  private xr9ZoneRingGeo: THREE.RingGeometry | null = null;
+  private xr9ZoneDiscGeo: THREE.CircleGeometry | null = null;
+  private xr9ThermalOuterMat: THREE.MeshBasicMaterial | null = null;
+  private xr9ThermalInnerMat: THREE.MeshBasicMaterial | null = null;
+  private xr9GravityRingGeo: THREE.TorusGeometry | null = null;
+  private xr9GravityCoreGeo: THREE.OctahedronGeometry | null = null;
+  private xr9GravityOuterMat: THREE.MeshBasicMaterial | null = null;
+  private xr9GravityCoreMat: THREE.MeshBasicMaterial | null = null;
+
+  private getXr9BoltMaterials(variant: Xr9VariantId): { core: THREE.MeshBasicMaterial; halo: THREE.MeshBasicMaterial } {
+    const cached = this.xr9BoltMats.get(variant);
+    if (cached) return cached;
+    const coreHex =
+      variant === 'borealis'
+        ? 0xe8fbff
+        : variant === 'voltaic'
+        ? 0xfff4b0
+        : variant === 'helios'
+        ? 0xffe4a0
+        : variant === 'singularity'
+        ? 0xead6ff
+        : 0xdffbff;
+    const haloHex =
+      variant === 'borealis'
+        ? 0x6ce8ff
+        : variant === 'voltaic'
+        ? 0x4ca8ff
+        : variant === 'helios'
+        ? 0xff7b29
+        : variant === 'singularity'
+        ? 0xa462ff
+        : 0x58d8e8;
+    const pair = {
+      core: new THREE.MeshBasicMaterial({ color: coreHex }),
+      halo: new THREE.MeshBasicMaterial({
+        color: haloHex,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+      }),
+    };
+    this.xr9BoltMats.set(variant, pair);
+    return pair;
+  }
+
+  private acquireXr9BoltMesh(variant: Xr9VariantId): THREE.Group {
+    const mats = this.getXr9BoltMaterials(variant);
+    const recycled = this.xr9BoltPool.pop();
+    if (recycled) {
+      const c = recycled.children[0] as THREE.Mesh | undefined;
+      const h = recycled.children[1] as THREE.Mesh | undefined;
+      if (c) c.material = mats.core;
+      if (h) h.material = mats.halo;
+      const scale = variant === 'borealis' ? 0.72 : variant === 'helios' || variant === 'singularity' ? 1.35 : 1.0;
+      recycled.scale.setScalar(scale);
+      recycled.visible = true;
+      return recycled;
+    }
+    if (!this.xr9BoltCoreGeo) {
+      this.xr9BoltCoreGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.42, 6);
+      this.xr9BoltCoreGeo.rotateX(Math.PI / 2);
+      this.xr9BoltHaloGeo = new THREE.CylinderGeometry(0.032, 0.022, 0.52, 6);
+      this.xr9BoltHaloGeo.rotateX(Math.PI / 2);
+    }
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(this.xr9BoltCoreGeo, mats.core);
+    const halo = new THREE.Mesh(this.xr9BoltHaloGeo!, mats.halo);
+    g.add(core, halo);
+    const scale = variant === 'borealis' ? 0.72 : variant === 'helios' || variant === 'singularity' ? 1.35 : 1.0;
+    g.scale.setScalar(scale);
+    this.scene.add(g);
+    return g;
+  }
+
+  private releaseXr9BoltMesh(mesh: THREE.Group): void {
+    mesh.visible = false;
+    if (this.xr9BoltPool.length < 24) {
+      this.xr9BoltPool.push(mesh);
+    } else {
+      this.scene.remove(mesh);
+    }
+  }
+
+  private acquireXr9ThermalZoneMesh(): THREE.Group {
+    const recycled = this.xr9ThermalZonePool.pop();
+    if (recycled) {
+      recycled.visible = true;
+      return recycled;
+    }
+    if (!this.xr9ZoneRingGeo) {
+      this.xr9ZoneRingGeo = new THREE.RingGeometry(0.76, 1.0, 20);
+      this.xr9ZoneRingGeo.rotateX(-Math.PI / 2);
+      this.xr9ZoneDiscGeo = new THREE.CircleGeometry(0.76, 18);
+      this.xr9ZoneDiscGeo.rotateX(-Math.PI / 2);
+      this.xr9ThermalOuterMat = new THREE.MeshBasicMaterial({
+        color: 0xff6e1c,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.xr9ThermalInnerMat = new THREE.MeshBasicMaterial({
+        color: 0xffa838,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+    }
+    const g = new THREE.Group();
+    const outer = new THREE.Mesh(this.xr9ZoneRingGeo, this.xr9ThermalOuterMat!);
+    const inner = new THREE.Mesh(this.xr9ZoneDiscGeo!, this.xr9ThermalInnerMat!);
+    inner.position.y = 0.01;
+    g.add(outer, inner);
+    this.scene.add(g);
+    return g;
+  }
+
+  private releaseXr9ThermalZoneMesh(mesh: THREE.Group): void {
+    mesh.visible = false;
+    if (this.xr9ThermalZonePool.length < XR9_HELIOS_MAX_ACTIVE_ZONES + 2) {
+      this.xr9ThermalZonePool.push(mesh);
+    } else {
+      this.scene.remove(mesh);
+    }
+  }
+
+  private acquireXr9GravityPulseMesh(): THREE.Group {
+    const recycled = this.xr9GravityPulsePool.pop();
+    if (recycled) {
+      recycled.visible = true;
+      return recycled;
+    }
+    if (!this.xr9GravityRingGeo) {
+      this.xr9GravityRingGeo = new THREE.TorusGeometry(0.85, 0.06, 8, 22);
+      this.xr9GravityCoreGeo = new THREE.OctahedronGeometry(0.28, 1);
+      this.xr9GravityOuterMat = new THREE.MeshBasicMaterial({
+        color: 0xa462ff,
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+      });
+      this.xr9GravityCoreMat = new THREE.MeshBasicMaterial({
+        color: 0x2a0e4f,
+        transparent: true,
+        opacity: 0.85,
+      });
+    }
+    const g = new THREE.Group();
+    const ringA = new THREE.Mesh(this.xr9GravityRingGeo, this.xr9GravityOuterMat!);
+    ringA.rotation.x = Math.PI / 2;
+    const ringB = new THREE.Mesh(this.xr9GravityRingGeo, this.xr9GravityOuterMat!);
+    ringB.scale.setScalar(0.68);
+    const core = new THREE.Mesh(this.xr9GravityCoreGeo!, this.xr9GravityCoreMat!);
+    g.add(ringA, ringB, core);
+    this.scene.add(g);
+    return g;
+  }
+
+  private releaseXr9GravityPulseMesh(mesh: THREE.Group): void {
+    mesh.visible = false;
+    if (this.xr9GravityPulsePool.length < XR9_SINGULARITY_MAX_ACTIVE_PULSES + 2) {
+      this.xr9GravityPulsePool.push(mesh);
+    } else {
+      this.scene.remove(mesh);
+    }
+  }
+
+  private spawnXr9HeliosThermalZone(impactPt: THREE.Vector3): void {
+    // Strictly cap active thermal zones (never allow infinite damage zones)
+    while (this.xr9ThermalZones.length >= XR9_HELIOS_MAX_ACTIVE_ZONES) {
+      const oldest = this.xr9ThermalZones.shift();
+      if (oldest) this.releaseXr9ThermalZoneMesh(oldest.mesh);
+    }
+    const groundY = this.facility.getSurfaceHeightAt(impactPt.x, impactPt.z);
+    const mesh = this.acquireXr9ThermalZoneMesh();
+    mesh.position.set(impactPt.x, groundY + 0.04, impactPt.z);
+    mesh.scale.set(XR9_HELIOS_ZONE_RADIUS, 1, XR9_HELIOS_ZONE_RADIUS);
+    this.xr9ThermalZones.push({
+      x: impactPt.x,
+      y: groundY,
+      z: impactPt.z,
+      radius: XR9_HELIOS_ZONE_RADIUS,
+      life: XR9_HELIOS_ZONE_DURATION,
+      maxLife: XR9_HELIOS_ZONE_DURATION,
+      tickTimer: 0.08, // First burn tick applies promptly on zone creation
+      mesh,
+    });
+  }
+
+  private spawnXr9SingularityPulse(impactPt: THREE.Vector3): void {
+    // Strictly cap active gravity pulses (never allow unbounded gravity effects)
+    while (this.xr9GravityPulses.length >= XR9_SINGULARITY_MAX_ACTIVE_PULSES) {
+      const oldest = this.xr9GravityPulses.shift();
+      if (oldest) this.releaseXr9GravityPulseMesh(oldest.mesh);
+    }
+    const groundY = this.facility.getSurfaceHeightAt(impactPt.x, impactPt.z);
+    const mesh = this.acquireXr9GravityPulseMesh();
+    mesh.position.set(impactPt.x, groundY + 0.85, impactPt.z);
+    mesh.scale.setScalar(1.0);
+    this.xr9GravityPulses.push({
+      x: impactPt.x,
+      y: groundY,
+      z: impactPt.z,
+      pullRadius: XR9_SINGULARITY_PULL_RADIUS,
+      shockwaveRadius: XR9_SINGULARITY_SHOCKWAVE_RADIUS,
+      life: XR9_SINGULARITY_PULL_DURATION,
+      maxLife: XR9_SINGULARITY_PULL_DURATION,
+      tickTimer: 0.25,
+      mesh,
+    });
+  }
+
+  private updateXr9PersistentEffects(dt: number): void {
+    const instaKill = Boolean(this.powerUpMgr?.isActive('insta_kill'));
+    const isMinimal = this.settings.graphics.particleQuality === 'minimal';
+
+    // 1. Update Helios Thermal-Plasma Zones (~4s localized area denial)
+    for (let i = this.xr9ThermalZones.length - 1; i >= 0; i--) {
+      const zone = this.xr9ThermalZones[i];
+      zone.life -= dt;
+      zone.tickTimer -= dt;
+      const fadeRatio = Math.max(0.15, Math.min(1, zone.life / Math.max(0.1, zone.maxLife)));
+      zone.mesh.rotation.y += dt * 1.1;
+      const pulse = 1.0 + Math.sin(this.timeSurvived * 9.0 + i) * 0.04;
+      zone.mesh.scale.set(zone.radius * pulse, 1, zone.radius * pulse);
+
+      if (zone.tickTimer <= 0) {
+        zone.tickTimer = XR9_HELIOS_ZONE_TICK_INTERVAL;
+        const targets = this.zombieMgr.findNearbyLivingZombies(new Set(), zone.x, zone.z, zone.radius, 18);
+        if (targets.length > 0) {
+          this.sound.playXr9HeliosTick();
+        }
+        for (const z of targets) {
+          const mult = computeXr9EnemyDamageMult('helios', z.type, 'zone_or_shockwave');
+          const tickDmg = Math.max(1, Math.round(XR9_HELIOS_ZONE_TICK_DAMAGE * mult));
+          const res = this.zombieMgr.applyDamage(z.id, tickDmg, false, 0.08, instaKill);
+          if (res.hit) {
+            this.addPoints(10, true, 'hit');
+            if (res.killed) {
+              this.kills += 1;
+              const killPts =
+                res.enemyType === 'armored_unit' ? 150 : res.enemyType === 'agile_subject' ? 100 : 60;
+              this.addPoints(killPts, true, 'kill');
+              if (res.enemyType === 'ember_hound') {
+                this.lastHoundKillPos = res.pos.clone();
+              }
+              this.onQuestEnemyEliminated(res.pos);
+              this.maybeDropPowerUpFromKill(res.canDrop, res.dropPos);
+            }
+          }
+        }
+        if (!isMinimal && fadeRatio > 0.25) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = Math.random() * zone.radius * 0.72;
+          this.spawnImpactSparks(
+            new THREE.Vector3(zone.x + Math.cos(ang) * dist, zone.y + 0.18, zone.z + Math.sin(ang) * dist),
+            0xff8c2b,
+            2
+          );
+        }
+      }
+
+      if (zone.life <= 0) {
+        this.releaseXr9ThermalZoneMesh(zone.mesh);
+        this.xr9ThermalZones.splice(i, 1);
+      }
+    }
+
+    // 2. Update Singularity Gravity-Shear Pulses (~1.5s pull -> high-penetration resonance shockwave)
+    for (let i = this.xr9GravityPulses.length - 1; i >= 0; i--) {
+      const pulse = this.xr9GravityPulses[i];
+      pulse.life -= dt;
+      pulse.tickTimer -= dt;
+
+      // Animate counter-rotating shear rings
+      pulse.mesh.rotation.y += dt * 4.5;
+      if (pulse.mesh.children[1]) {
+        pulse.mesh.children[1].rotation.x += dt * 5.8;
+        pulse.mesh.children[1].rotation.z -= dt * 3.6;
+      }
+      const progress = 1 - Math.max(0, pulse.life / Math.max(0.1, pulse.maxLife));
+      const scale = 0.85 + Math.sin(progress * Math.PI) * 0.45;
+      pulse.mesh.scale.setScalar(scale);
+
+      // Pull eligible nearby enemies inward; Armored Units resist pull; Agile Test Subject lunges are interrupted
+      this.zombieMgr.pullZombiesToward(
+        pulse.x,
+        pulse.z,
+        pulse.pullRadius,
+        XR9_SINGULARITY_PULL_SPEED,
+        dt,
+        this.facility.colliders,
+        this.openDoors,
+        { armoredResistsPull: true, interruptAgileLunge: true }
+      );
+
+      if (pulse.tickTimer <= 0 && pulse.life > 0) {
+        pulse.tickTimer = XR9_SINGULARITY_TICK_INTERVAL;
+        const pullTargets = this.zombieMgr.findNearbyLivingZombies(new Set(), pulse.x, pulse.z, pulse.pullRadius, 16);
+        for (const z of pullTargets) {
+          const mult = computeXr9EnemyDamageMult('singularity', z.type, 'direct');
+          const tickDmg = Math.max(1, Math.round(XR9_SINGULARITY_TICK_DAMAGE * mult));
+          const res = this.zombieMgr.applyDamage(z.id, tickDmg, false, 0.14, instaKill);
+          if (res.hit && res.killed) {
+            this.kills += 1;
+            const killPts =
+              res.enemyType === 'armored_unit' ? 150 : res.enemyType === 'agile_subject' ? 100 : 60;
+            this.addPoints(killPts, true, 'kill');
+            this.onQuestEnemyEliminated(res.pos);
+            this.maybeDropPowerUpFromKill(res.canDrop, res.dropPos);
+          }
+        }
+      }
+
+      if (pulse.life <= 0) {
+        // High-penetration resonance shockwave at end of 1.5s compression
+        const centerVec = new THREE.Vector3(pulse.x, pulse.y + 0.65, pulse.z);
+        this.sound.playXr9SingularityShockwave();
+        this.vfxMgr?.spawnSurfaceImpact(centerVec, null, 'energy', 0xa462ff);
+        this.spawnImpactSparks(centerVec, 0xc88aff, isMinimal ? 4 : 12);
+
+        const waveTargets = this.zombieMgr.findNearbyLivingZombies(
+          new Set(),
+          pulse.x,
+          pulse.z,
+          pulse.shockwaveRadius,
+          24
+        );
+        for (const z of waveTargets) {
+          const mult = computeXr9EnemyDamageMult('singularity', z.type, 'zone_or_shockwave');
+          const waveDmg = Math.max(1, Math.round(XR9_SINGULARITY_SHOCKWAVE_DAMAGE * mult));
+          const res = this.zombieMgr.applyDamage(
+            z.id,
+            waveDmg,
+            false,
+            0.55,
+            instaKill,
+            false,
+            z.type === 'armored_unit'
+              ? { armorBonusMult: 1.45, armorBypassRatio: XR9_SINGULARITY_ARMORED_BYPASS_RATIO }
+              : undefined
+          );
+          if (res.hit) {
+            this.addPoints(10, true, 'hit');
+            if (res.armorBrokenNow) this.addPoints(30, true, 'bonus');
+            if (res.killed) {
+              this.kills += 1;
+              const killPts =
+                res.enemyType === 'armored_unit' ? 150 : res.enemyType === 'agile_subject' ? 100 : 60;
+              this.addPoints(killPts, true, 'kill');
+              if (res.enemyType === 'ember_hound') {
+                this.lastHoundKillPos = res.pos.clone();
+              }
+              this.onQuestEnemyEliminated(res.pos);
+              this.maybeDropPowerUpFromKill(res.canDrop, res.dropPos);
+            }
+          }
+        }
+
+        if (this.bossMgr) {
+          this.bossMgr.applyExplosiveDamage(
+            pulse.x,
+            pulse.z,
+            pulse.shockwaveRadius,
+            XR9_SINGULARITY_SHOCKWAVE_DAMAGE,
+            'resonance' as BossDamageCategory,
+            instaKill
+          );
+        }
+
+        this.releaseXr9GravityPulseMesh(pulse.mesh);
+        this.xr9GravityPulses.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnXr9Bolt(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    damage: number,
+    headshotMult: number,
+    effectiveRange: number,
+    maxFalloffRange: number,
+    minDamageMult: number,
+    variant: Xr9VariantId = 'base',
+    weaponId: Xr9WeaponId = XR9_WEAPON_ID
+  ): void {
+    const meta = XR9_VARIANT_META[weaponId];
+    const speed =
+      variant === 'borealis'
+        ? XR9_BOREALIS_BOLT_SPEED
+        : variant === 'voltaic'
+        ? XR9_VOLTAIC_BOLT_SPEED
+        : variant === 'helios'
+        ? XR9_HELIOS_BOLT_SPEED
+        : variant === 'singularity'
+        ? XR9_SINGULARITY_BOLT_SPEED
+        : XR9_BOLT_SPEED;
+    const life =
+      variant === 'borealis'
+        ? XR9_BOREALIS_BOLT_LIFE
+        : variant === 'voltaic'
+        ? XR9_VOLTAIC_BOLT_LIFE
+        : variant === 'helios'
+        ? XR9_HELIOS_BOLT_LIFE
+        : variant === 'singularity'
+        ? XR9_SINGULARITY_BOLT_LIFE
+        : XR9_BOLT_MAX_LIFE;
+
+    const mesh = this.acquireXr9BoltMesh(variant);
+    mesh.position.copy(origin);
+    mesh.lookAt(origin.x + dir.x, origin.y + dir.y, origin.z + dir.z);
+
+    this.prototypeProjectiles.push({
+      kind: 'xr9_bolt',
+      variant,
+      weaponId,
+      mesh,
+      pooled: true,
+      lightColor: meta.accentHex,
+      lightIntensity: 0, // Zero extra dynamic light overhead — relies on emissive bolt + pooled VFX
+      pos: origin.clone(),
+      origin: origin.clone(),
+      vel: dir.clone().multiplyScalar(speed),
+      life,
+      damage,
+      headshotMult,
+      effectiveRange,
+      maxFalloffRange,
+      minDamageMult,
+      trailTimer: 0,
+    });
+  }
+
+  private resolveXr9BoltImpact(
+    proj: Xr9BoltProjectile,
+    hitObj: THREE.Object3D | null,
+    impactPt: THREE.Vector3,
+    solidTargets: THREE.Object3D[]
+  ): void {
+    const variant = proj.variant;
+    const meta = XR9_VARIANT_META[proj.weaponId];
+    const travelDist = proj.origin.distanceTo(impactPt);
+    const rangeFalloff = computeRangeFalloff(
+      travelDist,
+      proj.effectiveRange,
+      proj.maxFalloffRange,
+      proj.minDamageMult
+    );
+    const instaKill = Boolean(this.powerUpMgr?.isActive('insta_kill'));
+    const isMinimal = this.settings.graphics.particleQuality === 'minimal';
+
+    // Variant-specific pooled impact VFX (zero dynamic light creation)
+    this.vfxMgr?.spawnSurfaceImpact(impactPt, null, 'energy', meta.accentHex);
+    this.spawnImpactSparks(impactPt, meta.accentHex, isMinimal ? 2 : variant === 'borealis' ? 3 : 5);
+    this.sound.playXr9Impact(variant);
+
+    // Helios & Singularity always deploy their localized field on impact (world or enemy)
+    if (variant === 'helios') {
+      this.spawnXr9HeliosThermalZone(impactPt);
+    } else if (variant === 'singularity') {
+      this.spawnXr9SingularityPulse(impactPt);
+    }
+
+    const shotHits: ShotHitRecord[] = [];
+    let totalDamage = 0;
+    let anyHeadshot = false;
+    let anyHeadshotKill = false;
+    let anyHit = false;
+
+    const bossWeakSpotId = (hitObj?.userData?.bossWeakSpotId as string | null) ?? null;
+    const isBossHit = Boolean(hitObj && (hitObj.userData?.isBossHitbox || bossWeakSpotId));
+
+    if (isBossHit && this.bossMgr) {
+      const dmg = Math.max(1, Math.round(proj.damage * rangeFalloff));
+      const bRes = this.bossMgr.applyDamage({
+        rawDamage: dmg,
+        category: 'resonance' as BossDamageCategory,
+        weakSpotId: bossWeakSpotId,
+        hitPoint: impactPt,
+      });
+      if (bRes.hit) {
+        anyHit = true;
+        totalDamage += bRes.appliedDamage;
+        if (bRes.weakSpotHit) anyHeadshot = true;
+        this.addPoints(bRes.weakSpotHit ? 25 : 15, true, 'hit');
+        shotHits.push({
+          zombieId: -999,
+          damage: bRes.appliedDamage,
+          headshot: bRes.weakSpotHit,
+          killed: bRes.killed,
+          penetrationIndex: 0,
+          pelletIndex: 0,
+          distance: Number(travelDist.toFixed(2)),
+        });
+      }
+    } else if (hitObj && typeof hitObj.userData?.zombieId === 'number') {
+      const zombieId = hitObj.userData.zombieId as number;
+      const isHead = Boolean(hitObj.userData.isHead);
+      const isWeakPoint = Boolean(hitObj.userData.isWeakPoint);
+      const targetZombie = this.zombieMgr.zombies.find((z) => z.id === zombieId);
+      const enemyType = targetZombie?.type ?? 'standard';
+      const classMult = computeXr9EnemyDamageMult(variant, enemyType, 'direct');
+
+      let staggerDuration: number | undefined;
+      if (variant === 'base') {
+        staggerDuration = enemyType === 'standard' ? XR9_STANDARD_STAGGER_DURATION : undefined;
+      } else if (variant === 'voltaic') {
+        staggerDuration = XR9_VOLTAIC_STUN_PRIMARY;
+      } else if (variant === 'borealis') {
+        staggerDuration = enemyType === 'standard' || enemyType === 'agile_subject' ? 0.34 : 0.16;
+      } else if (variant === 'singularity') {
+        staggerDuration = enemyType === 'armored_unit' ? 0.22 : 0.44;
+      }
+
+      const armorOpts =
+        variant === 'voltaic' && enemyType === 'armored_unit'
+          ? { armorBonusMult: XR9_VOLTAIC_ARMOR_SHRED_MULT, armorBypassRatio: 0.30 }
+          : undefined;
+
+      const baseDmg = (isHead ? proj.damage * proj.headshotMult : proj.damage) * classMult;
+      const primaryDmg = Math.max(1, Math.round(baseDmg * rangeFalloff));
+      const res = this.zombieMgr.applyDamage(
+        zombieId,
+        primaryDmg,
+        isHead,
+        staggerDuration,
+        instaKill,
+        isWeakPoint,
+        armorOpts
+      );
+
+      if (res.hit) {
+        anyHit = true;
+        totalDamage += res.appliedDamage;
+        if (res.weakPointHit) anyHeadshot = true;
+        this.addPoints(10, true, 'hit');
+        if (res.armorBrokenNow) {
+          this.addPoints(30, true, 'bonus');
+        }
+
+        // BOREALIS: Cryo chill / freeze + restrained shattering effect on follow-up hit against frozen targets
+        if (variant === 'borealis') {
+          if (res.wasFrozen) {
+            this.zombieMgr.consumeFreezeShatter(zombieId, XR9_BOREALIS_FREEZE_IMMUNITY_SEC);
+            this.sound.playXr9BorealisShatter();
+            this.spawnImpactSparks(impactPt, 0xbef7ff, isMinimal ? 3 : 8);
+            const shatterCandidates = this.zombieMgr.findNearbyLivingZombies(
+              new Set([zombieId]),
+              res.pos.x,
+              res.pos.z,
+              XR9_BOREALIS_SHATTER_RADIUS,
+              4
+            );
+            for (const st of shatterCandidates) {
+              const sMult = computeXr9EnemyDamageMult('borealis', st.type, 'zone_or_shockwave');
+              const sDmg = Math.max(1, Math.round(XR9_BOREALIS_SHATTER_DAMAGE * sMult));
+              const sRes = this.zombieMgr.applyDamage(st.id, sDmg, false, 0.26, instaKill);
+              if (sRes.hit) {
+                totalDamage += sRes.appliedDamage;
+                this.addPoints(10, true, 'hit');
+                if (!sRes.killed) {
+                  const sChillDur =
+                    st.type === 'armored_unit' ? XR9_BOREALIS_ARMORED_CHILL_DURATION : XR9_BOREALIS_CHILL_DURATION * 0.7;
+                  this.zombieMgr.applyChill(st.id, sChillDur, 0.55, false);
+                } else {
+                  this.kills += 1;
+                  const sPts = sRes.enemyType === 'armored_unit' ? 150 : sRes.enemyType === 'agile_subject' ? 100 : 60;
+                  this.addPoints(sPts, true, 'kill');
+                  this.onQuestEnemyEliminated(sRes.pos);
+                  this.maybeDropPowerUpFromKill(sRes.canDrop, sRes.dropPos);
+                }
+              }
+            }
+          } else if (!res.killed && targetZombie) {
+            const chillDur =
+              enemyType === 'armored_unit' ? XR9_BOREALIS_ARMORED_CHILL_DURATION : XR9_BOREALIS_CHILL_DURATION;
+            const shouldFreeze =
+              res.wasChilled &&
+              (enemyType !== 'armored_unit' || targetZombie.armorBroken);
+            const slowVal = enemyType === 'armored_unit' ? 0.52 : shouldFreeze ? 0.94 : 0.62;
+            this.zombieMgr.applyChill(
+              zombieId,
+              shouldFreeze ? XR9_BOREALIS_FREEZE_DURATION : chillDur,
+              slowVal,
+              shouldFreeze
+            );
+          }
+        }
+
+        if (res.killed) {
+          this.kills += 1;
+          if (isHead) {
+            this.headshots += 1;
+            anyHeadshotKill = true;
+          }
+          const killPts =
+            res.enemyType === 'armored_unit'
+              ? res.weakPointHit
+                ? 200
+                : 150
+              : res.enemyType === 'agile_subject'
+              ? isHead
+                ? 130
+                : 100
+              : isHead
+              ? 100
+              : 60;
+          this.addPoints(killPts, true, isHead || res.weakPointHit ? 'headshot' : 'kill');
+          if (res.enemyType === 'ember_hound') {
+            this.lastHoundKillPos = res.pos.clone();
+            this.spawnImpactSparks(new THREE.Vector3(res.pos.x, 0.55, res.pos.z), 0xff6e1a, 10);
+          }
+          if (res.wasChilled && variant !== 'borealis') {
+            this.triggerCryoShatter(res.pos.x, res.pos.z, 3.2, 340, false);
+          }
+          this.onQuestEnemyEliminated(res.pos);
+          this.maybeDropPowerUpFromKill(res.canDrop, res.dropPos);
+        }
+
+        shotHits.push({
+          zombieId,
+          damage: res.appliedDamage,
+          headshot: isHead,
+          killed: res.killed,
+          penetrationIndex: 0,
+          pelletIndex: 0,
+          distance: Number(travelDist.toFixed(2)),
+        });
+
+        // CHAIN REACTIONS:
+        // - Base XR-9: strictly at most 1 nearby eligible target (Phase 6.7.2)
+        // - Voltaic: chains sequentially across up to 5 additional targets (6 total max); Agile may evade secondary hops
+        if (variant === 'base' || variant === 'voltaic') {
+          const maxChains = variant === 'voltaic' ? XR9_VOLTAIC_CHAIN_MAX_TARGETS : XR9_CHAIN_MAX_TARGETS;
+          const chainRadius = variant === 'voltaic' ? XR9_VOLTAIC_CHAIN_RADIUS : XR9_CHAIN_RADIUS;
+          const visited = new Set<number>([zombieId]);
+          let currentOrigin = impactPt.clone();
+          let currentX = res.pos.x;
+          let currentZ = res.pos.z;
+
+          for (let hop = 0; hop < maxChains; hop++) {
+            const candidates = this.zombieMgr.findNearbyLivingZombies(
+              visited,
+              currentX,
+              currentZ,
+              chainRadius,
+              6
+            );
+            let hopped = false;
+            for (const ct of candidates) {
+              visited.add(ct.id);
+              const cPt = new THREE.Vector3(
+                ct.root.position.x,
+                ct.root.position.y + (ct.isCrawler ? 0.35 : ct.type === 'ember_hound' ? 0.55 : 1.15),
+                ct.root.position.z
+              );
+              if (this.isPathBlockedByWorld(currentOrigin, cPt, solidTargets)) continue;
+
+              // Agile Test Subjects may avoid some secondary Voltaic chain effects
+              if (variant === 'voltaic' && ct.type === 'agile_subject' && Math.random() < XR9_VOLTAIC_AGILE_CHAIN_EVADE_CHANCE) {
+                this.spawnImpactSparks(cPt, 0xffe066, isMinimal ? 1 : 2);
+                continue;
+              }
+
+              const hopMult =
+                variant === 'voltaic'
+                  ? (XR9_VOLTAIC_CHAIN_DECAY[hop] ?? 0.36) * computeXr9EnemyDamageMult('voltaic', ct.type, 'direct')
+                  : XR9_CHAIN_DAMAGE_MULT;
+              const chainDmg = Math.max(1, Math.round(primaryDmg * hopMult));
+              const chainStagger =
+                variant === 'voltaic'
+                  ? XR9_VOLTAIC_STUN_CHAIN
+                  : ct.type === 'standard'
+                  ? XR9_CHAIN_STANDARD_STAGGER_DURATION
+                  : undefined;
+              const chainArmorOpts =
+                variant === 'voltaic' && ct.type === 'armored_unit'
+                  ? { armorBonusMult: XR9_VOLTAIC_ARMOR_SHRED_MULT, armorBypassRatio: 0.25 }
+                  : undefined;
+
+              const cRes = this.zombieMgr.applyDamage(ct.id, chainDmg, false, chainStagger, instaKill, false, chainArmorOpts);
+              if (cRes.hit) {
+                hopped = true;
+                totalDamage += cRes.appliedDamage;
+                this.addPoints(10, true, 'hit');
+                if (cRes.armorBrokenNow) this.addPoints(30, true, 'bonus');
+                this.spawnTracer(currentOrigin, cPt, variant === 'voltaic' ? 0x66c2ff : 0x62e2f2);
+                this.spawnImpactSparks(cPt, meta.accentHex, isMinimal ? 1 : 3);
+                if (hop < 2) {
+                  this.sound.playXr9Chain(1.0 - hop * 0.2);
+                }
+                if (cRes.killed) {
+                  this.kills += 1;
+                  const cKillPts =
+                    cRes.enemyType === 'armored_unit' ? 150 : cRes.enemyType === 'agile_subject' ? 100 : 60;
+                  this.addPoints(cKillPts, true, 'kill');
+                  if (cRes.enemyType === 'ember_hound') {
+                    this.lastHoundKillPos = cRes.pos.clone();
+                  }
+                  this.onQuestEnemyEliminated(cRes.pos);
+                  this.maybeDropPowerUpFromKill(cRes.canDrop, cRes.dropPos);
+                }
+                shotHits.push({
+                  zombieId: ct.id,
+                  damage: cRes.appliedDamage,
+                  headshot: false,
+                  killed: cRes.killed,
+                  penetrationIndex: hop + 1,
+                  pelletIndex: 0,
+                  distance: Number(currentOrigin.distanceTo(cPt).toFixed(2)),
+                });
+                currentOrigin = cPt;
+                currentX = cRes.pos.x;
+                currentZ = cRes.pos.z;
+                break;
+              }
+            }
+            if (!hopped) break;
+          }
+        }
+      }
+    }
+
+    if (anyHit) {
+      this.hitmarkerTimer = anyHeadshot ? 0.22 : 0.14;
+      this.hitmarkerHead = anyHeadshot;
+      this.hitmarkerHeadKill = anyHeadshotKill;
+      this.hitmarkerMelee = false;
+      this.sound.playHitmarker(anyHeadshot, anyHeadshotKill);
+    }
+
+    this.lastShotTelemetry = {
+      weaponId: proj.weaponId,
+      overclocked: false,
+      hitCount: shotHits.length,
+      headshotCount: shotHits.filter((h) => h.headshot).length,
+      maxPenetrationDepth: shotHits.reduce((m, h) => Math.max(m, h.penetrationIndex + 1), 0),
+      totalDamage,
+      blockedByWall: !anyHit,
+      timestamp: this.timeSurvived,
+    };
+  }
+
   private clearPrototypeProjectiles(): void {
     for (const p of this.prototypeProjectiles) {
-      this.scene.remove(p.mesh);
-      this.scene.remove(p.light);
+      if (p.kind === 'xr9_bolt' && p.pooled) {
+        this.releaseXr9BoltMesh(p.mesh);
+      } else {
+        this.scene.remove(p.mesh);
+      }
     }
     this.prototypeProjectiles = [];
+    for (const z of this.xr9ThermalZones) {
+      this.releaseXr9ThermalZoneMesh(z.mesh);
+    }
+    this.xr9ThermalZones = [];
+    for (const g of this.xr9GravityPulses) {
+      this.releaseXr9GravityPulseMesh(g.mesh);
+    }
+    this.xr9GravityPulses = [];
+    for (let i = 0; i < this.projectileLightPool.length; i++) {
+      this.projectileLightPool[i].intensity = 0;
+    }
   }
 
   private updatePrototypeProjectiles(dt: number): void {
-    if (this.prototypeProjectiles.length === 0) return;
+    // Always tick Helios thermal zones and Singularity gravity pulses even when no bolts are in flight
+    if (this.xr9ThermalZones.length > 0 || this.xr9GravityPulses.length > 0) {
+      this.updateXr9PersistentEffects(dt);
+    }
+    if (this.prototypeProjectiles.length === 0) {
+      for (let i = 0; i < this.projectileLightPool.length; i++) {
+        if (this.projectileLightPool[i].intensity > 0) this.projectileLightPool[i].intensity = 0;
+      }
+      return;
+    }
     const solidTargets = this.facility.getSolidRaycastTargets();
     const bossTargets = this.bossMgr ? this.bossMgr.getRaycastTargets() : [];
     const zombieHitboxes =
@@ -4562,7 +6381,41 @@ class ProjectAftermathGame {
 
     for (let i = this.prototypeProjectiles.length - 1; i >= 0; i--) {
       const p = this.prototypeProjectiles[i];
-      if (p.kind === 'vortex_pulse_orb') {
+      if (p.kind === 'xr9_bolt') {
+        p.life -= dt;
+        const prevPos = p.pos.clone();
+        const stepDist = p.vel.length() * dt;
+        const dir = p.vel.clone().normalize();
+        this.raycaster.set(p.pos, dir);
+        this.raycaster.near = 0.01;
+        this.raycaster.far = stepDist + 0.14;
+
+        const wallHits = this.raycaster.intersectObjects(solidTargets, true);
+        const zHits = this.raycaster.intersectObjects(zombieHitboxes, false);
+        const hitWall = wallHits.length > 0;
+        const hitZombie = zHits.length > 0;
+        const trailCol = p.lightColor;
+
+        if (hitZombie || hitWall || p.life <= 0) {
+          let hitObj: THREE.Object3D | null = null;
+          if (hitZombie && (!hitWall || zHits[0].distance <= wallHits[0].distance)) {
+            p.pos.copy(zHits[0].point);
+            hitObj = zHits[0].object;
+          } else if (hitWall) {
+            p.pos.copy(wallHits[0].point).addScaledVector(dir, -0.05);
+          }
+          this.spawnTracer(prevPos, p.pos, trailCol);
+          this.resolveXr9BoltImpact(p, hitObj, p.pos.clone(), solidTargets);
+          this.releaseXr9BoltMesh(p.mesh);
+          this.prototypeProjectiles.splice(i, 1);
+          continue;
+        }
+
+        p.pos.addScaledVector(p.vel, dt);
+        p.mesh.position.copy(p.pos);
+        p.mesh.rotation.z += dt * 14.0;
+        this.spawnTracer(prevPos, p.pos, trailCol);
+      } else if (p.kind === 'vortex_pulse_orb') {
         p.life -= dt;
         const prevPos = p.pos.clone();
         const stepDist = p.vel.length() * dt;
@@ -4591,7 +6444,6 @@ class ProjectAftermathGame {
           this.spawnTracer(prevPos, p.pos, trailCol);
           this.detonateVortexPulseOrb(p, directZombieId, directHeadshot, solidTargets);
           this.scene.remove(p.mesh);
-          this.scene.remove(p.light);
           this.prototypeProjectiles.splice(i, 1);
           continue;
         }
@@ -4600,7 +6452,6 @@ class ProjectAftermathGame {
         p.mesh.position.copy(p.pos);
         p.mesh.rotation.x += dt * 10.0;
         p.mesh.rotation.y += dt * 12.0;
-        p.light.position.copy(p.pos);
 
         // Visible glowing energy trail behind the projectile
         this.spawnTracer(prevPos, p.pos, trailCol);
@@ -4630,7 +6481,6 @@ class ProjectAftermathGame {
           }
           this.detonateCryoOrb(p);
           this.scene.remove(p.mesh);
-          this.scene.remove(p.light);
           this.prototypeProjectiles.splice(i, 1);
           continue;
         }
@@ -4639,7 +6489,6 @@ class ProjectAftermathGame {
         p.mesh.position.copy(p.pos);
         p.mesh.rotation.x += dt * 7.5;
         p.mesh.rotation.y += dt * 9.0;
-        p.light.position.copy(p.pos);
       } else {
         // Singularity Rift Orb
         if (p.state === 'flying') {
@@ -4667,7 +6516,6 @@ class ProjectAftermathGame {
           p.mesh.position.copy(p.pos);
           p.mesh.rotation.y += dt * 6.0;
           p.ringMesh.rotation.x += dt * 8.0;
-          p.light.position.copy(p.pos);
         } else {
           // Active gravity well: pull zombies inward and deal periodic void tick damage before imploding
           p.activeTimer -= dt;
@@ -4676,7 +6524,7 @@ class ProjectAftermathGame {
           p.mesh.scale.setScalar(pulseScale);
           p.mesh.rotation.y += dt * (7.0 + progress * 10.0);
           p.ringMesh.rotation.x += dt * (9.0 + progress * 12.0);
-          p.light.intensity = 12 + progress * 16;
+          p.lightIntensity = 12 + progress * 16;
 
           this.zombieMgr.pullZombiesToward(
             p.pos.x,
@@ -4717,10 +6565,23 @@ class ProjectAftermathGame {
           if (p.activeTimer <= 0) {
             this.implodeSingularityOrb(p);
             this.scene.remove(p.mesh);
-            this.scene.remove(p.light);
             this.prototypeProjectiles.splice(i, 1);
           }
         }
+      }
+    }
+
+    // Sync pooled projectile lights (permanently attached; intensity=0 when unused)
+    const lightScale = this.settings.graphics.lightingQuality === 'low' ? 0.55 : 1.0;
+    for (let li = 0; li < this.projectileLightPool.length; li++) {
+      const pl = this.projectileLightPool[li];
+      const proj = this.prototypeProjectiles[li];
+      if (proj) {
+        pl.position.copy(proj.pos);
+        pl.color.setHex(proj.lightColor);
+        pl.intensity = proj.lightIntensity * lightScale;
+      } else {
+        pl.intensity = 0;
       }
     }
   }
@@ -5252,18 +7113,50 @@ class ProjectAftermathGame {
 
   /**
    * Checks whether a solid wall or closed door blocks interaction between the player and (tx, tz).
-   * Shortens the target endpoint by 0.42m toward the player so wall-mounted items and doors
-   * are never self-occluded by the wall/door they rest on.
+   * Shortens the target endpoint toward the player so wall-mounted items are not self-occluded,
+   * and optionally ignores a target door or window's own collider so standing directly against
+   * a door or window never self-occludes its interaction prompt.
    */
-  private hasInteractionLOS(tx: number, tz: number): boolean {
+  private hasInteractionLOS(tx: number, tz: number, ignoreDoorId?: string, ignoreColliderTag?: string): boolean {
     const dx = tx - this.playerX;
     const dz = tz - this.playerZ;
     const dist = Math.hypot(dx, dz);
     if (dist <= 0.52) return true;
+    if (ignoreDoorId || ignoreColliderTag) {
+      return this.navGrid.hasLineOfSight(this.playerX, this.playerZ, tx, tz, 0.02, true, ignoreDoorId, ignoreColliderTag);
+    }
     const shrink = Math.min(0.42, dist * 0.45);
     const ex = tx - (dx / dist) * shrink;
     const ez = tz - (dz / dist) * shrink;
     return this.navGrid.hasLineOfSight(this.playerX, this.playerZ, ex, ez, 0.04, true);
+  }
+
+  /**
+   * Projects the player's position onto a door's usable face span so standing anywhere
+   * along the 3.2m-wide blast door (center, edge, or pressed right against it) yields
+   * an accurate distance, angle, and unobstructed LOS target.
+   */
+  private getDoorInteractionPoint(d: FacilityMap['doors'][number], px: number, pz: number): [number, number] {
+    const halfSpan = Math.max(0.25, d.width * 0.5 - 0.35);
+    if (d.orientation === 'EW') {
+      return [THREE.MathUtils.clamp(px, d.x - halfSpan, d.x + halfSpan), d.z];
+    }
+    return [d.x, THREE.MathUtils.clamp(pz, d.z - halfSpan, d.z + halfSpan)];
+  }
+
+  /**
+   * Projects the player's position onto a window barricade's usable 2.0m interior face span
+   * so standing directly against the window, near either jamb, or approaching at an angle
+   * yields an accurate distance, look alignment, and unobstructed LOS target.
+   */
+  private getWindowInteractionPoint(win: FacilityMap['windows'][number], px: number, pz: number): [number, number] {
+    const isEW = Math.abs(win.inwardZ) > 0.5;
+    const halfSpan = 0.78;
+    const faceOffset = 0.12;
+    if (isEW) {
+      return [THREE.MathUtils.clamp(px, win.x - halfSpan, win.x + halfSpan), win.z + win.inwardZ * faceOffset];
+    }
+    return [win.x + win.inwardX * faceOffset, THREE.MathUtils.clamp(pz, win.z - halfSpan, win.z + halfSpan)];
   }
 
   private inspectInteractables(): InteractableInspectionEntry[] {
@@ -5285,11 +7178,13 @@ class ProjectAftermathGame {
       range: number,
       registered: boolean,
       canTrigger: boolean,
-      status: string
+      status: string,
+      ignoreDoorId?: string,
+      ignoreColliderTag?: string
     ) => {
       const distance = Math.hypot(px - x, pz - z);
       const inRange = distance < range;
-      const hasLineOfSight = this.hasInteractionLOS(x, z);
+      const hasLineOfSight = this.hasInteractionLOS(x, z, ignoreDoorId, ignoreColliderTag);
       list.push({
         id,
         label,
@@ -5314,18 +7209,20 @@ class ProjectAftermathGame {
 
     for (const d of this.facility.doors) {
       if (d.open) continue;
+      const [dxPt, dzPt] = this.getDoorInteractionPoint(d, px, pz);
       push(
         d.id,
         d.label,
         'door',
         d.connects[0],
-        d.x,
+        dxPt,
         1.4,
-        d.z,
+        dzPt,
         2.8,
         true,
         !d.requiresPower || this.powerOn,
-        d.requiresPower && !this.powerOn ? 'NEEDS POWER' : `${d.cost} PTS`
+        d.requiresPower && !this.powerOn ? 'NEEDS POWER' : `${d.cost} PTS`,
+        d.id
       );
     }
 
@@ -5378,8 +7275,27 @@ class ProjectAftermathGame {
 
     for (const wb of this.facility.workbenches) {
       const reg = Boolean(this.buildableMgr);
-      const ready = reg && ALL_BUILDABLE_IDS.some((id) => this.buildableMgr.canCraft(id));
-      push(wb.id, wb.label, 'workbench', wb.zone, wb.x, 1.0, wb.z, 2.6, reg, ready, ready ? 'READY TO CRAFT' : 'NEED PARTS');
+      const wbY = (wb.y ?? 0) + 1.0;
+      if (wb.isXr9Workbench) {
+        const xr9Inst = this.loadout.find((w) => isXr9Weapon(w.id)) ?? null;
+        const xr9Meta = xr9Inst ? getXr9VariantMeta(xr9Inst.id) : XR9_VARIANT_META.xr9_resonance;
+        const st = this.xr9WorkbenchMgr.getPromptState(
+          'local',
+          this.round,
+          Boolean(xr9Inst),
+          xr9Inst ? xr9Inst.mag : 0,
+          xr9Inst ? xr9Inst.reserve : 0,
+          xr9Meta.magSize,
+          xr9Meta.reserveMax,
+          this.points,
+          Date.now(),
+          xr9Inst ? xr9Inst.id : null
+        );
+        push(wb.id, wb.label, 'workbench', wb.zone, wb.x, wbY, wb.z, 2.6, reg, st.canTrigger, st.action.toUpperCase());
+      } else {
+        const ready = reg && ALL_BUILDABLE_IDS.some((id) => this.buildableMgr.canCraft(id));
+        push(wb.id, wb.label, 'workbench', wb.zone, wb.x, wbY, wb.z, 2.6, reg, ready, ready ? 'READY TO CRAFT' : 'NEED PARTS');
+      }
     }
 
     if (this.buildableMgr) {
@@ -5508,8 +7424,409 @@ class ProjectAftermathGame {
       );
     }
 
+    if (this.facility.blackbox) {
+      const bb = this.blackboxState;
+      for (const tape of this.facility.blackbox.tapes) {
+        const col = bb.tapesCollected.includes(tape.id);
+        push(
+          tape.id,
+          tape.label,
+          'blackbox_tape',
+          tape.zone,
+          tape.x,
+          tape.y,
+          tape.z,
+          2.4,
+          true,
+          bb.started && !col,
+          col ? 'COLLECTED' : bb.started ? 'AVAILABLE' : 'LOCKED'
+        );
+      }
+      const td = this.facility.blackbox.tapeDeck;
+      push(
+        td.id,
+        td.label,
+        'blackbox_tapedeck',
+        td.zone,
+        td.x,
+        td.y,
+        td.z,
+        2.5,
+        true,
+        bb.started && (bb.tapesCollected.length >= 3 || bb.tapesLoaded),
+        bb.tapesLoaded ? 'DECODED' : `${bb.tapesCollected.length}/3 REELS`
+      );
+      for (const g of this.facility.blackbox.gauges) {
+        push(
+          g.id,
+          g.label,
+          'blackbox_gauge',
+          g.zone,
+          g.x,
+          g.y,
+          g.z,
+          2.6,
+          true,
+          bb.stage >= 2,
+          bb.stage >= 2 ? `FREQ ${bb.frequencySolution[g.channelIndex]}` : 'STANDBY'
+        );
+      }
+      const fc = this.facility.blackbox.freqConsole;
+      push(
+        fc.id,
+        fc.label,
+        'blackbox_console',
+        fc.zone,
+        fc.x,
+        fc.y,
+        fc.z,
+        2.6,
+        true,
+        bb.stage === 2 && !bb.frequencyCalibrated,
+        bb.frequencyCalibrated ? 'CALIBRATED' : bb.stage >= 2 ? `DIALS ${bb.dialInputs.join('-')}` : 'LOCKED'
+      );
+      for (const v of this.facility.blackbox.valves) {
+        const act = bb.valvesActivated.includes(v.id);
+        push(
+          v.id,
+          v.label,
+          'blackbox_valve',
+          v.zone,
+          v.x,
+          v.y,
+          v.z,
+          2.3,
+          true,
+          bb.stage === 3 && !act,
+          act ? 'LOCKED IN' : bb.stage === 3 ? 'ARMED' : 'SEALED'
+        );
+      }
+      const up = this.facility.blackbox.uploadConsole;
+      push(
+        up.id,
+        up.label,
+        'blackbox_upload',
+        up.zone,
+        up.x,
+        up.y,
+        up.z,
+        2.5,
+        true,
+        bb.stage === 4 && !bb.uploadActive && !bb.uploadCompleted,
+        bb.uploadCompleted ? 'COMPLETE' : bb.uploadActive ? (bb.uploadPaused ? 'PAUSED' : 'UPLOADING') : bb.stage === 4 ? 'READY' : 'LOCKED'
+      );
+    }
+
+    if (this.harvesterMgr) {
+      for (const spec of HARVESTER_SPECS) {
+        const u = this.harvesterMgr.getUnitState(spec.id);
+        push(
+          spec.id,
+          `${spec.code} ${spec.name}`,
+          'bio_kinetic_harvester',
+          spec.zone,
+          spec.x,
+          1.15,
+          spec.z,
+          2.6,
+          true,
+          u.status === 'inactive',
+          u.status === 'completed'
+            ? `CHARGED (${u.currentKills}/${u.lockedRequiredKills})`
+            : u.status === 'active'
+              ? `CHARGING (${u.currentKills}/${u.lockedRequiredKills})`
+              : `STANDBY (0/${u.lockedRequiredKills})`,
+          spec.id
+        );
+      }
+    }
+
+    if (this.xr9QuestMgr && this.facility.xr9UpgradeNodes) {
+      for (const node of this.facility.xr9UpgradeNodes) {
+        const info = this.xr9QuestMgr.getNodePromptInfo('local', node.id);
+        if (!info || !info.relevant) continue;
+        push(
+          node.id,
+          node.label,
+          'xr9_upgrade_node',
+          node.zone,
+          node.x,
+          node.y + 1.15,
+          node.z,
+          2.6,
+          true,
+          info.canTrigger,
+          info.statusLabel
+        );
+      }
+    }
+
+    if (this.genesisMgr && this.playerY < -2.5) {
+      const ext = this.getGenesisExternalState();
+      const termInfo = this.genesisMgr.getTerminalPromptInfo(ext);
+      push(
+        GENESIS_TERMINAL_POS.id,
+        'Sub-Level Zero Mainframe (PROTOCOL: GENESIS)',
+        'genesis_terminal',
+        'sublevel_zero',
+        GENESIS_TERMINAL_POS.x,
+        GENESIS_TERMINAL_POS.y + 1.15,
+        GENESIS_TERMINAL_POS.z,
+        2.8,
+        true,
+        termInfo.canTrigger,
+        termInfo.statusLabel
+      );
+      const stageInfo = this.genesisMgr.getEncounterConsolePromptInfo();
+      if (stageInfo.visible) {
+        push(
+          GENESIS_ENCOUNTER_CONSOLE_POS.id,
+          'Central Testing Chamber Staging Console',
+          'genesis_staging_console',
+          'sublevel_zero',
+          GENESIS_ENCOUNTER_CONSOLE_POS.x,
+          GENESIS_ENCOUNTER_CONSOLE_POS.y + 1.15,
+          GENESIS_ENCOUNTER_CONSOLE_POS.z,
+          2.8,
+          true,
+          stageInfo.canTrigger,
+          stageInfo.statusLabel
+        );
+      }
+    }
+
+    for (const win of this.facility.windows) {
+      const sideDot = (px - win.x) * win.inwardX + (pz - win.z) * win.inwardZ;
+      if (sideDot <= -0.05) continue;
+      const [wxPt, wzPt] = this.getWindowInteractionPoint(win, px, pz);
+      push(
+        win.id,
+        `Window Barricade (${win.id})`,
+        'window',
+        win.zone,
+        wxPt,
+        1.2,
+        wzPt,
+        2.4,
+        true,
+        win.planks < win.maxPlanks,
+        `${win.planks}/${win.maxPlanks} PLANKS`,
+        undefined,
+        win.id
+      );
+    }
+
     list.sort((a, b) => a.distance - b.distance);
     return list;
+  }
+
+  private openXr9PathModal(): void {
+    if (!this.elXr9PathModal || !this.elXr9PathGrid || !this.xr9QuestMgr) return;
+    const carryingBase = this.loadout.some((w) => w.id === XR9_WEAPON_ID);
+    if (!this.xr9QuestMgr.canSelectPath('local', carryingBase)) {
+      this.sound.playError();
+      return;
+    }
+
+    this.xr9PathModalOpen = true;
+    this.elXr9PathModal.classList.add('visible');
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+
+    this.elXr9PathGrid.innerHTML = '';
+    const variants: Xr9UpgradeVariant[] = ['borealis', 'voltaic', 'helios', 'singularity'];
+    variants.forEach((v, idx) => {
+      const pDef = XR9_QUEST_PATHS[v];
+      const hStat = this.xr9QuestMgr.getHarvesterStatusSummary(pDef.assignedHarvesterId);
+      const hText =
+        hStat.status === 'completed'
+          ? `${hStat.code} (${hStat.zoneLabel}): CHARGED ✓`
+          : `${hStat.code} (${hStat.zoneLabel}): ${hStat.currentKills}/${hStat.requiredKills}`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'xr9-path-card';
+      btn.style.borderLeftColor = pDef.cssAccent;
+      btn.dataset.xr9SelectPath = v;
+      btn.innerHTML = `
+        <div class="xr9-path-card-top" style="color:${pDef.cssAccent};">
+          <span>[${idx + 1}] ${pDef.name.toUpperCase()}</span>
+          <span>${pDef.roleLabel}</span>
+        </div>
+        <div class="xr9-path-card-role">${pDef.subtitle} • CLUE: ${pDef.steps[0].locationLabel}</div>
+        <div class="xr9-path-card-harv">${hText}</div>
+      `;
+      btn.addEventListener('click', () => {
+        const res = this.xr9QuestMgr.selectPath('local', v, true);
+        if (res.ok) {
+          this.sound.playXr9Charge(v);
+          this.sound.playQuestStep();
+          this.closeXr9PathModal();
+          this.showToast(
+            `${pDef.name.toUpperCase()} PATH LOCKED — STEP 1: ${pDef.steps[0].title.toUpperCase()} (${pDef.steps[0].locationLabel})`
+          );
+          this.devController?.log('info', 'XR-9 QUEST', `Selected & locked ${pDef.name} upgrade quest.`);
+          this.updateHUD();
+        } else {
+          this.sound.playError();
+        }
+      });
+      this.elXr9PathGrid!.appendChild(btn);
+    });
+
+    // Show optional Base XR-9 recharge button inside the modal if ammo is below 100%
+    if (this.elXr9PathRecharge) {
+      const baseInst = this.loadout.find((w) => w.id === XR9_WEAPON_ID) ?? null;
+      const meta = XR9_VARIANT_META.xr9_resonance;
+      const canRec =
+        baseInst &&
+        this.xr9WorkbenchMgr.canRecharge(
+          'local',
+          this.round,
+          true,
+          baseInst.mag,
+          baseInst.reserve,
+          meta.magSize,
+          meta.reserveMax,
+          this.points,
+          Date.now(),
+          XR9_WEAPON_ID
+        ).ok;
+      this.elXr9PathRecharge.style.display = canRec ? 'inline-block' : 'none';
+    }
+  }
+
+  private closeXr9PathModal(): void {
+    if (!this.xr9PathModalOpen) return;
+    this.xr9PathModalOpen = false;
+    this.elXr9PathModal?.classList.remove('visible');
+  }
+
+  private tryRechargeLocalBaseXr9FromModal(): void {
+    const baseInst = this.loadout.find((w) => w.id === XR9_WEAPON_ID);
+    if (!baseInst) return;
+    const meta = XR9_VARIANT_META.xr9_resonance;
+    const res = this.xr9WorkbenchMgr.executeRecharge(
+      'local',
+      this.round,
+      true,
+      baseInst.mag,
+      baseInst.reserve,
+      meta.magSize,
+      meta.reserveMax,
+      this.points,
+      (cost) => {
+        if (this.points < cost) return false;
+        this.addPoints(-cost, false, 'spend');
+        return true;
+      },
+      Date.now(),
+      XR9_WEAPON_ID
+    );
+    if (res.success) {
+      baseInst.mag = meta.magSize;
+      baseInst.reserve = meta.reserveMax;
+      this.reloading = false;
+      this.reloadTimer = 0;
+      this.sound.playXr9Charge('base');
+      this.sound.playPurchase();
+      this.showToast(`XR-9 BASE CELLS RECHARGED (100% • -${res.costDeducted} PTS)`);
+      this.closeXr9PathModal();
+      this.updateHUD();
+    } else {
+      this.sound.playError();
+    }
+  }
+
+  private handleXr9QuestNodeInteraction(node: import('./xr9UpgradeInfrastructure').Xr9UpgradeInfraNode): void {
+    const res = this.xr9QuestMgr.interactWithNode('local', node.id, Date.now());
+    if (!res.success) {
+      this.sound.playError();
+      if (res.reason === 'harvester_required') {
+        this.showToast(res.message.toUpperCase());
+      }
+      return;
+    }
+
+    const accent = res.variant ? XR9_QUEST_PATHS[res.variant].accentHex : 0x6ce8ff;
+    this.spawnImpactSparks(new THREE.Vector3(node.x, node.y + 1.15, node.z), accent, 16);
+
+    if (res.variant === 'borealis') this.sound.playCryoImpact();
+    else if (res.variant === 'voltaic') this.sound.playLightningStrike();
+    else if (res.variant === 'singularity') this.sound.playSingularityPulse();
+    else this.sound.playQuestStep();
+
+    if (res.clueTitle && res.clueLore) {
+      this.showEchoLog(res.clueTitle, res.clueLore, `${res.variant?.toUpperCase()} STEP 1/5`, 8.5, true);
+    }
+
+    // Spawn bounded quest-tagged encounter enemies (never pollute Bio-Kinetic Harvesters!)
+    if (res.reason === 'encounter_triggered' && res.spawnEncounterType && res.spawnEncounterCount) {
+      const count = Math.max(1, Math.min(3, res.spawnEncounterCount));
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2 + 0.6;
+        const dist = 3.2 + i * 0.9;
+        const rawX = node.x + Math.cos(angle) * dist;
+        const rawZ = node.z + Math.sin(angle) * dist;
+        const [rx, rz] = resolveCircleColliders(rawX, rawZ, 0.45, this.facility.colliders, this.openDoors);
+        const yaw = Math.atan2(this.playerX - rx, this.playerZ - rz);
+        if (res.spawnEncounterType === 'ember_hound') {
+          const hound = this.zombieMgr.spawnEmberHoundAt(rx, rz, yaw, Math.max(1, this.specialRoundCount));
+          hound.spawnSource = 'quest';
+          hound.questTag = 'xr9_helios_surge';
+        } else {
+          const armored = this.zombieMgr.spawnArmoredUnitAt(rx, rz, yaw, Math.max(4, this.round));
+          armored.spawnSource = 'quest';
+          armored.questTag = 'xr9_singularity_calibration';
+        }
+      }
+    }
+
+    this.showToast(res.message.toUpperCase());
+    this.devController?.log('info', 'XR-9 QUEST', res.message);
+    this.updateHUD();
+  }
+
+  private teleportToXr9QuestObjective(): void {
+    const nodeId = this.xr9QuestMgr?.getNextActiveNodeId('local');
+    if (!nodeId) {
+      this.teleportToXr9Workbench();
+      return;
+    }
+    const node = this.facility.xr9UpgradeNodes.find((n) => n.id === nodeId);
+    if (!node) {
+      this.teleportToXr9Workbench();
+      return;
+    }
+    this.unlockedZones.add(node.zone);
+    const [tx, tz] = resolveCircleColliders(node.x, node.z + 1.5, 0.42, this.facility.colliders, this.openDoors);
+    const ty = this.facility.getSurfaceHeightAt(tx, tz) + 1.65;
+    this.playerX = tx;
+    this.playerZ = tz;
+    this.playerY = ty;
+    this.playerVelY = 0;
+    const yaw = Math.atan2(-(node.x - tx), -(node.z - tz));
+    this.camera.position.set(tx, ty, tz);
+    this.camera.rotation.set(-0.14, yaw, 0, 'YXZ');
+    this.camera.updateMatrixWorld(true);
+    this.updateHUD();
+  }
+
+  private teleportToXr9Workbench(): void {
+    this.unlockedZones.add('sublevel_zero');
+    const wb = this.facility.workbenches.find((w) => w.isXr9Workbench);
+    const tx = wb ? wb.x : 33.6;
+    const ty = wb?.y ?? -8.0;
+    const tz = wb ? wb.z - 1.55 : -81.4;
+    this.playerX = tx;
+    this.playerZ = tz;
+    this.playerY = ty + 1.65;
+    this.playerVelY = 0;
+    this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+    this.camera.rotation.set(-0.15, Math.PI, 0, 'YXZ');
+    this.camera.updateMatrixWorld(true);
+    this.updateHUD();
   }
 
   private getCurrentInteraction(): {
@@ -5523,7 +7840,7 @@ class ProjectAftermathGame {
     const px = this.playerX;
     const pz = this.playerZ;
     const stanceOffset = this.diving || this.stance === 'prone' ? 0.55 : this.stance === 'crouching' ? 1.10 : 1.65;
-    const playerFeetY = Math.max(0, this.playerY - stanceOffset);
+    const playerFeetY = this.playerY - stanceOffset;
 
     const camDir = new THREE.Vector3();
     this.camera.getWorldDirection(camDir);
@@ -5547,7 +7864,9 @@ class ProjectAftermathGame {
       tx: number,
       tz: number,
       range: number,
-      build: () => { promptHtml: string; canTrigger: boolean; onTrigger: () => void; holdMode?: boolean } | null
+      build: () => { promptHtml: string; canTrigger: boolean; onTrigger: () => void; holdMode?: boolean } | null,
+      ignoreDoorId?: string,
+      ignoreColliderTag?: string
     ) => {
       const dx = tx - px;
       const dz = tz - pz;
@@ -5555,7 +7874,7 @@ class ProjectAftermathGame {
       if (dist >= range) return;
       const targetFloorY = this.facility.getSurfaceHeightAt(tx, tz);
       if (Math.abs(playerFeetY - targetFloorY) > 1.65) return;
-      if (!this.hasInteractionLOS(tx, tz)) return;
+      if (!this.hasInteractionLOS(tx, tz, ignoreDoorId, ignoreColliderTag)) return;
       const item = build();
       if (!item) return;
       const lookDot = dist > 0.05 ? (dx * fwdX + dz * fwdZ) / dist : 1;
@@ -5580,43 +7899,53 @@ class ProjectAftermathGame {
       }));
     }
 
-    // 2. Doors
+    // 2. Doors (project onto door face & ignore own collider so standing directly against a door stays reliable)
     for (const d of this.facility.doors) {
       if (d.open) continue;
-      consider(d.id, d.x, d.z, 2.8, () => {
-        if (d.requiresPower && !this.powerOn) {
+      const [doorTx, doorTz] = this.getDoorInteractionPoint(d, px, pz);
+      consider(
+        d.id,
+        doorTx,
+        doorTz,
+        2.8,
+        () => {
+          if (d.requiresPower && !this.powerOn) {
+            return {
+              promptHtml: `${d.label} LOCKED <span class="cost-tag cant-afford">[REQUIRES FACILITY POWER]</span>`,
+              canTrigger: false,
+              onTrigger: () => this.sound.playError(),
+            };
+          }
+          const afford = this.points >= d.cost;
           return {
-            promptHtml: `${d.label} LOCKED <span class="cost-tag cant-afford">[REQUIRES FACILITY POWER]</span>`,
-            canTrigger: false,
-            onTrigger: () => this.sound.playError(),
+            promptHtml: `<span class="key-cap">F</span> OPEN ${d.label} <span class="cost-tag ${afford ? '' : 'cant-afford'}">[${d.cost} PTS]</span>`,
+            canTrigger: true,
+            onTrigger: () => {
+              if (d.open) return;
+              if (this.points < d.cost) {
+                this.sound.playError();
+                return;
+              }
+              this.addPoints(-d.cost);
+              d.open = true;
+              this.openDoors.add(d.id);
+              this.unlockedZones.add(d.connects[0]);
+              this.unlockedZones.add(d.connects[1]);
+              this.navGrid.setColliders(this.facility.colliders, this.openDoors);
+              this.sound.playDoorOpen();
+              this.showToast(`UNLOCKED ${d.label}`);
+            },
           };
-        }
-        const afford = this.points >= d.cost;
-        return {
-          promptHtml: `<span class="key-cap">F</span> OPEN ${d.label} <span class="cost-tag ${afford ? '' : 'cant-afford'}">[${d.cost} PTS]</span>`,
-          canTrigger: true,
-          onTrigger: () => {
-            if (d.open) return;
-            if (this.points < d.cost) {
-              this.sound.playError();
-              return;
-            }
-            this.addPoints(-d.cost);
-            d.open = true;
-            this.openDoors.add(d.id);
-            this.unlockedZones.add(d.connects[0]);
-            this.unlockedZones.add(d.connects[1]);
-            this.navGrid.setColliders(this.facility.colliders, this.openDoors);
-            this.sound.playDoorOpen();
-            this.showToast(`UNLOCKED ${d.label}`);
-          },
-        };
-      });
+        },
+        d.id
+      );
     }
 
     // 3. Ordnance Locker
     const ol = this.facility.ordnanceLocker;
+    const localPlayerId = 'player_1';
     consider('ordnance_locker', ol.x, ol.z, 2.6, () => {
+      if (this.downed || this.lastStandActive) return null;
       if (ol.state === 'idle') {
         const currentCost = this.getOrdnanceLockerCost();
         const isFireSale = this.powerUpMgr?.isActive('fire_sale');
@@ -5626,51 +7955,82 @@ class ProjectAftermathGame {
           promptHtml: `<span class="key-cap">F</span> OPEN ORDNANCE LOCKER <span class="cost-tag ${afford ? '' : 'cant-afford'}">[${costLabel}]</span>`,
           canTrigger: true,
           onTrigger: () => {
-            if (ol.state !== 'idle') return;
+            if (ol.state !== 'idle' || this.downed || this.lastStandActive) return;
             const costNow = this.getOrdnanceLockerCost();
             if (this.points < costNow) {
               this.sound.playError();
               return;
             }
-            this.addPoints(-costNow);
+            this.addPoints(-costNow, false, 'spend');
             ol.state = 'rolling';
+            ol.activeUserId = localPlayerId;
             ol.timer = 2.6;
+            ol.previewGroup.userData.lastBucket = -1;
             const excludedIds: WeaponId[] = this.loadout.map((w) => w.id);
             if (this.facility.overclockStation.storedWeapon) {
               excludedIds.push(this.facility.overclockStation.storedWeapon.id);
             }
-            ol.rolledWeaponId = rollOrdnanceWeapon(excludedIds);
+            ol.rolledWeaponId = rollOrdnanceWeapon(excludedIds, this.round);
             ol.rolledIsPrototype = isPrototypeWeapon(ol.rolledWeaponId);
             ol.prototypeBeam.visible = false;
+            if (ol.rarityRing) {
+              ol.rarityRing.visible = true;
+              (ol.rarityRing.material as THREE.MeshBasicMaterial).color.setHex(0xffaa33);
+            }
             this.sound.playLockerOpen();
           },
         };
-      } else if (ol.state === 'ready' && ol.rolledWeaponId) {
-        const wDef = WEAPON_DEFS[ol.rolledWeaponId];
-        const protoTag = ol.rolledIsPrototype ? ' <span class="cost-tag">[PROTOTYPE]</span>' : '';
+      } else if (ol.state === 'rolling') {
         return {
-          promptHtml: `<span class="key-cap">F</span> TAKE ${wDef.name.toUpperCase()}${protoTag}`,
+          promptHtml: `ORDNANCE LOCKER CYCLING...`,
+          canTrigger: false,
+          onTrigger: () => {},
+        };
+      } else if (ol.state === 'ready' && ol.rolledWeaponId) {
+        const secsLeft = Math.max(1, Math.ceil(ol.timer));
+        if (ol.activeUserId && ol.activeUserId !== localPlayerId) {
+          return {
+            promptHtml: `ORDNANCE LOCKER RESERVED <span class="cost-tag">[${ol.activeUserId.toUpperCase()} • ${secsLeft}s]</span>`,
+            canTrigger: false,
+            onTrigger: () => {},
+          };
+        }
+        const wDef = WEAPON_DEFS[ol.rolledWeaponId];
+        const rarity = getWeaponRarityTier(ol.rolledWeaponId);
+        const tierTag =
+          rarity.tier === 'prototype'
+            ? ` <span class="cost-tag">[PROTOTYPE]</span>`
+            : ` <span class="cost-tag">[${rarity.label}]</span>`;
+        const maxSlots = this.getMaxWeaponSlots();
+        const curHeld = this.loadout[this.activeSlot];
+        const replaceHint =
+          this.loadout.length >= maxSlots && curHeld && !this.loadout.some((w) => w.id === ol.rolledWeaponId)
+            ? ` • REPLACE ${this.getStatsFor(curHeld).displayName.toUpperCase()}`
+            : '';
+        return {
+          promptHtml: `<span class="key-cap">F</span> TAKE ${wDef.name.toUpperCase()}${tierTag} <span class="cost-tag">[${secsLeft}s${replaceHint}]</span>`,
           canTrigger: true,
           onTrigger: () => {
-            if (!ol.rolledWeaponId) return;
+            if (!ol.rolledWeaponId || this.downed || this.lastStandActive) return;
+            if (ol.activeUserId && ol.activeUserId !== localPlayerId) return;
             const picked = ol.rolledWeaponId;
             const wasProto = ol.rolledIsPrototype;
             this.giveWeapon(picked);
             this.sound.playPurchase();
+            this.sound.playLockerClose();
             this.showToast(
               wasProto
                 ? `PROTOTYPE EQUIPPED: ${WEAPON_DEFS[picked].name.toUpperCase()}`
                 : `EQUIPPED ${WEAPON_DEFS[picked].name.toUpperCase()}`
             );
             ol.state = 'idle';
+            ol.activeUserId = null;
             ol.rolledWeaponId = null;
             ol.rolledIsPrototype = false;
             ol.previewGroup.clear();
             ol.prototypeBeam.visible = false;
-            ol.usesAtLocation += 1;
-            if (ol.usesAtLocation >= 5) {
-              this.relocateOrdnanceLocker();
-            }
+            if (ol.rarityRing) ol.rarityRing.visible = false;
+            this.evaluateOrdnanceRelocation();
           },
         };
       }
@@ -5696,9 +8056,10 @@ class ProjectAftermathGame {
         };
       }
       if (oc.state === 'ready' && oc.storedWeapon) {
-        const upName = WEAPON_DEFS[oc.storedWeapon.id].overclock.name;
+        const up = WEAPON_DEFS[oc.storedWeapon.id].overclock;
+        const secsLeft = Math.max(1, Math.ceil(oc.timer));
         return {
-          promptHtml: `<span class="key-cap">F</span> TAKE ${upName}`,
+          promptHtml: `<span class="key-cap">F</span> TAKE ${up.name} <span class="cost-tag">[${up.description} • ${secsLeft}s]</span>`,
           canTrigger: true,
           onTrigger: () => {
             if (!oc.storedWeapon) return;
@@ -5707,10 +8068,13 @@ class ProjectAftermathGame {
             oc.storedWeapon = null;
             oc.state = 'idle';
             oc.timer = 0;
+            oc.transformedMeshShown = false;
             oc.previewGroup.clear();
+            if (oc.forgeRing) oc.forgeRing.visible = false;
+            oc.light.intensity = this.powerOn ? 6.5 : 0.4;
             this.giveWeaponInstance(upgraded);
             this.sound.playPurchase();
-            this.showToast(`RETRIEVED ${WEAPON_DEFS[upgraded.id].overclock.name} — ${desc}`);
+            this.showToast(`OVERCLOCK COMPLETE: ${WEAPON_DEFS[upgraded.id].overclock.name} — ${desc}`);
           },
         };
       }
@@ -5729,6 +8093,14 @@ class ProjectAftermathGame {
           onTrigger: () => {},
         };
       }
+      if (isXr9Weapon(cur.id)) {
+        const meta = getXr9VariantMeta(cur.id);
+        return {
+          promptHtml: `${meta.displayName.toUpperCase()} <span class="cost-tag">[INCOMPATIBLE WITH OVERCLOCK FORGE]</span>`,
+          canTrigger: false,
+          onTrigger: () => this.sound.playError(),
+        };
+      }
       const afford = this.points >= oc.cost;
       return {
         promptHtml: `<span class="key-cap">F</span> OVERCLOCK ${WEAPON_DEFS[cur.id].name.toUpperCase()} <span class="cost-tag ${afford ? '' : 'cant-afford'}">[${oc.cost} PTS]</span>`,
@@ -5745,6 +8117,7 @@ class ProjectAftermathGame {
           this.activeSlot = Math.max(0, Math.min(this.activeSlot, this.loadout.length - 1));
           this.reloading = false;
           this.reloadTimer = 0;
+          this.reloadMagSeatPlayed = false;
           this.burstRemaining = 0;
           this.burstTimer = 0;
           this.rebuildViewmodel();
@@ -5752,13 +8125,20 @@ class ProjectAftermathGame {
           oc.storedWeapon = inserted;
           oc.state = 'upgrading';
           oc.timer = 3.5;
+          oc.transformedMeshShown = false;
           oc.previewGroup.clear();
           const m = buildWeaponMesh(inserted.id, false);
           m.scale.setScalar(1.35);
           oc.previewGroup.add(m);
-          oc.previewGroup.position.set(0, 1.24, 0.16);
+          oc.previewGroup.position.set(0, 1.24, 0.44);
+          oc.previewGroup.rotation.set(0, Math.PI * 0.5, 0);
+          if (oc.forgeRing) {
+            oc.forgeRing.visible = true;
+            oc.forgeRing.scale.setScalar(0.5);
+            (oc.forgeRing.material as THREE.MeshBasicMaterial).color.setHex(0x38e8ff);
+          }
           this.sound.playOverclockStart();
-          this.showToast(`OVERCLOCKING ${WEAPON_DEFS[inserted.id].name.toUpperCase()}...`);
+          this.showToast(`INSERTING ${WEAPON_DEFS[inserted.id].name.toUpperCase()} INTO OVERCLOCK FORGE...`);
         },
       };
     });
@@ -5850,22 +8230,34 @@ class ProjectAftermathGame {
         const ownedIdx = this.loadout.findIndex((w) => w.id === wb.weaponId);
         const def = WEAPON_DEFS[wb.weaponId];
         if (ownedIdx !== -1) {
+          const w = this.loadout[ownedIdx];
+          const stats = this.getStatsFor(w);
+          const isFull = w.mag >= stats.magSize && w.reserve >= stats.reserveMax;
+          if (isFull) {
+            return {
+              promptHtml: `${stats.displayName.toUpperCase()} <span class="cost-tag">[FULL AMMO]</span>`,
+              canTrigger: false,
+              onTrigger: () => {},
+            };
+          }
           const afford = this.points >= wb.ammoCost;
           return {
-            promptHtml: `<span class="key-cap">F</span> REFILL ${def.name.toUpperCase()} AMMO <span class="cost-tag ${afford ? '' : 'cant-afford'}">[${wb.ammoCost} PTS]</span>`,
+            promptHtml: `<span class="key-cap">F</span> REFILL ${stats.displayName.toUpperCase()} AMMO <span class="cost-tag ${afford ? '' : 'cant-afford'}">[${wb.ammoCost} PTS]</span>`,
             canTrigger: true,
             onTrigger: () => {
               if (this.points < wb.ammoCost) {
                 this.sound.playError();
                 return;
               }
-              const w = this.loadout[ownedIdx];
-              const stats = this.getStatsFor(w);
-              if (w.mag === stats.magSize && w.reserve === stats.reserveMax) return;
+              const curW = this.loadout[ownedIdx];
+              if (!curW) return;
+              const curStats = this.getStatsFor(curW);
+              if (curW.mag >= curStats.magSize && curW.reserve >= curStats.reserveMax) return;
               this.addPoints(-wb.ammoCost);
-              w.mag = stats.magSize;
-              w.reserve = stats.reserveMax;
+              curW.mag = curStats.magSize;
+              curW.reserve = curStats.reserveMax;
               this.sound.playPurchase();
+              this.showToast(`AMMO REFILLED: ${curStats.displayName.toUpperCase()}`);
             },
           };
         } else {
@@ -5889,14 +8281,68 @@ class ProjectAftermathGame {
     }
 
     // 7. Facility Quests (Easy Easter Egg: PROJECT ECHO), Traps & Buildables
-    // 7a. PROJECT ECHO — Research Wing Terminal
+    // 7a. PROJECT ECHO — Research Wing Terminal (Easy Quest + BLACKBOX Stage 1 & Stage 6)
     const echoTerm = this.facility.projectEcho.terminal;
     consider(echoTerm.id, echoTerm.x, echoTerm.z, 2.6, () => {
       if (this.echoCompleted) {
+        const bb = this.blackboxState;
+        // Stage 6 complete — BLACKBOX: DECRYPTED
+        if (bb.completed) {
+          return {
+            promptHtml: `<span class="key-cap">F</span> REPLAY BLACKBOX LOG <span class="cost-tag">[BLACKBOX: DECRYPTED]</span>`,
+            canTrigger: true,
+            onTrigger: () => {
+              this.showEchoLog(
+                BLACKBOX_LORE_ENTRY.title,
+                BLACKBOX_LORE_ENTRY.body,
+                'BLACKBOX: DECRYPTED',
+                10.0,
+                true
+              );
+            },
+          };
+        }
+        // Stage 6 ready — Final Blackbox Playback
+        if (bb.stage === 5 && bb.uploadCompleted) {
+          return {
+            promptHtml: `<span class="key-cap">F</span> DECRYPT BLACKBOX TRANSMISSION <span class="cost-tag">[STAGE 6]</span>`,
+            canTrigger: true,
+            onTrigger: () => {
+              this.completeBlackboxFinalPlayback();
+            },
+          };
+        }
+        // Stage 1 — Secondary Carrier trigger (requires Easy Echo complete + Main Power ON)
+        if (!bb.started) {
+          if (!this.powerOn) {
+            return {
+              promptHtml: `${echoTerm.label} <span class="cost-tag cant-afford">[SECONDARY CARRIER — RESTORE MAIN POWER]</span>`,
+              canTrigger: false,
+              onTrigger: () => this.sound.playError(),
+            };
+          }
+          return {
+            promptHtml: `<span class="key-cap">F</span> TUNE SECONDARY CARRIER <span class="cost-tag">[BAND 09]</span>`,
+            canTrigger: true,
+            onTrigger: () => {
+              this.startBlackboxQuest(false);
+            },
+          };
+        }
+        // Active BLACKBOX reminder without leaking later puzzle solutions
         return {
-          promptHtml: `${echoTerm.label} <span class="cost-tag">[PROJECT ECHO COMPLETE]</span>`,
-          canTrigger: false,
-          onTrigger: () => {},
+          promptHtml: `<span class="key-cap">F</span> INSPECT ${echoTerm.label} <span class="cost-tag">[BLACKBOX STAGE ${bb.stage}/6]</span>`,
+          canTrigger: true,
+          onTrigger: () => {
+            this.sound.playEchoStatic();
+            this.showEchoLog(
+              'PROJECT ECHO // SECONDARY CARRIER ACTIVE',
+              getBlackboxStageLabel(this.blackboxState),
+              `BLACKBOX STAGE ${this.blackboxState.stage}/6`,
+              5.5,
+              false
+            );
+          },
         };
       }
       if (!this.echoStarted) {
@@ -5974,6 +8420,299 @@ class ProjectAftermathGame {
           },
         };
       });
+    }
+
+    // 7b2. PROJECT ECHO: BLACKBOX — Stages 2–5 Interactables
+    if (this.facility.blackbox) {
+      const bb = this.blackboxState;
+
+      // Stage 2: Three Reel-to-Reel Telemetry Tapes
+      for (const tape of this.facility.blackbox.tapes) {
+        if (bb.tapesCollected.includes(tape.id)) continue;
+        consider(tape.id, tape.x, tape.z, 2.4, () => {
+          if (!bb.started) {
+            return {
+              promptHtml: `${tape.label} <span class="cost-tag">[SEALED ARCHIVE REEL]</span>`,
+              canTrigger: false,
+              onTrigger: () => {},
+            };
+          }
+          return {
+            promptHtml: `<span class="key-cap">F</span> RECOVER ${tape.label}`,
+            canTrigger: true,
+            onTrigger: () => this.collectBlackboxTape(tape.id),
+          };
+        });
+      }
+
+      // Stage 2: Research Wing Tape Deck
+      const td = this.facility.blackbox.tapeDeck;
+      consider(td.id, td.x, td.z, 2.5, () => {
+        if (!bb.started) {
+          return {
+            promptHtml: `${td.label} <span class="cost-tag">[OFFLINE]</span>`,
+            canTrigger: false,
+            onTrigger: () => {},
+          };
+        }
+        if (bb.tapesLoaded) {
+          return {
+            promptHtml: `<span class="key-cap">F</span> REVIEW DECODED VALVE ORDER <span class="cost-tag">[PLAYED]</span>`,
+            canTrigger: true,
+            onTrigger: () => {
+              this.sound.playEchoClue();
+              this.showEchoLog(
+                'DECODED DEPARTMENT ORDER // LOCKDOWN VALVES',
+                '1. CONTAINMENT WING  →  2. LOADING BAY  →  3. EXTERIOR CHECKPOINT 04. Calibrate the carrier frequency in Auxiliary Research first.',
+                'CLUE ACCESSIBLE ANYTIME (TAB SCOREBOARD)',
+                7.0,
+                false
+              );
+            },
+          };
+        }
+        if (bb.tapesCollected.length < 3) {
+          return {
+            promptHtml: `${td.label} <span class="cost-tag">[${bb.tapesCollected.length}/3 REELS RECOVERED]</span>`,
+            canTrigger: false,
+            onTrigger: () => this.sound.playError(),
+          };
+        }
+        return {
+          promptHtml: `<span class="key-cap">F</span> LOAD &amp; PLAY TELEMETRY REELS <span class="cost-tag">[3/3]</span>`,
+          canTrigger: true,
+          onTrigger: () => this.loadBlackboxTapeDeck(),
+        };
+      });
+
+      // Stage 3: Three Analog Frequency Gauge Banks (inspectable to log/confirm reading)
+      for (const g of this.facility.blackbox.gauges) {
+        consider(g.id, g.x, g.z, 2.6, () => {
+          if (bb.stage < 2) {
+            return {
+              promptHtml: `${g.label} <span class="cost-tag">[STANDBY]</span>`,
+              canTrigger: false,
+              onTrigger: () => {},
+            };
+          }
+          const digit = bb.frequencySolution[g.channelIndex];
+          return {
+            promptHtml: `<span class="key-cap">F</span> READ ${g.label}`,
+            canTrigger: true,
+            onTrigger: () => this.inspectBlackboxGauge(g.id, digit),
+          };
+        });
+      }
+
+      // Stage 3: Auxiliary Research Three-Dial Calibration Console (3 dials + Calibrate lever)
+      const fc = this.facility.blackbox.freqConsole;
+      if (bb.stage === 2 && !bb.frequencyCalibrated) {
+        for (const d of fc.dials) {
+          consider(d.id, d.x, d.z, 2.5, () => ({
+            promptHtml: `<span class="key-cap">F</span> TURN ${d.label} <span class="cost-tag">[SET: ${bb.dialInputs[d.index]}]</span>`,
+            canTrigger: true,
+            onTrigger: () => this.cycleBlackboxDial(d.index),
+          }), undefined, 'bb_freq_console');
+        }
+        consider('bb_freq_submit', fc.submitPos.x, fc.submitPos.z, 2.5, () => ({
+          promptHtml: `<span class="key-cap">F</span> TRANSMIT CALIBRATION <span class="cost-tag">[${bb.dialInputs.join('-')}]</span>`,
+          canTrigger: true,
+          onTrigger: () => this.submitBlackboxFrequency(),
+        }), undefined, 'bb_freq_console');
+      } else {
+        consider(fc.id, fc.x, fc.z, 2.5, () => ({
+          promptHtml: bb.frequencyCalibrated
+            ? `${fc.label} <span class="cost-tag">[CALIBRATED]</span>`
+            : `${fc.label} <span class="cost-tag">[AWAITING TAPE DECODING]</span>`,
+          canTrigger: false,
+          onTrigger: () => {},
+        }), undefined, 'bb_freq_console');
+      }
+
+      // Stage 4: Three Containment Lockdown Valves (requires deliberate look + F press within 2.2m)
+      for (const v of this.facility.blackbox.valves) {
+        consider(v.id, v.x, v.z, 2.25, () => {
+          if (bb.stage < 3) {
+            return {
+              promptHtml: `${v.label} <span class="cost-tag">[SEALED]</span>`,
+              canTrigger: false,
+              onTrigger: () => {},
+            };
+          }
+          if (bb.valvesCompleted || bb.valvesActivated.includes(v.id)) {
+            return {
+              promptHtml: `${v.label} <span class="cost-tag">[ENGAGED]</span>`,
+              canTrigger: false,
+              onTrigger: () => {},
+            };
+          }
+          return {
+            promptHtml: `<span class="key-cap">F</span> TURN ${v.label}`,
+            canTrigger: true,
+            onTrigger: () => this.activateBlackboxValve(v.id),
+          };
+        });
+      }
+
+      // Stage 5: Central Testing Chamber Blackbox Upload Console
+      const up = this.facility.blackbox.uploadConsole;
+      consider(up.id, up.x, up.z, 2.5, () => {
+        if (bb.stage < 4) {
+          return {
+            promptHtml: `${up.label} <span class="cost-tag">[LOCKDOWN VALVES REQUIRED]</span>`,
+            canTrigger: false,
+            onTrigger: () => {},
+          };
+        }
+        if (bb.uploadCompleted) {
+          return {
+            promptHtml: `${up.label} <span class="cost-tag">[UPLOAD COMPLETE — RETURN TO RESEARCH WING]</span>`,
+            canTrigger: false,
+            onTrigger: () => {},
+          };
+        }
+        if (bb.uploadActive) {
+          const pct = Math.min(100, Math.round((bb.uploadProgress / bb.uploadDuration) * 100));
+          return {
+            promptHtml: `${up.label} <span class="cost-tag">[${bb.uploadPaused ? 'PAUSED' : 'UPLOADING'} ${pct}%]</span>`,
+            canTrigger: false,
+            onTrigger: () => {},
+          };
+        }
+        return {
+          promptHtml: `<span class="key-cap">F</span> INITIATE BLACKBOX UPLOAD <span class="cost-tag">[60s DEFENSE]</span>`,
+          canTrigger: true,
+          onTrigger: () => this.startBlackboxUpload(),
+        };
+      }, undefined, 'bb_upload_console');
+    }
+
+    // 7d. Phase 6.7.4: Bio-Kinetic Harvesters (Research Wing, Reactor Complex, Central Testing Chamber)
+    if (this.harvesterMgr) {
+      for (const spec of HARVESTER_SPECS) {
+        const u = this.harvesterMgr.getUnitState(spec.id);
+        consider(
+          spec.id,
+          spec.x,
+          spec.z,
+          2.6,
+          () => {
+            const pct = u.lockedRequiredKills > 0 ? Math.round((u.currentKills / u.lockedRequiredKills) * 100) : 0;
+            if (u.status === 'completed') {
+              return {
+                promptHtml: `${spec.code} ${spec.name.toUpperCase()} <span class="cost-tag">[CHARGED — LOCKED ${u.currentKills}/${u.lockedRequiredKills}]</span>`,
+                canTrigger: false,
+                onTrigger: () => {},
+              };
+            }
+            if (u.status === 'active') {
+              return {
+                promptHtml: `${spec.code} CHARGING <span class="cost-tag">[${u.currentKills}/${u.lockedRequiredKills} • ${pct}%]</span>`,
+                canTrigger: false,
+                onTrigger: () => {},
+              };
+            }
+            return {
+              promptHtml: `<span class="key-cap">F</span> ACTIVATE ${spec.code} HARVESTER <span class="cost-tag">[0/${u.lockedRequiredKills} KILLS]</span>`,
+              canTrigger: true,
+              onTrigger: () => {
+                this.harvesterMgr.activateHarvester(spec.id, this.round, 'local');
+                this.updateHUD();
+              },
+            };
+          },
+          undefined,
+          spec.id
+        );
+      }
+    }
+
+    // 7e. Phase 6.7.5: XR-9 Four-Path Upgrade Quest Infrastructure Nodes
+    if (this.xr9QuestMgr && this.facility.xr9UpgradeNodes) {
+      for (const node of this.facility.xr9UpgradeNodes) {
+        const info = this.xr9QuestMgr.getNodePromptInfo('local', node.id);
+        if (!info || !info.relevant) continue;
+        consider(node.id, node.x, node.z, 2.6, () => ({
+          promptHtml: info.promptHtml,
+          canTrigger: info.canTrigger,
+          onTrigger: () => this.handleXr9QuestNodeInteraction(node),
+        }));
+      }
+    }
+
+    // 7f. Phase 6.7.6: PROTOCOL: GENESIS — Sub-Level Zero Terminal, Cell Intercoms & Encounter Staging Console
+    if (this.genesisMgr && this.playerY < -2.5) {
+      const ext = this.getGenesisExternalState();
+      const termInfo = this.genesisMgr.getTerminalPromptInfo(ext);
+      consider(
+        GENESIS_TERMINAL_POS.id,
+        GENESIS_TERMINAL_POS.x,
+        GENESIS_TERMINAL_POS.z,
+        2.8,
+        () => ({
+          promptHtml: termInfo.promptHtml,
+          canTrigger: true, // Always allow explicit inspection for clear prerequisite/status feedback
+          onTrigger: () => {
+            const res = this.genesisMgr.interactWithSubLevelTerminal('local', this.getGenesisExternalState(), Date.now());
+            if (!res.success) {
+              this.sound.playError();
+              this.showEchoLog(
+                'SUB-LEVEL ZERO MAINFRAME // PROTOCOL: GENESIS',
+                res.message,
+                res.missingLabels?.length
+                  ? `REQUIRED: ${res.missingLabels.join(' • ')}`
+                  : `STAGE ${res.stage}/5`,
+                5.5,
+                false
+              );
+            }
+            this.updateHUD();
+          },
+        }),
+        undefined,
+        'slz_ops_mainframe_w'
+      );
+
+      if (this.genesisMgr.isActivated()) {
+        consider(GENESIS_CELL_A_INTERCOM_POS.id, GENESIS_CELL_A_INTERCOM_POS.x, GENESIS_CELL_A_INTERCOM_POS.z, 2.4, () => ({
+          promptHtml: `<span class="key-cap">F</span> INTERCOM — VANCE <span class="cost-tag">[CELL A • SUBJECT 04]</span>`,
+          canTrigger: true,
+          onTrigger: () => {
+            const res = this.genesisMgr.interactWithCellIntercom('vance', 'local', Date.now());
+            if (!res.success && res.reason !== 'debrief_playing') this.sound.playError();
+          },
+        }));
+
+        consider(GENESIS_CELL_B_INTERCOM_POS.id, GENESIS_CELL_B_INTERCOM_POS.x, GENESIS_CELL_B_INTERCOM_POS.z, 2.4, () => ({
+          promptHtml: `<span class="key-cap">F</span> INTERCOM — JULIAN <span class="cost-tag">[CELL B • SUBJECT 07]</span>`,
+          canTrigger: true,
+          onTrigger: () => {
+            const res = this.genesisMgr.interactWithCellIntercom('julian', 'local', Date.now());
+            if (!res.success && res.reason !== 'debrief_playing') this.sound.playError();
+          },
+        }));
+      }
+
+      const stageInfo = this.genesisMgr.getEncounterConsolePromptInfo();
+      if (stageInfo.visible) {
+        consider(
+          GENESIS_ENCOUNTER_CONSOLE_POS.id,
+          GENESIS_ENCOUNTER_CONSOLE_POS.x,
+          GENESIS_ENCOUNTER_CONSOLE_POS.z,
+          2.8,
+          () => ({
+            promptHtml: stageInfo.promptHtml,
+            canTrigger: stageInfo.canTrigger,
+            onTrigger: () => {
+              const res = this.genesisMgr.interactWithEncounterStagingConsole('local', Date.now());
+              if (!res.success) this.sound.playError();
+              this.updateHUD();
+            },
+          }),
+          undefined,
+          'slz_testing_obs_console'
+        );
+      }
     }
 
     // 7c. Legacy Quest Dossiers (kept for future extensibility)
@@ -6305,6 +9044,159 @@ class ProjectAftermathGame {
 
       for (const wb of this.facility.workbenches) {
         consider(wb.id, wb.x, wb.z, 2.6, () => {
+          const wbBaseY = wb.y ?? 0;
+          if (wb.isXr9Workbench) {
+            const xr9Inst = this.loadout.find((w) => isXr9Weapon(w.id)) ?? null;
+            const carryingXr9 = Boolean(xr9Inst);
+            const carryingBaseXr9 = Boolean(xr9Inst && xr9Inst.id === XR9_WEAPON_ID);
+            const xr9Meta = xr9Inst ? getXr9VariantMeta(xr9Inst.id) : XR9_VARIANT_META.xr9_resonance;
+
+            // Phase 6.7.5 Priority 1: Final Step 5 Weapon Stabilization at Sub-Level Zero Workbench
+            if (this.xr9QuestMgr && carryingBaseXr9 && this.xr9QuestMgr.isReadyToStabilize('local')) {
+              const qSnap = this.xr9QuestMgr.getPlayerSnapshot('local');
+              const pDef = qSnap.selectedPath ? XR9_QUEST_PATHS[qSnap.selectedPath] : null;
+              if (pDef) {
+                return {
+                  promptHtml: `<span class="key-cap">F</span> STABILIZE ${pDef.name.toUpperCase()} <span class="cost-tag">[FINAL STEP 5/5 • PERMANENT LOCK]</span>`,
+                  canTrigger: true,
+                  onTrigger: () => {
+                    const stRes = this.xr9QuestMgr.completeFinalStabilization('local', true);
+                    if (stRes.success && stRes.weaponId && stRes.variant) {
+                      this.giveWeapon(stRes.weaponId, false);
+                      this.sound.playQuestComplete();
+                      this.sound.playXr9Charge(stRes.variant);
+                      this.spawnImpactSparks(new THREE.Vector3(wb.x, wbBaseY + 1.15, wb.z), pDef.accentHex, 24);
+                      this.showToast(`${pDef.name.toUpperCase()} STABILIZED — UPGRADE COMPLETE!`);
+                      this.devController?.log('info', 'XR-9 QUEST', `Completed ${pDef.name} upgrade quest at Sub-Level Zero workbench.`);
+                      this.updateHUD();
+                    } else {
+                      this.sound.playError();
+                    }
+                  },
+                };
+              }
+            }
+
+            // Phase 6.7.5 Priority 2: Quest Activation (Select & Lock 1 of 4 Upgrade Paths)
+            if (this.xr9QuestMgr && carryingBaseXr9 && this.xr9QuestMgr.canSelectPath('local', true)) {
+              return {
+                promptHtml: `<span class="key-cap">F</span> CALIBRATE XR-9 UPGRADE PATH <span class="cost-tag">[4 PATHS • SUB-LEVEL WORKBENCH]</span>`,
+                canTrigger: true,
+                onTrigger: () => {
+                  this.openXr9PathModal();
+                },
+              };
+            }
+
+            const promptState = this.xr9WorkbenchMgr.getPromptState(
+              'local',
+              this.round,
+              carryingXr9,
+              xr9Inst ? xr9Inst.mag : 0,
+              xr9Inst ? xr9Inst.reserve : 0,
+              xr9Meta.magSize,
+              xr9Meta.reserveMax,
+              this.points,
+              Date.now(),
+              xr9Inst ? xr9Inst.id : null
+            );
+            if (promptState.action === 'recharge') {
+              return {
+                promptHtml: promptState.promptHtml,
+                canTrigger: true,
+                onTrigger: () => {
+                  const targetInst = this.loadout.find((w) => isXr9Weapon(w.id));
+                  if (!targetInst) return;
+                  const tMeta = getXr9VariantMeta(targetInst.id);
+                  const res = this.xr9WorkbenchMgr.executeRecharge(
+                    'local',
+                    this.round,
+                    true,
+                    targetInst.mag,
+                    targetInst.reserve,
+                    tMeta.magSize,
+                    tMeta.reserveMax,
+                    this.points,
+                    (cost) => {
+                      if (this.points < cost) return false;
+                      this.addPoints(-cost, false, 'spend');
+                      return true;
+                    },
+                    Date.now(),
+                    targetInst.id
+                  );
+                  if (res.success) {
+                    targetInst.mag = tMeta.magSize;
+                    targetInst.reserve = tMeta.reserveMax;
+                    this.reloading = false;
+                    this.reloadTimer = 0;
+                    this.sound.playXr9Charge(tMeta.variant);
+                    this.sound.playPurchase();
+                    this.spawnImpactSparks(new THREE.Vector3(wb.x, wbBaseY + 1.15, wb.z), tMeta.accentHex, 14);
+                    this.showToast(`${tMeta.shortName} CELLS RECHARGED (100% • -${res.costDeducted} PTS)`);
+                    this.devController?.log('info', 'XR-9', `Recharged ${tMeta.displayName} cells at ${wb.label} (-${res.costDeducted} pts, R${this.round}).`);
+                  } else {
+                    this.sound.playError();
+                  }
+                },
+              };
+            }
+            if (promptState.action === 'reclaim') {
+              return {
+                promptHtml: promptState.promptHtml,
+                canTrigger: true,
+                onTrigger: () => {
+                  if (!this.xr9WorkbenchMgr.canReclaim('local', this.loadout.some((w) => isXr9Weapon(w.id)))) return;
+                  const reclaimId = promptState.reclaimWeaponId ?? this.xr9WorkbenchMgr.getOwnedWeaponId('local');
+                  const rMeta = XR9_VARIANT_META[reclaimId];
+                  this.giveWeapon(reclaimId, false);
+                  this.sound.playBuildableCraft();
+                  this.spawnImpactSparks(new THREE.Vector3(wb.x, wbBaseY + 1.15, wb.z), rMeta.accentHex, 14);
+                  this.showToast(`RECLAIMED ${rMeta.displayName.toUpperCase()} — ${XR9_AMMO_TYPE_LABEL}`);
+                  this.devController?.log('info', 'XR-9', `Reclaimed ${rMeta.displayName} at ${wb.label}.`);
+                },
+              };
+            }
+            if (promptState.action === 'craft') {
+              return {
+                promptHtml: promptState.promptHtml,
+                canTrigger: true,
+                onTrigger: () => {
+                  if (!this.xr9WorkbenchMgr.markCrafted('local')) return;
+                  this.giveWeapon(XR9_WEAPON_ID, false);
+                  this.sound.playBuildableCraft();
+                  this.spawnImpactSparks(new THREE.Vector3(wb.x, wbBaseY + 1.15, wb.z), 0x62e2f2, 18);
+                  this.showToast(`ASSEMBLED ${XR9_DISPLAY_NAME.toUpperCase()} — ${XR9_AMMO_TYPE_LABEL}`);
+                  this.devController?.log('info', 'XR-9', `Assembled XR-9 Resonance Emitter at ${wb.label}.`);
+                },
+              };
+            }
+            if (
+              promptState.action === 'recharged_this_round' ||
+              promptState.action === 'insufficient_points' ||
+              promptState.action === 'owned_full'
+            ) {
+              return {
+                promptHtml: promptState.promptHtml,
+                canTrigger: false,
+                onTrigger: () => this.sound.playError(),
+              };
+            }
+            // If XR-9 components are not yet ready, still allow standard buildables if ready; otherwise show XR-9 prompt
+            const readyStdId = ALL_BUILDABLE_IDS.find((id) => {
+              if (!this.buildableMgr.canCraft(id)) return false;
+              if (id === 'defensive_shield') return this.buildableMgr.shieldHp < this.buildableMgr.shieldMaxHp;
+              return this.buildableMgr.deployableCharges < 2 || this.buildableMgr.activeDeployable !== id;
+            });
+            if (!readyStdId) {
+              return {
+                promptHtml: promptState.promptHtml,
+                canTrigger: false,
+                onTrigger: () => {},
+              };
+            }
+          }
+
           const readyId = ALL_BUILDABLE_IDS.find((id) => {
             if (!this.buildableMgr.canCraft(id)) return false;
             if (id === 'defensive_shield') return this.buildableMgr.shieldHp < this.buildableMgr.shieldMaxHp;
@@ -6317,7 +9209,7 @@ class ProjectAftermathGame {
               canTrigger: true,
               onTrigger: () => {
                 if (this.buildableMgr.craftBuildable(readyId)) {
-                  this.spawnImpactSparks(new THREE.Vector3(wb.x, 1.15, wb.z), recipe.accentColor, 16);
+                  this.spawnImpactSparks(new THREE.Vector3(wb.x, wbBaseY + 1.15, wb.z), recipe.accentColor, 16);
                   this.showToast(
                     readyId === 'defensive_shield'
                       ? `EQUIPPED ${recipe.name.toUpperCase()} (${this.buildableMgr.shieldMaxHp} DURABILITY)`
@@ -6358,25 +9250,45 @@ class ProjectAftermathGame {
     }
 
     // 10. Window Barricade Repair (Hold E/F)
+    // Project onto the 2.0m interior window face & ignore own sill collider so standing directly
+    // against a window or approaching at an angle never self-occludes the repair prompt.
     for (const win of this.facility.windows) {
       if (win.planks >= win.maxPlanks) continue;
-      consider(win.id, win.x, win.z, 2.4, () => {
-        const repairPts = this.powerUpMgr?.isActive('double_points') ? 20 : 10;
-        return {
-          promptHtml: `<span class="key-cap">HOLD E/F</span> REPAIR BARRICADE (+${repairPts} PTS)`,
-          canTrigger: true,
-          holdMode: true,
-          onTrigger: () => {
-            if (win.repairCooldown <= 0 && win.planks < win.maxPlanks) {
-              win.plankMeshes[win.planks].visible = true;
-              win.planks += 1;
-              win.repairCooldown = 0.55;
-              this.addPoints(10);
-              this.sound.playBarricadeRepair();
-            }
-          },
-        };
-      });
+      const sideDot = (px - win.x) * win.inwardX + (pz - win.z) * win.inwardZ;
+      if (sideDot <= -0.05) continue;
+      const [winTx, winTz] = this.getWindowInteractionPoint(win, px, pz);
+      consider(
+        win.id,
+        winTx,
+        winTz,
+        2.4,
+        () => {
+          const repairCap = Math.min(500, 40 + (this.round - 1) * 50);
+          const canEarnPts = this.roundRepairPointsEarned < repairCap;
+          const repairPts = this.powerUpMgr?.isActive('double_points') ? 20 : 10;
+          return {
+            promptHtml: canEarnPts
+              ? `<span class="key-cap">HOLD E/F</span> REPAIR BARRICADE (+${repairPts} PTS)`
+              : `<span class="key-cap">HOLD E/F</span> REPAIR BARRICADE [ROUND CAP]`,
+            canTrigger: true,
+            holdMode: true,
+            onTrigger: () => {
+              if (win.repairCooldown <= 0 && win.planks < win.maxPlanks) {
+                win.plankMeshes[win.planks].visible = true;
+                win.planks += 1;
+                win.repairCooldown = 0.55;
+                if (this.roundRepairPointsEarned < repairCap) {
+                  this.roundRepairPointsEarned += 10;
+                  this.addPoints(10, true, 'repair');
+                }
+                this.sound.playBarricadeRepair();
+              }
+            },
+          };
+        },
+        undefined,
+        win.id
+      );
     }
 
     if (best !== null) {
@@ -6455,6 +9367,63 @@ class ProjectAftermathGame {
     this.elEchoLog.classList.toggle('complete', isComplete);
     this.elEchoLog.classList.add('visible');
     this.echoLogTimer = duration;
+  }
+
+  private getGenesisExternalState(): GenesisExternalState {
+    return {
+      powerOn: this.powerOn,
+      easyEchoCompleted: this.echoCompleted,
+      mediumBlackboxCompleted: this.blackboxState.completed,
+      currentRound: this.round,
+    };
+  }
+
+  private renderGenesisDialogue(beat: GenesisDialogueBeat | null): void {
+    if (!this.elGenesisDlgBox) return;
+    this.elGenesisDlgBox.classList.remove('speaker-julian', 'speaker-thorne', 'speaker-system');
+    if (!beat) {
+      this.elGenesisDlgBox.classList.remove('visible');
+      return;
+    }
+    this.elEchoLog.classList.remove('visible');
+    this.echoLogTimer = 0;
+    if (beat.speaker === 'JULIAN') this.elGenesisDlgBox.classList.add('speaker-julian');
+    else if (beat.speaker === 'THORNE') this.elGenesisDlgBox.classList.add('speaker-thorne');
+    else if (beat.speaker === 'SYSTEM') this.elGenesisDlgBox.classList.add('speaker-system');
+    if (this.elGenesisDlgSpeaker) this.elGenesisDlgSpeaker.textContent = beat.speakerLabel;
+    if (this.elGenesisDlgText) this.elGenesisDlgText.textContent = beat.text;
+    if (this.elGenesisDlgMeta) this.elGenesisDlgMeta.textContent = beat.meta;
+    this.elGenesisDlgBox.classList.add('visible');
+  }
+
+  private teleportToGenesisTerminal(): { x: number; y: number; z: number } {
+    this.unlockedZones.add('containment');
+    this.unlockedZones.add('sublevel_zero');
+    const tp = GENESIS_TERMINAL_POS.teleportPos;
+    this.playerX = tp.x;
+    this.playerZ = tp.z;
+    this.playerY = tp.y + 1.65;
+    this.playerVelY = 0;
+    this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+    this.camera.rotation.set(-0.08, tp.yaw, 0, 'YXZ');
+    this.camera.updateMatrixWorld(true);
+    this.updateHUD();
+    return { x: this.playerX, y: this.playerY, z: this.playerZ };
+  }
+
+  private teleportToGenesisEncounterConsole(): { x: number; y: number; z: number } {
+    this.unlockedZones.add('containment');
+    this.unlockedZones.add('sublevel_zero');
+    const tp = GENESIS_ENCOUNTER_CONSOLE_POS.teleportPos;
+    this.playerX = tp.x;
+    this.playerZ = tp.z;
+    this.playerY = tp.y + 1.65;
+    this.playerVelY = 0;
+    this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+    this.camera.rotation.set(-0.06, tp.yaw, 0, 'YXZ');
+    this.camera.updateMatrixWorld(true);
+    this.updateHUD();
+    return { x: this.playerX, y: this.playerY, z: this.playerZ };
   }
 
   private getProjectEchoState(): ProjectEchoRuntimeState {
@@ -6595,6 +9564,633 @@ class ProjectAftermathGame {
     }
   }
 
+  // =========================================================================
+  // PROJECT ECHO: BLACKBOX (MEDIUM EASTER EGG — 6-STAGE QUEST)
+  // =========================================================================
+
+  private syncBlackboxVisuals(): void {
+    const bb = this.blackboxState;
+    const mapBb = this.facility?.blackbox;
+    if (!mapBb) return;
+
+    // Update 3 tapes
+    for (const tape of mapBb.tapes) {
+      const collected = bb.tapesCollected.includes(tape.id);
+      tape.root.visible = !collected;
+      tape.indicatorMat.emissiveIntensity = bb.started && !collected ? 1.8 : 0.45;
+    }
+
+    // Update Research Wing Tape Deck
+    mapBb.tapeDeck.updateDeckVisual(bb.tapesCollected.length, bb.tapesLoaded);
+
+    // Update 3 Frequency Gauges
+    const gaugesActive = bb.stage >= 2;
+    for (const g of mapBb.gauges) {
+      g.updateDigit(bb.frequencySolution[g.channelIndex], gaugesActive);
+    }
+
+    // Update Auxiliary Research 3-Dial Console
+    const consoleState = bb.frequencyCalibrated
+      ? 'calibrated'
+      : this.blackboxDialErrorTimer > 0
+        ? 'error'
+        : bb.stage >= 2
+          ? 'ready'
+          : 'locked';
+    mapBb.freqConsole.updateConsoleVisual(bb.dialInputs, consoleState);
+
+    // Update 3 Lockdown Valves
+    for (const v of mapBb.valves) {
+      if (bb.valvesCompleted || bb.valvesActivated.includes(v.id)) {
+        v.setValveVisual('active');
+      } else if (bb.stage === 3) {
+        v.setValveVisual('pending');
+      } else {
+        v.setValveVisual('locked');
+      }
+    }
+
+    // Update Central Testing Chamber Upload Console
+    const upState = bb.uploadCompleted
+      ? 'complete'
+      : bb.uploadActive
+        ? bb.uploadPaused
+          ? 'paused'
+          : 'uploading'
+        : bb.stage === 4
+          ? 'ready'
+          : 'locked';
+    mapBb.uploadConsole.updateUploadVisual(
+      upState,
+      bb.uploadProgress / Math.max(1, bb.uploadDuration),
+      Math.max(0, bb.uploadDuration - bb.uploadProgress)
+    );
+
+    // Update Research Wing Terminal CRT for Blackbox states when Easy Echo is done
+    const term = this.facility?.projectEcho?.terminal;
+    if (term?.setBlackboxScreen && this.echoCompleted) {
+      if (bb.completed) {
+        term.setBlackboxScreen('BLACKBOX // DECRYPTED', 'TRANSMISSION ARCHIVED', 0x4ef2c8);
+      } else if (bb.stage === 5 && bb.uploadCompleted) {
+        term.setBlackboxScreen('BLACKBOX // READY', 'ENGAGE FINAL PLAYBACK', 0x48e6ff);
+      } else if (bb.started) {
+        term.setBlackboxScreen('SECONDARY CARRIER', `STAGE ${bb.stage}/6 ACTIVE`, 0xffaa38);
+      }
+    }
+
+    // Update Facility Dossier lore entry visibility
+    if (this.elLoreBlackboxEntry && this.elLoreBlackboxBody) {
+      const unlocked = bb.loreUnlocked || this.blackboxLorePersisted;
+      this.elLoreBlackboxEntry.style.display = unlocked ? 'block' : 'none';
+      if (unlocked) {
+        this.elLoreBlackboxBody.textContent = `${BLACKBOX_LORE_ENTRY.subtitle}: ${BLACKBOX_LORE_ENTRY.body}`;
+      }
+    }
+  }
+
+  private getBlackboxDevSnapshot(): BlackboxDevSnapshot {
+    const bb = this.blackboxState;
+    const mapBb = this.facility.blackbox;
+    return {
+      ...bb,
+      tapesCollected: [...bb.tapesCollected],
+      frequencySolution: [...bb.frequencySolution] as [number, number, number],
+      dialInputs: [...bb.dialInputs] as [number, number, number],
+      gaugesInspected: [...bb.gaugesInspected],
+      valvesActivated: [...bb.valvesActivated],
+      prerequisitesMet: this.echoCompleted && this.powerOn,
+      easyEchoCompleted: this.echoCompleted,
+      powerOn: this.powerOn,
+      stageLabel: getBlackboxStageLabel(bb),
+      tapes: mapBb.tapes.map((t) => ({
+        id: t.id,
+        label: t.label,
+        zone: t.zone,
+        collected: bb.tapesCollected.includes(t.id),
+        x: t.teleportPos.x,
+        z: t.teleportPos.z,
+        yaw: t.teleportPos.yaw,
+      })),
+      tapeDeckPos: { ...mapBb.tapeDeck.teleportPos },
+      gauges: mapBb.gauges.map((g) => ({
+        id: g.id,
+        label: g.label,
+        zone: g.zone,
+        digit: bb.frequencySolution[g.channelIndex],
+        inspected: bb.gaugesInspected.includes(g.id),
+        x: g.teleportPos.x,
+        z: g.teleportPos.z,
+        yaw: g.teleportPos.yaw,
+      })),
+      freqConsolePos: { ...mapBb.freqConsole.teleportPos },
+      valves: mapBb.valves.map((v) => ({
+        id: v.id,
+        label: v.label,
+        zone: v.zone,
+        activated: bb.valvesActivated.includes(v.id),
+        orderIndex: v.orderIndex,
+        x: v.teleportPos.x,
+        z: v.teleportPos.z,
+        yaw: v.teleportPos.yaw,
+      })),
+      uploadConsolePos: { ...mapBb.uploadConsole.teleportPos },
+    };
+  }
+
+  private startBlackboxQuest(forcePrereqs = false): boolean {
+    if (this.blackboxState.started) return true;
+    if (forcePrereqs) {
+      if (!this.echoCompleted) this.completeProjectEcho(true);
+      if (!this.powerOn) {
+        this.powerOn = true;
+        this.facility.setPowerState(true);
+      }
+    }
+    if (!this.echoCompleted || !this.powerOn) {
+      this.sound.playError();
+      this.showToast('REQUIRES PROJECT ECHO COMPLETE & MAIN POWER ONLINE');
+      return false;
+    }
+    this.blackboxState.started = true;
+    this.blackboxState.stage = 1;
+    this.sound.playBlackboxCarrier();
+    this.showEchoLog(
+      'SECONDARY CARRIER // BAND 09 DETECTED',
+      '"...Backup analog telemetry reels were sealed before the 03:17 blackout. Begin recovery at the Research Archives mezzanine..."',
+      'PROJECT ECHO: BLACKBOX — STAGE 1/6',
+      7.5,
+      false
+    );
+    this.showToast('SECONDARY CARRIER LOCKED — CHECK RESEARCH ARCHIVES MEZZANINE');
+    this.syncBlackboxVisuals();
+    this.updateHUD();
+    return true;
+  }
+
+  private collectBlackboxTape(tapeId: BlackboxTapeId, silent = false): boolean {
+    const bb = this.blackboxState;
+    if (!bb.started || bb.tapesCollected.includes(tapeId)) return false;
+    const tape = this.facility.blackbox.tapes.find((t) => t.id === tapeId);
+    if (!tape) return false;
+    bb.tapesCollected.push(tapeId);
+    this.syncBlackboxVisuals();
+    if (!silent) {
+      this.sound.playTapePickup();
+      const count = bb.tapesCollected.length;
+      const meta =
+        count >= 3
+          ? 'ALL 3 REELS RECOVERED — LOAD INTO RESEARCH WING TAPE DECK'
+          : `TELEMETRY REELS: ${count}/3 RECOVERED`;
+      this.showEchoLog(tape.logHeader, tape.logMessage, meta, 6.5, false);
+      this.showToast(meta);
+    }
+    this.updateHUD();
+    return true;
+  }
+
+  private loadBlackboxTapeDeck(silent = false): boolean {
+    const bb = this.blackboxState;
+    if (!bb.started || bb.tapesLoaded || bb.tapesCollected.length < 3) return false;
+    bb.tapesLoaded = true;
+    bb.departmentOrderRevealed = true;
+    bb.stage = 2;
+    this.blackboxTapeSpinTimer = 6.0;
+    this.syncBlackboxVisuals();
+    if (!silent) {
+      this.sound.playTapeDeckPlayback();
+      this.showEchoLog(
+        'TAPE DECK PLAYBACK // DEPARTMENT ORDER DECODED',
+        'LOCKDOWN VALVE SEQUENCE: 1. CONTAINMENT WING → 2. LOADING BAY → 3. EXTERIOR CHECKPOINT 04. Carrier gauges are now live in Power Station, Reactor Complex, and Maintenance Tunnels.',
+        'STAGE 2 COMPLETE — CALIBRATE FREQUENCY IN AUXILIARY RESEARCH',
+        9.0,
+        false
+      );
+      this.showToast('REELS DECODED — INSPECT GAUGES & CALIBRATE IN AUXILIARY RESEARCH');
+    }
+    this.updateHUD();
+    return true;
+  }
+
+  private inspectBlackboxGauge(gaugeId: BlackboxGaugeId, digit: number): void {
+    const bb = this.blackboxState;
+    if (bb.stage < 2) return;
+    if (!bb.gaugesInspected.includes(gaugeId)) {
+      bb.gaugesInspected.push(gaugeId);
+    }
+    const g = this.facility.blackbox.gauges.find((item) => item.id === gaugeId);
+    this.sound.playDialClick(digit);
+    this.showEchoLog(
+      `${g ? g.label : 'ANALOG GAUGE'} // LIVE READING`,
+      `Carrier channel ${g ? g.channelTag : ''} stabilized at digit [ ${digit} ]. Enter all three readings on the Auxiliary Research calibration console.`,
+      `GAUGES INSPECTED: ${bb.gaugesInspected.length}/3`,
+      5.2,
+      false
+    );
+    this.updateHUD();
+  }
+
+  private cycleBlackboxDial(dialIndex: number): void {
+    const bb = this.blackboxState;
+    if (bb.stage !== 2 || bb.frequencyCalibrated) return;
+    if (dialIndex < 0 || dialIndex > 2) return;
+    bb.dialInputs[dialIndex] = bb.dialInputs[dialIndex] >= 9 ? 1 : bb.dialInputs[dialIndex] + 1;
+    this.blackboxDialErrorTimer = 0;
+    this.sound.playDialClick(bb.dialInputs[dialIndex]);
+    this.syncBlackboxVisuals();
+    this.updateHUD();
+  }
+
+  private submitBlackboxFrequency(): boolean {
+    const bb = this.blackboxState;
+    if (bb.stage !== 2 || bb.frequencyCalibrated) return false;
+    const [s1, s2, s3] = bb.frequencySolution;
+    const [d1, d2, d3] = bb.dialInputs;
+    if (d1 === s1 && d2 === s2 && d3 === s3) {
+      bb.frequencyCalibrated = true;
+      bb.stage = 3;
+      this.sound.playDialConfirm();
+      this.showEchoLog(
+        'FREQUENCY CALIBRATION // SIGNAL LOCKED',
+        'Carrier harmonic matched. Lockdown valves are now armed across Containment Wing, Loading Bay, and Exterior Checkpoint 04.',
+        'STAGE 3 COMPLETE — ENGAGE VALVES IN DEPARTMENT ORDER (90s)',
+        7.5,
+        true
+      );
+      this.showToast('FREQUENCY CALIBRATED — LOCKDOWN VALVES ARMED');
+      this.syncBlackboxVisuals();
+      this.updateHUD();
+      return true;
+    }
+    // Wrong input: buzzer + reset ONLY the current dial inputs
+    bb.dialInputs = [1, 1, 1];
+    this.blackboxDialErrorTimer = 1.6;
+    this.sound.playDialError();
+    this.showToast('FREQUENCY MISMATCH — DIAL INPUT RESET');
+    this.syncBlackboxVisuals();
+    this.updateHUD();
+    return false;
+  }
+
+  private activateBlackboxValve(valveId: BlackboxValveId): boolean {
+    const bb = this.blackboxState;
+    if (bb.stage !== 3 || bb.valvesCompleted) return false;
+    if (bb.valvesActivated.includes(valveId)) return false;
+
+    const expectedId = BLACKBOX_VALVE_ORDER[bb.valvesActivated.length];
+    if (valveId !== expectedId) {
+      // Incorrect order: reset Stage 4 valve sequence cleanly without locking quest
+      bb.valvesActivated = [];
+      bb.valveTimerActive = false;
+      bb.valveTimerRemaining = BLACKBOX_VALVE_TIMER_SEC;
+      this.sound.playDialError();
+      const vObj = this.facility.blackbox.valves.find((v) => v.id === valveId);
+      vObj?.setValveVisual('error');
+      this.showToast('WRONG VALVE ORDER — LOCKDOWN SEQUENCE RESET');
+      this.syncBlackboxVisuals();
+      this.updateHUD();
+      return false;
+    }
+
+    if (bb.valvesActivated.length === 0) {
+      bb.valveTimerActive = true;
+      bb.valveTimerRemaining = BLACKBOX_VALVE_TIMER_SEC;
+    }
+    const stepIdx = bb.valvesActivated.length;
+    bb.valvesActivated.push(valveId);
+    this.sound.playBlackboxValve(stepIdx);
+
+    if (bb.valvesActivated.length >= BLACKBOX_VALVE_ORDER.length) {
+      bb.valveTimerActive = false;
+      bb.valvesCompleted = true;
+      bb.stage = 4;
+      this.sound.playDialConfirm();
+      this.showEchoLog(
+        'CONTAINMENT VALVES // SEQUENCE COMPLETE',
+        'All three sector pressure locks engaged in order. Blackbox Upload Module unlocked in the Central Testing Chamber.',
+        'STAGE 4 COMPLETE — PROCEED TO CENTRAL TESTING CHAMBER',
+        7.5,
+        true
+      );
+      this.showToast('LOCKDOWN VALVES COMPLETE — UPLOAD MODULE READY IN TESTING CHAMBER');
+    } else {
+      const rem = Math.ceil(bb.valveTimerRemaining);
+      this.showToast(`VALVE ${bb.valvesActivated.length}/3 ENGAGED — ${rem}s REMAINING`);
+    }
+    this.syncBlackboxVisuals();
+    this.updateHUD();
+    return true;
+  }
+
+  private startBlackboxUpload(): boolean {
+    const bb = this.blackboxState;
+    if (bb.stage !== 4 || bb.uploadActive || bb.uploadCompleted) return false;
+    bb.uploadActive = true;
+    bb.uploadPaused = false;
+    bb.uploadProgress = 0;
+    this.blackboxDefenseSpawnTimer = 2.0;
+    this.sound.playBlackboxUploadStart();
+    this.showEchoLog(
+      'BLACKBOX UPLOAD // LOCKDOWN DEFENSE ACTIVE',
+      'Telemetry uplink initiated (60 seconds). Hold the Central Testing Chamber against incoming Agile Test Subjects and Armored Containment Units.',
+      'HOLD CHAMBER — UPLOAD PAUSES IF UNMANNED',
+      6.5,
+      false
+    );
+    this.showToast('BLACKBOX UPLOAD STARTED — HOLD CENTRAL TESTING CHAMBER (60s)');
+    this.syncBlackboxVisuals();
+    this.updateHUD();
+    return true;
+  }
+
+  private spawnBlackboxDefenseEnemy(): void {
+    const bb = this.blackboxState;
+    // Scale defense cap cleanly for solo (1P) vs co-op (2-4P) without flooding or trapping players
+    const playerScale = Math.max(1, Math.min(4, this.blackboxCoopPlayerCount));
+    const maxDefenseAlive = 3 + playerScale * 2; // Solo: 5, 2P: 7, 3P: 9, 4P: 11
+    const aliveSpecials = this.zombieMgr.zombies.filter(
+      (z) => z.aiState !== 'DEAD' && (z.type === 'agile_subject' || z.type === 'armored_unit')
+    ).length;
+    if (aliveSpecials >= maxDefenseAlive) return;
+
+    // Pick valid ground spawn points inside/adjacent to Testing Chamber without altering window or hound spawn rules
+    const testingSpawns = this.facility.houndSpawns.filter(
+      (sp) => sp.zone === 'testing' || sp.zone === 'research' || sp.zone === 'power'
+    );
+    const pool = testingSpawns.filter((sp) => Math.hypot(sp.x - this.playerX, sp.z - this.playerZ) > 5.0);
+    const sp = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : testingSpawns[0];
+    if (!sp) return;
+
+    const yaw = Math.atan2(this.playerX - sp.x, this.playerZ - sp.z);
+    const aliveArmored = this.zombieMgr.zombies.filter((z) => z.aiState !== 'DEAD' && z.type === 'armored_unit').length;
+    const maxArmored = playerScale >= 3 ? 2 : 1;
+    const spawnArmored = bb.defenseSpawned > 0 && bb.defenseSpawned % 3 === 2 && aliveArmored < maxArmored;
+    if (spawnArmored) {
+      this.zombieMgr.spawnArmoredUnitAt(sp.x, sp.z, yaw, Math.max(4, this.round));
+      this.sound.playArmoredGroan();
+    } else {
+      this.zombieMgr.spawnAgileSubjectAt(sp.x, sp.z, yaw, Math.max(4, this.round));
+      this.sound.playAgileHiss();
+    }
+    bb.defenseSpawned += 1;
+  }
+
+  private updateBlackboxQuest(dt: number): void {
+    const bb = this.blackboxState;
+
+    // Spin tape deck spools gently during playback
+    if (this.blackboxTapeSpinTimer > 0 && this.facility?.blackbox) {
+      this.blackboxTapeSpinTimer = Math.max(0, this.blackboxTapeSpinTimer - dt);
+      this.facility.blackbox.tapeDeck.leftSpool.rotation.z -= dt * 4.5;
+      this.facility.blackbox.tapeDeck.rightSpool.rotation.z -= dt * 4.5;
+    }
+
+    if (this.blackboxDialErrorTimer > 0) {
+      this.blackboxDialErrorTimer = Math.max(0, this.blackboxDialErrorTimer - dt);
+      if (this.blackboxDialErrorTimer === 0) {
+        this.syncBlackboxVisuals();
+      }
+    }
+
+    // Stage 4: 90-second Containment Valve sequence countdown
+    if (bb.stage === 3 && bb.valveTimerActive && !bb.valvesCompleted) {
+      bb.valveTimerRemaining = Math.max(0, bb.valveTimerRemaining - dt);
+      if (bb.valveTimerRemaining <= 0) {
+        bb.valvesActivated = [];
+        bb.valveTimerActive = false;
+        bb.valveTimerRemaining = BLACKBOX_VALVE_TIMER_SEC;
+        this.sound.playDialError();
+        this.showToast('VALVE TIMER EXPIRED — LOCKDOWN SEQUENCE RESET');
+        this.syncBlackboxVisuals();
+      }
+    }
+
+    // Stage 5: 60-second Telemetry Upload & Lockdown Defense
+    if (bb.stage === 4 && bb.uploadActive && !bb.uploadCompleted) {
+      const playerZone = this.facility.getZoneAt(this.playerX, this.playerZ);
+      const localLivingInChamber = !this.downed && playerZone === 'testing';
+      const wasPaused = bb.uploadPaused;
+
+      if (localLivingInChamber) {
+        bb.uploadPaused = false;
+        bb.uploadProgress = Math.min(bb.uploadDuration, bb.uploadProgress + dt);
+        if (wasPaused) {
+          this.sound.playBlackboxUploadStart();
+          this.showToast('BLACKBOX UPLOAD RESUMED');
+        }
+        // Controlled defense waves (Agile Test Subjects + Armored Containment Units)
+        if (!this.zombieMgr.aiPaused) {
+          this.blackboxDefenseSpawnTimer -= dt;
+          if (this.blackboxDefenseSpawnTimer <= 0) {
+            this.spawnBlackboxDefenseEnemy();
+            const playerScale = Math.max(1, Math.min(4, this.blackboxCoopPlayerCount));
+            this.blackboxDefenseSpawnTimer = Math.max(4.5, 9.0 - playerScale * 1.1);
+          }
+        }
+      } else {
+        // Pause (never reset!) when player leaves chamber or is downed
+        bb.uploadPaused = true;
+        if (!wasPaused) {
+          this.sound.playBlackboxUploadPause();
+          this.showToast('UPLOAD PAUSED — RETURN TO CENTRAL TESTING CHAMBER');
+        }
+      }
+
+      this.syncBlackboxVisuals();
+
+      if (bb.uploadProgress >= bb.uploadDuration) {
+        bb.uploadActive = false;
+        bb.uploadPaused = false;
+        bb.uploadCompleted = true;
+        bb.stage = 5;
+        this.sound.playBlackboxUploadComplete();
+        this.showEchoLog(
+          'BLACKBOX UPLOAD // 100% COMPLETE',
+          'Encrypted telemetry packet transferred to the Research Wing terminal. Return to the PROJECT ECHO terminal for final decryption.',
+          'STAGE 5 COMPLETE — RETURN TO RESEARCH WING TERMINAL',
+          8.0,
+          true
+        );
+        this.showToast('UPLOAD COMPLETE — RETURN TO RESEARCH WING TERMINAL');
+        this.syncBlackboxVisuals();
+        this.updateHUD();
+      }
+    }
+  }
+
+  private grantBlackboxRewardsOnce(): string {
+    const bb = this.blackboxState;
+    if (bb.rewardGranted) return bb.rewardSummary;
+    bb.rewardGranted = true;
+    this.claimedQuestRewards.add('quest_project_echo_blackbox');
+
+    // 1. +2,500 team-wide bonus points
+    this.addPoints(BLACKBOX_BONUS_POINTS, false, 'bonus');
+
+    // 2. One free random eligible Bio-Stim (if <4 perks and not owned), otherwise Max Ammo
+    const chosenStim = pickEligibleRewardStim(this.ownedStims, this.gameMode, this.emergencyDefibPurchases);
+    let perkOrAmmoText = 'MAX AMMO';
+    if (chosenStim) {
+      if (chosenStim === 'emergency_defib' && this.gameMode === 'solo') {
+        this.emergencyDefibPurchases = Math.min(3, this.emergencyDefibPurchases + 1);
+        this.soloRevivesLeft += 1;
+      }
+      this.ownedStims.add(chosenStim);
+      if (chosenStim === 'vitality') {
+        this.maxHealth = 250;
+        this.health = this.maxHealth;
+      }
+      const def = this.facility.bioStims.find((s) => s.id === chosenStim);
+      perkOrAmmoText = `FREE BIO-STIM: ${(def ? def.shortName : chosenStim).toUpperCase()}`;
+    } else {
+      for (const w of this.loadout) {
+        const stats = this.getStatsFor(w);
+        w.mag = stats.magSize;
+        w.reserve = stats.reserveMax;
+      }
+      this.grenades = this.maxGrenades;
+      perkOrAmmoText = 'MAX AMMO (4-PERK CAP)';
+    }
+
+    // 3. Unlock persistent PROJECT ECHO: BLACKBOX lore entry
+    bb.loreUnlocked = true;
+    this.blackboxLorePersisted = true;
+    saveBlackboxLoreUnlocked();
+
+    bb.rewardSummary = `+${BLACKBOX_BONUS_POINTS.toLocaleString('en-US')} PTS • ${perkOrAmmoText}`;
+    return bb.rewardSummary;
+  }
+
+  private completeBlackboxFinalPlayback(forceFromDev = false): void {
+    const bb = this.blackboxState;
+    if (bb.completed) return;
+    if (forceFromDev) {
+      if (!this.echoCompleted) this.completeProjectEcho(true);
+      if (!this.powerOn) {
+        this.powerOn = true;
+        this.facility.setPowerState(true);
+      }
+      bb.started = true;
+      bb.tapesCollected = ['bb_tape_archives', 'bb_tape_annex', 'bb_tape_ops'];
+      bb.tapesLoaded = true;
+      bb.departmentOrderRevealed = true;
+      bb.frequencyCalibrated = true;
+      bb.valvesActivated = [...BLACKBOX_VALVE_ORDER];
+      bb.valvesCompleted = true;
+      bb.uploadActive = false;
+      bb.uploadPaused = false;
+      bb.uploadProgress = bb.uploadDuration;
+      bb.uploadCompleted = true;
+      bb.stage = 5;
+    }
+    if (bb.stage < 5 || !bb.uploadCompleted) return;
+
+    bb.completed = true;
+    bb.finalTransmissionPlayed = true;
+    bb.stage = 6;
+    const rewardText = this.grantBlackboxRewardsOnce();
+
+    this.sound.playBlackboxFinalTransmission();
+    this.showEchoLog(
+      BLACKBOX_LORE_ENTRY.title,
+      BLACKBOX_LORE_ENTRY.body,
+      `BLACKBOX: DECRYPTED • ${rewardText}`,
+      14.0,
+      true
+    );
+    this.showToast(`BLACKBOX: DECRYPTED • ${rewardText}`);
+    this.syncBlackboxVisuals();
+    this.updateHUD();
+  }
+
+  private jumpBlackboxStageDev(targetStage: number): void {
+    if (!this.echoCompleted) this.completeProjectEcho(true);
+    if (!this.powerOn) {
+      this.powerOn = true;
+      this.facility.setPowerState(true);
+    }
+    const bb = this.blackboxState;
+    bb.started = true;
+    bb.completed = false;
+    bb.uploadActive = false;
+    bb.uploadPaused = false;
+    bb.valveTimerActive = false;
+    bb.valveTimerRemaining = BLACKBOX_VALVE_TIMER_SEC;
+
+    if (targetStage <= 1) {
+      bb.stage = 1;
+      bb.tapesCollected = [];
+      bb.tapesLoaded = false;
+      bb.departmentOrderRevealed = false;
+      bb.frequencyCalibrated = false;
+      bb.valvesActivated = [];
+      bb.valvesCompleted = false;
+      bb.uploadProgress = 0;
+      bb.uploadCompleted = false;
+    } else if (targetStage === 2) {
+      bb.stage = 2;
+      bb.tapesCollected = ['bb_tape_archives', 'bb_tape_annex', 'bb_tape_ops'];
+      bb.tapesLoaded = true;
+      bb.departmentOrderRevealed = true;
+      bb.frequencyCalibrated = false;
+      bb.dialInputs = [1, 1, 1];
+      bb.valvesActivated = [];
+      bb.valvesCompleted = false;
+      bb.uploadProgress = 0;
+      bb.uploadCompleted = false;
+    } else if (targetStage === 3) {
+      bb.stage = 3;
+      bb.tapesCollected = ['bb_tape_archives', 'bb_tape_annex', 'bb_tape_ops'];
+      bb.tapesLoaded = true;
+      bb.departmentOrderRevealed = true;
+      bb.frequencyCalibrated = true;
+      bb.dialInputs = [...bb.frequencySolution] as [number, number, number];
+      bb.valvesActivated = [];
+      bb.valvesCompleted = false;
+      bb.uploadProgress = 0;
+      bb.uploadCompleted = false;
+    } else if (targetStage === 4) {
+      bb.stage = 4;
+      bb.tapesCollected = ['bb_tape_archives', 'bb_tape_annex', 'bb_tape_ops'];
+      bb.tapesLoaded = true;
+      bb.departmentOrderRevealed = true;
+      bb.frequencyCalibrated = true;
+      bb.valvesActivated = [...BLACKBOX_VALVE_ORDER];
+      bb.valvesCompleted = true;
+      bb.uploadProgress = 0;
+      bb.uploadCompleted = false;
+    } else {
+      bb.stage = 5;
+      bb.tapesCollected = ['bb_tape_archives', 'bb_tape_annex', 'bb_tape_ops'];
+      bb.tapesLoaded = true;
+      bb.departmentOrderRevealed = true;
+      bb.frequencyCalibrated = true;
+      bb.valvesActivated = [...BLACKBOX_VALVE_ORDER];
+      bb.valvesCompleted = true;
+      bb.uploadProgress = bb.uploadDuration;
+      bb.uploadCompleted = true;
+    }
+    this.syncBlackboxVisuals();
+    this.updateHUD();
+  }
+
+  private resetBlackbox(silent = false): void {
+    this.sound.stopBlackboxFinalTransmission();
+    this.blackboxState = createInitialBlackboxState();
+    this.blackboxState.loreUnlocked = this.blackboxLorePersisted;
+    this.blackboxDefenseSpawnTimer = 0;
+    this.blackboxTapeSpinTimer = 0;
+    this.blackboxDialErrorTimer = 0;
+    this.claimedQuestRewards.delete('quest_project_echo_blackbox');
+    if (this.elGoBlackboxBadge) {
+      this.elGoBlackboxBadge.style.display = 'none';
+    }
+    this.syncBlackboxVisuals();
+    if (!silent) {
+      this.showToast('PROJECT ECHO: BLACKBOX RESET');
+      this.updateHUD();
+    }
+  }
+
   private getQuestStates(): QuestRuntimeState[] {
     const def = PROTOTYPE_QUEST_DEFS.quest_project_echo;
     const foundResearch = this.echoCluesFound.has('echo_clue_research');
@@ -6650,19 +10246,65 @@ class ProjectAftermathGame {
     ];
   }
 
-  private relocateOrdnanceLocker(): void {
+  private evaluateOrdnanceRelocation(): boolean {
     const ol = this.facility.ordnanceLocker;
-    ol.locationIndex = (ol.locationIndex + 1) % this.facility.ordnanceLocations.length;
-    const next = this.facility.ordnanceLocations[ol.locationIndex];
+    // Never interrupt an active roll or weapon pickup
+    if (ol.state !== 'idle') return false;
+    ol.usesAtLocation += 1;
+    const fireSaleActive = Boolean(this.powerUpMgr?.isActive('fire_sale'));
+    const chance = getOrdnanceRelocationChance(ol.usesAtLocation, fireSaleActive);
+    if (chance > 0 && Math.random() < chance) {
+      return this.relocateOrdnanceLocker(false);
+    }
+    return false;
+  }
+
+  private relocateOrdnanceLocker(forceSequential = false): boolean {
+    const ol = this.facility.ordnanceLocker;
+    const locs = this.facility.ordnanceLocations;
+    if (locs.length <= 1) return false;
+    if (!forceSequential && ol.state !== 'idle') return false;
+
+    let nextIdx: number;
+    if (forceSequential) {
+      nextIdx = (ol.locationIndex + 1) % locs.length;
+    } else {
+      const otherIndices: number[] = [];
+      const unlockedOtherIndices: number[] = [];
+      for (let i = 0; i < locs.length; i++) {
+        if (i === ol.locationIndex) continue;
+        otherIndices.push(i);
+        if (this.unlockedZones.has(locs[i].zone)) {
+          unlockedOtherIndices.push(i);
+        }
+      }
+      const pool = unlockedOtherIndices.length > 0 ? unlockedOtherIndices : otherIndices;
+      nextIdx = pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    ol.locationIndex = nextIdx;
+    const next = locs[ol.locationIndex];
     ol.x = next.x;
     ol.z = next.z;
     ol.facing = next.facing;
     ol.usesAtLocation = 0;
+    ol.totalRelocations += 1;
+    ol.activeUserId = null;
+    if (forceSequential) {
+      ol.state = 'idle';
+      ol.timer = 0;
+      ol.rolledWeaponId = null;
+      ol.rolledIsPrototype = false;
+      ol.previewGroup.clear();
+      ol.prototypeBeam.visible = false;
+      if (ol.rarityRing) ol.rarityRing.visible = false;
+    }
     ol.root.position.set(next.x, 0, next.z);
     ol.root.rotation.y = next.facing;
     this.updateOrdnanceCollider(next.x, next.z, next.facing);
     this.navGrid.setColliders(this.facility.colliders, this.openDoors);
     this.showToast(`ORDNANCE LOCKER RELOCATED TO ${next.zone.toUpperCase()}`);
+    return true;
   }
 
   private stepSimulation(dt: number): void {
@@ -6692,6 +10334,7 @@ class ProjectAftermathGame {
     }
     this.updateAtmosphere(dt);
     this.updateDoorsAndMachines(dt);
+    this.updateBlackboxQuest(dt);
     this.updatePlayer(dt);
     this.powerUpMgr.update(
       dt,
@@ -6747,6 +10390,18 @@ class ProjectAftermathGame {
       );
     }
     this.bossMgr?.update(dt);
+    this.harvesterMgr?.update(dt);
+    if (this.genesisMgr) {
+      this.genesisMgr.update(dt, this.getGenesisExternalState());
+    }
+    if (this.xr9QuestMgr && this.facility?.xr9UpgradeNodes) {
+      this.xr9QuestMgr.updateNodeVisuals(
+        this.facility.xr9UpgradeNodes,
+        'local',
+        performance.now() * 0.001,
+        this.settings.graphics.preset
+      );
+    }
     this.updateDebugProjectileVisuals();
     this.updateHUD();
 
@@ -6777,6 +10432,19 @@ class ProjectAftermathGame {
     // Phase 4.1: Continuous global lighting, doorway/exterior blending, light-leak prevention & exposure adaptation
     if (this.lightingCtrl) {
       this.lightingCtrl.update(dt, refX, refZ, this.powerOn, ab, gfx, t);
+    }
+
+    // Phase 6.7.6: Original Protocol: Genesis containment alarm lighting shift (zero extra PointLights; safe on all 4 presets)
+    if (this.genesisMgr && this.screen === 'playing') {
+      const gl = this.genesisMgr.getLightingState();
+      if (gl.alertIntensity > 0.01) {
+        const pulseAmt = isPotato ? 0.22 : 0.16 + gl.alarmPulse * 0.22;
+        const blend = gl.alertIntensity * pulseAmt;
+        if (this.scene.fog instanceof THREE.FogExp2) {
+          this.scene.fog.color.lerp(this.genesisAlarmFogColor, blend);
+        }
+        this.facility.hemiLight.color.lerp(this.genesisAlarmFogColor, blend * 0.45);
+      }
     }
     const extBlend = this.lightingCtrl ? this.lightingCtrl.getExteriorBlend() : curZone === 'exterior' ? 1 : 0;
 
@@ -6852,17 +10520,81 @@ class ProjectAftermathGame {
       }
     }
 
-    // Overclock Station timed forge animation
+    // Overclock Station 3-stage cinematic forge animation (Insertion -> Transformation -> Ejection)
     const oc = this.facility.overclockStation;
     if (oc.state === 'upgrading' && oc.storedWeapon) {
       oc.timer -= dt;
       const progress = 1 - Math.max(0, oc.timer / 3.5);
-      oc.previewGroup.rotation.y += dt * (4.5 + progress * 8.0);
-      oc.previewGroup.position.y = 1.24 + Math.sin(progress * Math.PI) * 0.22;
-      oc.light.intensity = 6.5 + Math.sin(progress * Math.PI * 10) * 4.5 + progress * 5.0;
-      if (Math.random() < dt * 10) {
-        this.spawnImpactSparks(new THREE.Vector3(oc.x, 1.35, oc.z + 0.16), 0x38e8ff, 2);
+      const isMinimalVfx = this.settings.graphics.particleQuality === 'minimal';
+
+      if (progress < 0.22) {
+        // Stage 1: Smooth mechanical insertion into forge bay
+        const t = progress / 0.22;
+        const ease = t * t * (3 - 2 * t);
+        oc.previewGroup.position.set(0, 1.24, THREE.MathUtils.lerp(0.44, 0.08, ease));
+        oc.previewGroup.rotation.y += dt * (2.5 + ease * 4.0);
+        oc.light.color.setHex(0x38e8ff);
+        oc.light.intensity = 5.0 + ease * 4.5;
+        if (oc.forgeRing) {
+          oc.forgeRing.visible = true;
+          oc.forgeRing.scale.setScalar(0.5 + ease * 0.55);
+          oc.forgeRing.rotation.z += dt * (4.0 + ease * 6.0);
+          oc.forgeRing.rotation.y += dt * 2.5;
+        }
+      } else if (progress < 0.82) {
+        // Stage 2: Electromagnetic overclock transformation + live MK-II mesh swap at 72%
+        const midT = (progress - 0.22) / 0.60;
+        oc.previewGroup.position.set(0, 1.24 + Math.sin(midT * Math.PI) * 0.20, 0.08);
+        oc.previewGroup.rotation.y += dt * (7.0 + midT * 9.5);
+        const pulse = Math.sin(progress * Math.PI * 14) * 0.5 + 0.5;
+        oc.light.color.setHex(0x38e8ff).lerp(new THREE.Color(0xc05cff), midT * 0.65);
+        oc.light.intensity = 7.5 + pulse * 5.5 + midT * 4.0;
+        if (oc.forgeRing) {
+          oc.forgeRing.visible = true;
+          oc.forgeRing.scale.setScalar(1.0 + Math.sin(midT * Math.PI * 4) * 0.12);
+          oc.forgeRing.rotation.z += dt * (10.0 + midT * 10.0);
+          oc.forgeRing.rotation.x = Math.sin(this.timeSurvived * 6.0) * 0.45;
+          (oc.forgeRing.material as THREE.MeshBasicMaterial).color.setHex(midT > 0.65 ? 0xd078ff : 0x38e8ff);
+        }
+        if (!isMinimalVfx && Math.random() < dt * 12) {
+          this.spawnImpactSparks(
+            new THREE.Vector3(oc.x + (Math.random() - 0.5) * 0.45, 1.32 + (Math.random() - 0.5) * 0.25, oc.z + 0.14),
+            midT > 0.65 ? 0xd078ff : 0x38e8ff,
+            2
+          );
+        }
+        // Live visual transformation flash into the Overclocked MK-II weapon model at 72%
+        if (!oc.transformedMeshShown && progress >= 0.72) {
+          oc.transformedMeshShown = true;
+          oc.previewGroup.clear();
+          const upMesh = buildWeaponMesh(oc.storedWeapon.id, true);
+          upMesh.scale.setScalar(1.42);
+          oc.previewGroup.add(upMesh);
+          this.sound.playOverclockTransform();
+          this.spawnImpactSparks(new THREE.Vector3(oc.x, 1.35, oc.z + 0.18), 0x38e8ff, isMinimalVfx ? 6 : 16);
+          this.spawnImpactSparks(new THREE.Vector3(oc.x, 1.35, oc.z + 0.18), 0xd078ff, isMinimalVfx ? 4 : 12);
+          this.vfxMgr?.spawnShockwaveRing(oc.x, 1.34, oc.z + 0.22, 1.15, 0x38e8ff, 0.30, false);
+        }
+      } else {
+        // Stage 3: Smooth ejection & presentation forward toward the player
+        const endT = (progress - 0.82) / 0.18;
+        const ease = endT * endT * (3 - 2 * endT);
+        oc.previewGroup.position.set(
+          0,
+          THREE.MathUtils.lerp(1.24, 1.38, ease),
+          THREE.MathUtils.lerp(0.08, 0.30, ease)
+        );
+        oc.previewGroup.rotation.y += dt * THREE.MathUtils.lerp(10.0, 2.2, ease);
+        oc.light.color.setHex(0x45f0ff);
+        oc.light.intensity = 10.5 + (1 - ease) * 3.5;
+        if (oc.forgeRing) {
+          oc.forgeRing.visible = true;
+          oc.forgeRing.scale.setScalar(THREE.MathUtils.lerp(1.1, 0.92, ease));
+          oc.forgeRing.rotation.z += dt * 4.5;
+          oc.forgeRing.rotation.x = THREE.MathUtils.lerp(oc.forgeRing.rotation.x, 0, Math.min(1, dt * 8));
+        }
       }
+
       if (oc.timer <= 0) {
         oc.storedWeapon.overclocked = true;
         if (oc.storedWeapon.id === 'm9_pistol') {
@@ -6873,12 +10605,21 @@ class ProjectAftermathGame {
         oc.storedWeapon.reserve = stats.reserveMax;
         oc.state = 'ready';
         oc.timer = 20.0;
-        oc.previewGroup.clear();
-        const upMesh = buildWeaponMesh(oc.storedWeapon.id, true);
-        upMesh.scale.setScalar(1.45);
-        oc.previewGroup.add(upMesh);
-        oc.previewGroup.position.set(0, 1.38, 0.28);
-        oc.light.intensity = 10.0;
+        if (!oc.transformedMeshShown) {
+          oc.previewGroup.clear();
+          const upMesh = buildWeaponMesh(oc.storedWeapon.id, true);
+          upMesh.scale.setScalar(1.45);
+          oc.previewGroup.add(upMesh);
+          oc.transformedMeshShown = true;
+        }
+        oc.previewGroup.position.set(0, 1.38, 0.30);
+        oc.light.color.setHex(stats.tracerColor);
+        oc.light.intensity = 10.5;
+        if (oc.forgeRing) {
+          oc.forgeRing.visible = true;
+          (oc.forgeRing.material as THREE.MeshBasicMaterial).color.setHex(stats.tracerColor);
+        }
+        this.vfxMgr?.spawnShockwaveRing(oc.x, 1.38, oc.z + 0.30, 1.35, stats.tracerColor, 0.35, false);
         this.sound.playOverclockReady();
         this.showToast(`OVERCLOCK READY — RETRIEVE ${stats.displayName}!`);
       }
@@ -6886,17 +10627,27 @@ class ProjectAftermathGame {
       oc.timer -= dt;
       oc.previewGroup.rotation.y += dt * 1.8;
       oc.previewGroup.position.y = 1.38 + Math.sin(this.timeSurvived * 3.5) * 0.05;
-      oc.light.intensity = 7.5 + Math.sin(this.timeSurvived * 6.0) * 1.5;
+      oc.light.intensity = 7.8 + Math.sin(this.timeSurvived * 6.0) * 1.6;
+      if (oc.forgeRing) {
+        oc.forgeRing.visible = true;
+        oc.forgeRing.rotation.z += dt * 2.2;
+        oc.forgeRing.position.y = oc.previewGroup.position.y;
+      }
       if (oc.timer <= 0) {
         // Auto-return upgraded weapon so player never loses a 5000-pt investment
         const upgraded = oc.storedWeapon;
         oc.storedWeapon = null;
         oc.state = 'idle';
+        oc.transformedMeshShown = false;
         oc.previewGroup.clear();
+        if (oc.forgeRing) oc.forgeRing.visible = false;
+        oc.light.color.setHex(0x22d6ff);
         oc.light.intensity = this.powerOn ? 6.5 : 0.4;
         this.giveWeaponInstance(upgraded);
         this.showToast(`AUTO-RETURNED ${WEAPON_DEFS[upgraded.id].overclock.name}`);
       }
+    } else if (oc.forgeRing && oc.forgeRing.visible) {
+      oc.forgeRing.visible = false;
     }
 
     // Prototype Fabrication / Containment Pedestals animation
@@ -6921,54 +10672,84 @@ class ProjectAftermathGame {
       }
     }
 
-    // Ordnance Locker animation
+    // Phase 6.7.1A: Vance (Subject 04) idle, tracking, turning & dialogue animation controller
+    this.facility.vance?.update(dt, this.playerX, this.playerY, this.playerZ);
+    // Julian (Subject 07) standalone idle, turning & player-tracking animation controller (Containment Cell B)
+    this.facility.julian?.update(dt, this.playerX, this.playerY, this.playerZ);
+
+    // Ordnance Locker cinematic decelerating roll & tier-colored reveal
     const ol = this.facility.ordnanceLocker;
     const displayPool = getOrdnanceDisplayPoolIds();
+    const isMinimalLockerVfx = this.settings.graphics.particleQuality === 'minimal';
     if (ol.state === 'rolling') {
       ol.timer -= dt;
-      if (ol.lid) ol.lid.rotation.x = THREE.MathUtils.lerp(ol.lid.rotation.x, -1.45, Math.min(1, dt * 6));
-      // Cycle preview mesh rapidly (only locker-eligible weapons)
-      const tickBucket = Math.floor(ol.timer * 7);
-      if (ol.previewGroup.userData.lastBucket !== tickBucket) {
-        ol.previewGroup.userData.lastBucket = tickBucket;
+      const rollProgress = THREE.MathUtils.clamp(1 - ol.timer / 2.6, 0, 1);
+      if (ol.lid) ol.lid.rotation.x = THREE.MathUtils.lerp(ol.lid.rotation.x, -1.48, Math.min(1, dt * 7.5));
+      // Eased decelerating cycle: rapid early ticks slowing cleanly into suspenseful final ticks
+      const easedTicks = Math.floor(17 * (1 - Math.pow(1 - rollProgress, 1.75)));
+      if (ol.previewGroup.userData.lastBucket !== easedTicks && displayPool.length > 0) {
+        ol.previewGroup.userData.lastBucket = easedTicks;
         ol.previewGroup.clear();
-        const randId = displayPool[Math.abs(tickBucket) % displayPool.length];
+        const randId = displayPool[Math.abs(easedTicks) % displayPool.length];
         const m = buildWeaponMesh(randId, false);
         m.scale.setScalar(1.35);
         ol.previewGroup.add(m);
-        this.sound.playLockerTick();
+        if (ol.rarityRing) {
+          const tickTier = getWeaponRarityTier(randId);
+          (ol.rarityRing.material as THREE.MeshBasicMaterial).color.setHex(tickTier.glowHex);
+        }
+        this.sound.playLockerTick(rollProgress);
       }
-      ol.previewGroup.position.y = 0.85 + (1 - Math.max(0, ol.timer / 2.6)) * 0.45;
-      ol.previewGroup.rotation.y += dt * 3.5;
+      const riseEase = 1 - Math.pow(1 - rollProgress, 2);
+      ol.previewGroup.position.y = 0.85 + riseEase * 0.48;
+      ol.previewGroup.rotation.y += dt * THREE.MathUtils.lerp(5.2, 2.2, rollProgress);
+      if (ol.rarityRing) {
+        ol.rarityRing.visible = true;
+        ol.rarityRing.rotation.z += dt * (4.0 + rollProgress * 4.0);
+        ol.rarityRing.scale.setScalar(0.85 + riseEase * 0.25);
+      }
 
       if (ol.timer <= 0 && ol.rolledWeaponId) {
         ol.state = 'ready';
         ol.timer = 12.0; // 12s to claim
         ol.previewGroup.clear();
+        const rarity = getWeaponRarityTier(ol.rolledWeaponId);
         const finalMesh = buildWeaponMesh(ol.rolledWeaponId, false);
-        finalMesh.scale.setScalar(ol.rolledIsPrototype ? 1.55 : 1.45);
+        finalMesh.scale.setScalar(ol.rolledIsPrototype ? 1.55 : rarity.tier === 'heavy' ? 1.48 : 1.44);
         ol.previewGroup.add(finalMesh);
+        if (ol.rarityRing) {
+          ol.rarityRing.visible = true;
+          (ol.rarityRing.material as THREE.MeshBasicMaterial).color.setHex(rarity.glowHex);
+          ol.rarityRing.scale.setScalar(ol.rolledIsPrototype ? 1.25 : 1.05);
+        }
+        this.sound.playLockerReveal(rarity.tier);
         if (ol.rolledIsPrototype) {
           ol.prototypeBeam.visible = true;
           const protoCfg = getPrototypeConfig(ol.rolledWeaponId);
           const accentHex = protoCfg ? protoCfg.accentColor : 0x38f2ff;
           (ol.prototypeBeam.material as THREE.MeshBasicMaterial).color.setHex(0xffd84d);
-          this.sound.playPrototypeRoll();
-          this.spawnImpactSparks(new THREE.Vector3(ol.x, 1.35, ol.z), 0xffd84d, 20);
-          this.spawnImpactSparks(new THREE.Vector3(ol.x, 1.35, ol.z), accentHex, 18);
+          this.spawnImpactSparks(new THREE.Vector3(ol.x, 1.35, ol.z), 0xffd84d, isMinimalLockerVfx ? 8 : 20);
+          this.spawnImpactSparks(new THREE.Vector3(ol.x, 1.35, ol.z), accentHex, isMinimalLockerVfx ? 6 : 18);
+          this.vfxMgr?.spawnShockwaveRing(ol.x, 1.05, ol.z, 1.45, 0xffd84d, 0.38, true);
           this.showToast(`EXPERIMENTAL PROTOTYPE ROLLED: ${WEAPON_DEFS[ol.rolledWeaponId].name.toUpperCase()}!`);
         } else {
           ol.prototypeBeam.visible = false;
-          this.sound.playPurchase();
+          if (!isMinimalLockerVfx) {
+            this.spawnImpactSparks(new THREE.Vector3(ol.x, 1.25, ol.z), rarity.glowHex, rarity.tier === 'heavy' ? 12 : 7);
+          }
         }
       }
     } else if (ol.state === 'ready') {
       ol.timer -= dt;
-      ol.previewGroup.rotation.y += dt * (ol.rolledIsPrototype ? 2.4 : 1.6);
+      ol.previewGroup.rotation.y += dt * (ol.rolledIsPrototype ? 2.4 : 1.7);
+      ol.previewGroup.position.y = 1.33 + Math.sin(this.timeSurvived * (ol.rolledIsPrototype ? 4.5 : 3.2)) * 0.045;
+      if (ol.rarityRing) {
+        ol.rarityRing.visible = true;
+        ol.rarityRing.rotation.z += dt * (ol.rolledIsPrototype ? 3.2 : 1.6);
+      }
       if (ol.rolledIsPrototype) {
-        ol.previewGroup.position.y = 1.32 + Math.sin(this.timeSurvived * 4.5) * 0.05;
         ol.prototypeBeam.rotation.y += dt * 2.0;
-        if (Math.random() < dt * 8) {
+        if (!isMinimalLockerVfx && Math.random() < dt * 8) {
           const protoCfg = ol.rolledWeaponId ? getPrototypeConfig(ol.rolledWeaponId) : null;
           this.spawnImpactSparks(
             new THREE.Vector3(ol.x, 1.25, ol.z),
@@ -6979,13 +10760,18 @@ class ProjectAftermathGame {
       }
       if (ol.timer <= 0) {
         ol.state = 'idle';
+        ol.activeUserId = null;
         ol.rolledWeaponId = null;
         ol.rolledIsPrototype = false;
         ol.previewGroup.clear();
         ol.prototypeBeam.visible = false;
+        if (ol.rarityRing) ol.rarityRing.visible = false;
+        this.sound.playLockerClose();
+        this.evaluateOrdnanceRelocation();
       }
     } else {
       ol.prototypeBeam.visible = false;
+      if (ol.rarityRing) ol.rarityRing.visible = false;
       if (ol.lid) ol.lid.rotation.x = THREE.MathUtils.lerp(ol.lid.rotation.x, 0, Math.min(1, dt * 6));
     }
     if (ol.state === 'ready' && ol.rolledIsPrototype) {
@@ -6993,25 +10779,35 @@ class ProjectAftermathGame {
       const pulse = Math.sin(this.timeSurvived * 7.0) * 0.5 + 0.5;
       ol.light.color.setHex(0xffd84d).lerp(new THREE.Color(0x38f2ff), pulse * 0.55);
       ol.light.intensity = 10.5 + pulse * 4.5;
+    } else if (ol.state === 'ready' && ol.rolledWeaponId) {
+      const rarity = getWeaponRarityTier(ol.rolledWeaponId);
+      const pulse = Math.sin(this.timeSurvived * 5.0) * 0.5 + 0.5;
+      ol.light.color.setHex(rarity.glowHex);
+      ol.light.intensity = (rarity.tier === 'heavy' ? 7.8 : 6.2) + pulse * 1.8;
     } else if (this.powerUpMgr?.isActive('fire_sale')) {
       ol.light.color.setHex(0xc06bff);
       ol.light.intensity = 7.5 + Math.sin(this.timeSurvived * 8.0) * 2.5;
     } else {
       ol.light.color.setHex(0xffaa33);
-      ol.light.intensity = ol.state === 'idle' ? 3.5 : 6.0;
+      ol.light.intensity = ol.state === 'idle' ? 3.5 : 6.5;
     }
   }
 
   private updatePlayer(dt: number): void {
-    // Pure PC Keyboard & Mouse directional input (rebindable via Settings)
+    // PC Keyboard & Mouse directional input (rebindable via Settings) + additive Mobile Joystick layer
     let inF = 0;
     let inR = 0;
     if (this.isActionHeld('moveForward') || this.activeInputs.has('ArrowUp')) inF += 1;
     if (this.isActionHeld('moveBack') || this.activeInputs.has('ArrowDown')) inF -= 1;
     if (this.isActionHeld('moveRight') || this.activeInputs.has('ArrowRight')) inR += 1;
     if (this.isActionHeld('moveLeft') || this.activeInputs.has('ArrowLeft')) inR -= 1;
+    const mobileActive = this.mobileCtrl?.isActive() ?? false;
+    if (mobileActive) {
+      inF = THREE.MathUtils.clamp(inF + this.mobileCtrl.moveY, -1, 1);
+      inR = THREE.MathUtils.clamp(inR + this.mobileCtrl.moveX, -1, 1);
+    }
     const moving = Math.hypot(inF, inR) > 0.05;
-    const interactHeld = this.isActionHeld('interact');
+    const interactHeld = this.isActionHeld('interact') || (mobileActive && this.mobileCtrl.interactHeld);
 
     // Explosion camera shake decay
     let shakeX = 0;
@@ -7086,8 +10882,9 @@ class ProjectAftermathGame {
       this.playerX = cx;
       this.playerZ = cz;
 
-      // Smoothly lower camera to crawling height with subtle crawl sway
-      this.playerY = THREE.MathUtils.lerp(this.playerY, 0.62, Math.min(1, dt * 8));
+      // Smoothly lower camera to crawling height above current floor surface with subtle crawl sway
+      const downedFloorY = this.facility.getSurfaceHeightAt(this.playerX, this.playerZ);
+      this.playerY = THREE.MathUtils.lerp(this.playerY, downedFloorY + 0.62, Math.min(1, dt * 8));
       const crawlBob = moving ? Math.sin(this.bobPhase) * 0.02 : 0;
       this.camera.position.set(this.playerX + shakeX, this.playerY + crawlBob + shakeY, this.playerZ);
 
@@ -7136,7 +10933,7 @@ class ProjectAftermathGame {
     const activeStats = activeInst ? this.getStatsFor(activeInst) : null;
     const isAds =
       !this.isDualWieldActive() &&
-      (this.adsOverride || this.isActionHeld('ads')) &&
+      (this.adsOverride || this.isActionHeld('ads') || (mobileActive && this.mobileCtrl.isAdsRequested())) &&
       activeInst !== null &&
       !this.cookingFrag &&
       !this.diving;
@@ -7241,7 +11038,7 @@ class ProjectAftermathGame {
       !this.diving &&
       !this.sprintLockedFromDive &&
       this.diveRecoveryTimer <= 0 &&
-      this.isActionHeld('sprint') &&
+      (this.isActionHeld('sprint') || (mobileActive && this.mobileCtrl.isSprinting())) &&
       inF > 0.2 &&
       !isAds &&
       !this.reloading &&
@@ -7253,7 +11050,7 @@ class ProjectAftermathGame {
 
     const adrenalineMult = this.ownedStims.has('adrenaline_surge') ? 1.22 : 1.0;
     const curEyeOffset = this.diving || this.stance === 'prone' ? 0.55 : this.stance === 'crouching' ? 1.10 : 1.65;
-    const curEntityMinY = Math.max(0, this.playerY - curEyeOffset);
+    const curEntityMinY = this.playerY - curEyeOffset;
     const curEntityMaxY = this.playerY + 0.12;
 
     if (this.diving) {
@@ -7386,9 +11183,13 @@ class ProjectAftermathGame {
       if (this.playerY > this.fallPeakY) this.fallPeakY = this.playerY;
       if (this.playerY <= targetEyeY) {
         const wasDiving = this.diving;
+        const impactSpeed = Math.abs(this.playerVelY);
         this.playerY = targetEyeY;
         this.playerVelY = 0;
         this.grounded = true;
+        if (!wasDiving && impactSpeed > 1.8) {
+          this.viewmodelLandDip = Math.min(0.048, impactSpeed * 0.0055);
+        }
 
         if (wasDiving) {
           this.diving = false;
@@ -7459,7 +11260,25 @@ class ProjectAftermathGame {
     // Handle Interaction prompt & F trigger
     const interaction = this.getCurrentInteraction();
     if (interaction) {
-      this.elInteract.innerHTML = interaction.promptHtml;
+      if (interaction.promptHtml !== this.lastInteractPromptHtml) {
+        this.lastInteractPromptHtml = interaction.promptHtml;
+        this.elInteract.innerHTML = interaction.promptHtml;
+        const parsed = parsePromptForMobile(interaction.promptHtml);
+        this.lastMobileInteraction = {
+          visible: true,
+          label: parsed.label,
+          costText: parsed.costText,
+          holdMode: Boolean(interaction.holdMode),
+          canTrigger: interaction.canTrigger,
+          isRevive: false,
+          revivePct: 0,
+        };
+      } else {
+        this.lastMobileInteraction.visible = true;
+        this.lastMobileInteraction.holdMode = Boolean(interaction.holdMode);
+        this.lastMobileInteraction.canTrigger = interaction.canTrigger;
+        this.lastMobileInteraction.isRevive = false;
+      }
       this.elInteract.classList.add('visible');
       if (interaction.holdMode && interactHeld) {
         interaction.onTrigger();
@@ -7468,11 +11287,13 @@ class ProjectAftermathGame {
       }
     } else {
       this.elInteract.classList.remove('visible');
+      this.lastMobileInteraction.visible = false;
     }
 
     // Handle ADS, dynamic ADS sensitivity & custom FOV (with subtle speed boost FOV during Tactical Dive)
     const wantAds = isAds && !this.reloading && !this.diving && this.meleeAnimTimer <= 0 && this.grenadeAnimTimer <= 0 && !this.cookingFrag;
-    this.adsBlend = THREE.MathUtils.lerp(this.adsBlend, wantAds ? 1 : 0, Math.min(1, dt * 13));
+    const adsRate = activeInst ? getWeaponHandlingProfile(activeInst.id).adsSpeed : 13;
+    this.adsBlend = THREE.MathUtils.lerp(this.adsBlend, wantAds ? 1 : 0, Math.min(1, dt * adsRate));
     const adsSensMult = THREE.MathUtils.lerp(1.0, this.settings.adsSensitivity, this.adsBlend);
     this.controls.pointerSpeed = this.settings.sensitivity * adsSensMult;
 
@@ -7492,10 +11313,17 @@ class ProjectAftermathGame {
       ? String(Math.max(0, 1 - this.adsBlend * 1.25))
       : String(Math.max(0.12, 1 - this.adsBlend * 0.88));
 
-    if (activeStats && !this.diving && !this.isDualWieldActive() && this.isActionHeld('shoot')) {
-      if (activeStats.automatic || !this.fireTriggerConsumed) {
-        this.fireCurrentWeapon();
-        this.fireTriggerConsumed = true;
+    if (activeStats && !this.diving && !this.isDualWieldActive()) {
+      if (this.isActionHeld('shoot')) {
+        if (activeStats.automatic || !this.fireTriggerConsumed) {
+          this.fireCurrentWeapon();
+          this.fireTriggerConsumed = true;
+        }
+      } else if (mobileActive && this.mobileCtrl.fireHeld) {
+        if (activeStats.automatic || !this.mobileCtrl.fireTriggerConsumed) {
+          this.fireCurrentWeapon();
+          this.mobileCtrl.fireTriggerConsumed = true;
+        }
       }
     }
   }
@@ -7662,12 +11490,21 @@ class ProjectAftermathGame {
 
     if (this.reloading) {
       this.reloadTimer -= dt;
+      const rProg = 1 - Math.max(0, this.reloadTimer) / Math.max(0.1, this.reloadDurationTotal);
+      if (!this.reloadMagSeatPlayed && rProg >= 0.65) {
+        this.reloadMagSeatPlayed = true;
+        const curW = this.loadout[this.activeSlot];
+        const cat = this.downed && this.lastStandActive ? 'pistol' : curW ? WEAPON_DEFS[curW.id].category : undefined;
+        this.sound.playReloadMagSeat(cat);
+      }
       if (this.reloadTimer <= 0) {
+        let finishedCat: (typeof WEAPON_DEFS)[WeaponId]['category'] | undefined;
         if (this.downed && this.lastStandActive) {
           const needed = this.lastStandMagSize - this.lastStandMag;
           const take = this.devUnlimitedAmmo ? needed : Math.min(needed, this.lastStandReserve);
           this.lastStandMag += take;
           if (!this.devUnlimitedAmmo) this.lastStandReserve -= take;
+          finishedCat = 'pistol';
         } else {
           const inst = this.loadout[this.activeSlot];
           if (inst) {
@@ -7676,10 +11513,12 @@ class ProjectAftermathGame {
             const take = this.devUnlimitedAmmo ? needed : Math.min(needed, inst.reserve);
             inst.mag += take;
             if (!this.devUnlimitedAmmo) inst.reserve -= take;
+            finishedCat = stats.def.category;
           }
         }
         this.reloading = false;
-        this.sound.playReloadFinish();
+        this.reloadMagSeatPlayed = false;
+        this.sound.playReloadFinish(finishedCat);
       }
     }
 
@@ -7687,14 +11526,24 @@ class ProjectAftermathGame {
       this.inspectTimer = Math.max(0, this.inspectTimer - dt);
     }
 
-    // Viewmodel positioning & procedural animations (Phase 5.2: idle breathing, sprint low-ready,
-    // weapon draw, recoil + mechanical blowback/pump/bolt, smooth multi-phase reload, ADS, dive, dual-wield)
-    this.recoilOffset = THREE.MathUtils.lerp(this.recoilOffset, 0, Math.min(1, dt * 16));
-    this.recoilPitch = THREE.MathUtils.lerp(this.recoilPitch, 0, Math.min(1, dt * 14));
-    this.recoilRoll = THREE.MathUtils.lerp(this.recoilRoll, 0, Math.min(1, dt * 15));
+    // Viewmodel positioning & procedural animations (Phase 5.2 + 6.3: idle breathing, sprint low-ready,
+    // weapon draw, category-tuned recoil recovery, airborne/landing inertia, multi-phase reload, ADS, dive, dual-wield)
+    const activeWInst = this.loadout[this.activeSlot] ?? null;
+    const handling = activeWInst ? getWeaponHandlingProfile(activeWInst.id) : null;
+    const recZ = handling ? handling.recoilRecoverZ : 16;
+    const recP = handling ? handling.recoilRecoverPitch : 14;
+    const recR = handling ? handling.recoilRecoverRoll : 15;
+    this.recoilOffset = THREE.MathUtils.lerp(this.recoilOffset, 0, Math.min(1, dt * recZ));
+    this.recoilPitch = THREE.MathUtils.lerp(this.recoilPitch, 0, Math.min(1, dt * recP));
+    this.recoilRoll = THREE.MathUtils.lerp(this.recoilRoll, 0, Math.min(1, dt * recR));
     this.slideBlowback = Math.max(0, this.slideBlowback - dt * 14);
     if (this.weaponDrawTimer > 0) this.weaponDrawTimer = Math.max(0, this.weaponDrawTimer - dt);
     if (this.actionCycleTimer > 0) this.actionCycleTimer = Math.max(0, this.actionCycleTimer - dt);
+
+    // Smooth jump/airborne inertia & weighted landing dip
+    const targetAirOff = !this.grounded && !this.diving ? THREE.MathUtils.clamp(-this.playerVelY * 0.0042, -0.024, 0.024) : 0;
+    this.viewmodelAirOffset = THREE.MathUtils.lerp(this.viewmodelAirOffset, targetAirOff, Math.min(1, dt * 10));
+    this.viewmodelLandDip = THREE.MathUtils.lerp(this.viewmodelLandDip, 0, Math.min(1, dt * 11));
 
     const wantSprintPose =
       !this.downed &&
@@ -7972,14 +11821,16 @@ class ProjectAftermathGame {
 
       // Smooth ADS blend curve (linear at endpoints so adsBlend === 1 hits exact opticCfg.adsOffset)
       const adsT = this.adsBlend;
+      const airLandY = (this.viewmodelAirOffset - this.viewmodelLandDip) * adsSwayScale;
+      const airLandPitch = (this.viewmodelAirOffset * 1.4 - this.viewmodelLandDip * 2.2) * adsSwayScale;
 
       this.viewmodelPivot.position.set(
         THREE.MathUtils.lerp(hipX, adsX, adsT) + swayX + sprintX + actionTuck * 0.14 + diveX + inspectX,
-        THREE.MathUtils.lerp(hipY, adsY, adsT) - swayY + sprintY + drawY + reloadDip - actionTuck * 0.26 + diveY + specKick * 0.03 + inspectY,
+        THREE.MathUtils.lerp(hipY, adsY, adsT) - swayY + airLandY + sprintY + drawY + reloadDip - actionTuck * 0.26 + diveY + specKick * 0.03 + inspectY,
         THREE.MathUtils.lerp(hipZ, adsZ, adsT) + effectiveRecoilZ + sprintZ + drawZ + actionTuck * 0.08 + diveZ + specKick * 0.07 + inspectZ
       );
       this.viewmodelPivot.rotation.set(
-        effectiveRecoilPitch + reloadPitch + drawPitch + sprintPitch - actionTuck * 0.45 + divePitch + specKick * 0.16 + inspectRx,
+        effectiveRecoilPitch + airLandPitch + reloadPitch + drawPitch + sprintPitch - actionTuck * 0.45 + divePitch + specKick * 0.16 + inspectRx,
         -actionTuck * 0.35 + diveSmooth * 0.14 + sprintYaw + inspectRy + reloadYaw,
         reloadRoll + drawRoll + sprintRoll + effectiveRecoilRoll - actionTuck * 0.32 + stanceRoll * (1 - adsT) + diveRoll + specKick * 0.12 + inspectRz
       );
@@ -8064,14 +11915,40 @@ class ProjectAftermathGame {
         // 5. Prototype / experimental energy component animations (preserved)
         const surge = 1 + this.recoilOffset * 18 + specKick * 4.5 + (this.reloading ? 2.5 : 0);
         const core = this.viewmodelMesh.getObjectByName('ProtoCore');
+        const curIsXr9 = Boolean(curInst && isXr9Weapon(curInst.id));
         if (core) {
-          core.rotation.y += dt * 2.2 * surge;
-          core.rotation.x += dt * 1.4 * surge;
-          const pulse = 1 + Math.sin(this.protoAnimTime * 5.0) * 0.08 + specKick * 0.35;
-          core.scale.setScalar(pulse);
+          if (curIsXr9) {
+            // Protected Cold-War resonance core: variant-appropriate pulse, dims briefly during cell swap
+            const reloadDim = this.reloading && reloadProg > 0.22 && reloadProg < 0.72 ? 0.65 : 1.0;
+            if (curInst?.id === 'xr9_singularity') {
+              core.rotation.y += dt * 2.8 * surge;
+              core.rotation.x += dt * 1.9 * surge;
+              const pulse = (0.94 + Math.sin(this.protoAnimTime * 5.2) * 0.08 + this.recoilOffset * 2.4) * reloadDim;
+              core.scale.setScalar(pulse);
+            } else {
+              const pulse = (0.94 + Math.sin(this.protoAnimTime * 4.2) * 0.05 + this.recoilOffset * 2.2) * reloadDim;
+              core.scale.set(pulse, 1.0, pulse);
+            }
+          } else {
+            core.rotation.y += dt * 2.2 * surge;
+            core.rotation.x += dt * 1.4 * surge;
+            const pulse = 1 + Math.sin(this.protoAnimTime * 5.0) * 0.08 + specKick * 0.35;
+            core.scale.setScalar(pulse);
+          }
+        }
+        const xr9Needle = this.viewmodelMesh.getObjectByName('Xr9GaugeNeedle');
+        if (xr9Needle && curInst && curIsXr9) {
+          const vMeta = getXr9VariantMeta(curInst.id);
+          // Analog resonance meter needle reflects current cell charge + firing spike + subtle lab hum tremor
+          const magRatio = THREE.MathUtils.clamp(curInst.mag / Math.max(1, vMeta.magSize), 0, 1);
+          const reloadDrop = this.reloading && reloadProg > 0.20 && reloadProg < 0.72 ? 0 : 1;
+          const jitter = Math.sin(this.protoAnimTime * 11.5) * 0.04;
+          const spike = Math.min(0.65, this.recoilOffset * 9.5);
+          const targetRotZ = 0.85 - (magRatio * reloadDrop * 1.35 + spike) + jitter;
+          xr9Needle.rotation.z = THREE.MathUtils.lerp(xr9Needle.rotation.z, THREE.MathUtils.clamp(targetRotZ, -1.05, 0.95), Math.min(1, dt * 18));
         }
         const r1 = this.viewmodelMesh.getObjectByName('ProtoRing1');
-        if (r1) r1.rotation.z += dt * 2.6 * surge;
+        if (r1 && !curIsXr9) r1.rotation.z += dt * 2.6 * surge;
         const r2 = this.viewmodelMesh.getObjectByName('ProtoRing2');
         if (r2) r2.rotation.z -= dt * 3.4 * surge;
         const r3 = this.viewmodelMesh.getObjectByName('ProtoRing3');
@@ -8191,10 +12068,7 @@ class ProjectAftermathGame {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.elToast.classList.remove('visible');
     }
-    if (this.pointsDeltaTimer > 0) {
-      this.pointsDeltaTimer -= dt;
-      if (this.pointsDeltaTimer <= 0) this.elPointsDelta.classList.remove('show');
-    }
+    this.updatePointsFeedback(dt);
   }
 
   /**
@@ -8345,7 +12219,8 @@ class ProjectAftermathGame {
         const [rx, rz] = resolveCircleColliders(s.x, s.z, 0.40, this.facility.colliders, this.openDoors);
         const yaw = Math.atan2(this.playerX - rx, this.playerZ - rz);
         const specialIdx = Math.max(1, this.specialRoundCount);
-        this.zombieMgr.spawnEmberHoundAt(rx, rz, yaw, specialIdx);
+        const hound = this.zombieMgr.spawnEmberHoundAt(rx, rz, yaw, specialIdx);
+        hound.spawnSource = this.isSpecialRound ? 'special_round' : 'dev';
         this.spawnImpactSparks(new THREE.Vector3(rx, 0.55, rz), 0xff6e1a, 14);
         this.sound.playHoundGrowl();
       }
@@ -8513,6 +12388,17 @@ class ProjectAftermathGame {
     );
   }
 
+  private trimLoadoutToMaxSlots(): void {
+    const maxSlots = this.getMaxWeaponSlots();
+    if (this.loadout.length > maxSlots) {
+      this.loadout.splice(maxSlots);
+      if (this.activeSlot >= this.loadout.length) {
+        this.activeSlot = Math.max(0, this.loadout.length - 1);
+      }
+      this.rebuildViewmodel();
+    }
+  }
+
   private clearOwnedStimsOnDown(): void {
     const hadStims = this.ownedStims.size > 0;
     this.ownedStims.clear();
@@ -8520,13 +12406,7 @@ class ProjectAftermathGame {
     if (this.health > this.maxHealth) this.health = this.maxHealth;
 
     // Lose 3rd weapon slot if Tactical Holster was lost
-    if (this.loadout.length > 2) {
-      this.loadout.splice(2);
-      if (this.activeSlot >= this.loadout.length) {
-        this.activeSlot = Math.max(0, this.loadout.length - 1);
-      }
-      this.rebuildViewmodel();
-    }
+    this.trimLoadoutToMaxSlots();
     if (hadStims) {
       this.showToast('DOWNED — ENHANCEMENTS LOST! EMERGENCY DEFIB ACTIVATED');
     }
@@ -8602,6 +12482,21 @@ class ProjectAftermathGame {
       : this.echoStarted
         ? `IN PROGRESS (${echoCount}/${echoTotal})`
         : 'NOT DISCOVERED';
+    if (this.elSbBlackboxRow && this.elSbBlackboxStatus) {
+      const bb = this.blackboxState;
+      this.elSbBlackboxRow.classList.toggle('completed', bb.completed);
+      this.elSbBlackboxRow.classList.toggle('active', bb.started && !bb.completed);
+      this.elSbBlackboxStatus.textContent = bb.completed
+        ? 'BLACKBOX: DECRYPTED'
+        : bb.started
+          ? `STAGE ${bb.stage}/6`
+          : this.echoCompleted && this.powerOn
+            ? 'CARRIER DETECTED'
+            : 'LOCKED';
+    }
+    if (this.elSbBlackboxClueRow) {
+      this.elSbBlackboxClueRow.style.display = this.blackboxState.departmentOrderRevealed ? 'flex' : 'none';
+    }
   }
 
   private updateHUD(): void {
@@ -8626,19 +12521,101 @@ class ProjectAftermathGame {
       this.lastHudRound = this.round;
     }
 
-    if (this.lastHudPoints !== this.points) {
-      this.elPoints.textContent = this.points.toLocaleString('en-US');
-      if (this.lastHudPoints >= 0) {
-        this.elPoints.classList.remove('bump');
-        void this.elPoints.offsetWidth;
-        this.elPoints.classList.add('bump');
-      }
-      this.lastHudPoints = this.points;
+    const roundedPts = Math.round(this.displayedPoints);
+    if (this.lastHudPoints !== roundedPts) {
+      this.elPoints.textContent = roundedPts.toLocaleString('en-US');
+      this.lastHudPoints = roundedPts;
     }
 
     const hpInt = Math.ceil(this.health);
     const hpPct = Math.max(0, Math.min(100, (this.health / this.maxHealth) * 100));
     this.elHealthNum.textContent = `${hpInt} / ${this.maxHealth}`;
+
+    if (this.harvesterMgr && this.elHarvesterHud) {
+      const prox = this.harvesterMgr.getProximityHudHarvester(this.playerX, this.playerZ);
+      if (prox && this.screen === 'playing') {
+        const ratio = prox.lockedRequiredKills > 0 ? Math.min(1, prox.currentKills / prox.lockedRequiredKills) : 0;
+        const pct = Math.round(ratio * 100);
+        const nearFull = prox.status === 'active' && ratio >= 0.8;
+        this.elHarvesterHud.classList.add('visible');
+        this.elHarvesterHud.classList.toggle('completed', prox.status === 'completed');
+        this.elHarvesterHud.classList.toggle('near-full', nearFull);
+        if (this.elHarvesterHudTitle) {
+          this.elHarvesterHudTitle.textContent = `${prox.code} // ${prox.zoneLabel}`;
+        }
+        if (this.elHarvesterHudCount) {
+          this.elHarvesterHudCount.textContent = `${prox.currentKills} / ${prox.lockedRequiredKills} (${pct}%)`;
+        }
+        if (this.elHarvesterHudFill) {
+          this.elHarvesterHudFill.style.width = `${pct}%`;
+        }
+        if (this.elHarvesterHudStatus) {
+          this.elHarvesterHudStatus.textContent =
+            prox.status === 'completed'
+              ? 'CHARGED // LOCKED'
+              : nearFull
+                ? 'APPROACHING CAPACITY'
+                : prox.status === 'active'
+                  ? 'CHARGING — ELIMINATE HOSTILES'
+                  : 'STANDBY — ENGAGE TO ACTIVATE';
+        }
+        if (this.elHarvesterHudTotal) {
+          this.elHarvesterHudTotal.textContent = `${this.harvesterMgr.getCompletedCount()} / 3 CHARGED`;
+        }
+      } else {
+        this.elHarvesterHud.classList.remove('visible', 'completed', 'near-full');
+      }
+    }
+    if (this.xr9QuestMgr && this.elXr9QuestHud) {
+      const qSnap = this.xr9QuestMgr.getPlayerSnapshot('local');
+      if (this.screen === 'playing' && qSnap.selectedPath && qSnap.step >= 1 && qSnap.step <= 5) {
+        const pDef = XR9_QUEST_PATHS[qSnap.selectedPath];
+        this.elXr9QuestHud.classList.add('visible');
+        this.elXr9QuestHud.classList.remove('completed');
+        this.elXr9QuestHud.style.borderLeftColor = pDef.cssAccent;
+        if (this.elXr9QuestHudTitle) {
+          this.elXr9QuestHudTitle.textContent = pDef.name.toUpperCase();
+          this.elXr9QuestHudTitle.style.color = pDef.cssAccent;
+        }
+        if (this.elXr9QuestHudProgress) {
+          this.elXr9QuestHudProgress.textContent = qSnap.activeStepProgressText;
+        }
+        if (this.elXr9QuestHudStep) {
+          this.elXr9QuestHudStep.textContent = qSnap.activeStepTitle.toUpperCase();
+        }
+        if (this.elXr9QuestHudLoc) {
+          this.elXr9QuestHudLoc.textContent = qSnap.activeStepLocation;
+        }
+        if (this.elXr9QuestHudHarv && qSnap.assignedHarvesterCode) {
+          this.elXr9QuestHudHarv.textContent = qSnap.assignedHarvesterCompleted
+            ? `${qSnap.assignedHarvesterCode}: CHARGED ✓`
+            : `${qSnap.assignedHarvesterCode}: NEEDED`;
+        }
+      } else {
+        this.elXr9QuestHud.classList.remove('visible', 'completed');
+      }
+    }
+    if (this.genesisMgr && this.elGenesisHud) {
+      const gSnap = this.genesisMgr.getSnapshot(this.getGenesisExternalState());
+      if (this.screen === 'playing' && gSnap.activated) {
+        this.elGenesisHud.classList.add('visible');
+        this.elGenesisHud.classList.toggle('alarm', gSnap.stage === 4 || gSnap.stage === 5);
+        this.elGenesisHud.classList.toggle('staged', gSnap.stage >= 6);
+        if (this.elGenesisHudTitle) this.elGenesisHudTitle.textContent = `PROTOCOL: GENESIS`;
+        if (this.elGenesisHudStage) this.elGenesisHudStage.textContent = gSnap.stageCode;
+        if (this.elGenesisHudObj) this.elGenesisHudObj.textContent = gSnap.objectiveText.toUpperCase();
+        if (this.elGenesisHudHarv) {
+          this.elGenesisHudHarv.textContent = `HARVESTERS ${gSnap.progress.harvestersCompletedCount}/${gSnap.progress.harvestersTotalCount}`;
+        }
+        if (this.elGenesisHudXr9) {
+          this.elGenesisHudXr9.textContent = gSnap.progress.teamHasUpgradedXr9
+            ? `XR-9 UPGRADED: READY ✓`
+            : `XR-9 UPGRADED: 0/1`;
+        }
+      } else {
+        this.elGenesisHud.classList.remove('visible', 'alarm', 'staged');
+      }
+    }
     this.elHealthFill.style.width = `${hpPct}%`;
     this.elOperatorPortrait?.classList.toggle('critical', this.downed || hpPct <= 35);
 
@@ -8723,24 +12700,105 @@ class ProjectAftermathGame {
         icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 2l7 3v5c0 4.2-3 7-7 8.4C6 17 3 14.2 3 10V5l7-3z"/></svg>',
       },
     };
-    let stimHtml = Array.from(this.ownedStims)
-      .map((id) => {
-        const m = stimMeta[id];
-        return `<div class="perk-badge" style="--stim-col:${m.color}" title="${m.label}">${m.icon}<span class="perk-badge-code">${m.code}</span></div>`;
-      })
-      .join('');
-    if (this.buildableMgr) {
-      if (this.buildableMgr.shieldHp > 0) {
-        stimHtml += `<div class="perk-badge aux-chip" style="--stim-col:#38b8cf"><span class="perk-badge-code">SHIELD ${this.buildableMgr.shieldHp}</span></div>`;
-      }
-      if (this.buildableMgr.activeDeployable && this.buildableMgr.deployableCharges > 0) {
-        const r = BUILDABLE_RECIPES[this.buildableMgr.activeDeployable];
-        const col = `#${r.accentColor.toString(16).padStart(6, '0')}`;
-        stimHtml += `<div class="perk-badge aux-chip" style="--stim-col:${col}"><span class="perk-badge-code">[B] ${r.shortName} ×${this.buildableMgr.deployableCharges}</span></div>`;
+    // Reconcile persistent perk badge DOM nodes (never recreate existing badges on HUD refresh)
+    for (const [id, el] of Array.from(this.perkBadgeEls.entries())) {
+      if (!this.ownedStims.has(id)) {
+        this.perkBadgeEls.delete(id);
+        el.classList.remove('perk-entering');
+        el.classList.add('perk-losing');
+        const removeEl = () => {
+          if (el.parentNode) el.parentNode.removeChild(el);
+        };
+        el.addEventListener('animationend', removeEl, { once: true });
+        window.setTimeout(removeEl, 320);
       }
     }
-    if (this.elStimBar.innerHTML !== stimHtml) {
-      this.elStimBar.innerHTML = stimHtml;
+
+    const firstAuxChip = this.shieldChipEl ?? this.deployableChipEl;
+    for (const id of this.ownedStims) {
+      if (!this.perkBadgeEls.has(id)) {
+        const m = stimMeta[id];
+        const badge = document.createElement('div');
+        badge.className = 'perk-badge perk-entering';
+        badge.dataset.stimId = id;
+        badge.style.setProperty('--stim-col', m.color);
+        badge.title = m.label;
+        badge.innerHTML = `${m.icon}<span class="perk-badge-code">${m.code}</span>`;
+        const finishEnter = () => badge.classList.remove('perk-entering');
+        badge.addEventListener('animationend', finishEnter, { once: true });
+        window.setTimeout(finishEnter, 340);
+        if (firstAuxChip && firstAuxChip.parentNode === this.elStimBar) {
+          this.elStimBar.insertBefore(badge, firstAuxChip);
+        } else {
+          this.elStimBar.appendChild(badge);
+        }
+        this.perkBadgeEls.set(id, badge);
+      }
+    }
+
+    // Update auxiliary buildable chips in-place without disturbing perk badges
+    const shieldHp = this.buildableMgr ? this.buildableMgr.shieldHp : 0;
+    if (shieldHp > 0) {
+      const shieldText = `SHIELD ${shieldHp}`;
+      if (!this.shieldChipEl) {
+        const chip = document.createElement('div');
+        chip.className = 'perk-badge aux-chip perk-entering';
+        chip.style.setProperty('--stim-col', '#38b8cf');
+        const span = document.createElement('span');
+        span.className = 'perk-badge-code';
+        span.textContent = shieldText;
+        chip.appendChild(span);
+        const finishChip = () => chip.classList.remove('perk-entering');
+        chip.addEventListener('animationend', finishChip, { once: true });
+        window.setTimeout(finishChip, 340);
+        if (this.deployableChipEl && this.deployableChipEl.parentNode === this.elStimBar) {
+          this.elStimBar.insertBefore(chip, this.deployableChipEl);
+        } else {
+          this.elStimBar.appendChild(chip);
+        }
+        this.shieldChipEl = chip;
+      } else {
+        const span = this.shieldChipEl.firstElementChild;
+        if (span && span.textContent !== shieldText) {
+          span.textContent = shieldText;
+        }
+      }
+    } else if (this.shieldChipEl) {
+      if (this.shieldChipEl.parentNode) this.shieldChipEl.parentNode.removeChild(this.shieldChipEl);
+      this.shieldChipEl = null;
+    }
+
+    const activeDep = this.buildableMgr?.activeDeployable;
+    const depCharges = this.buildableMgr?.deployableCharges ?? 0;
+    if (activeDep && depCharges > 0) {
+      const r = BUILDABLE_RECIPES[activeDep];
+      const col = `#${r.accentColor.toString(16).padStart(6, '0')}`;
+      const depText = `[B] ${r.shortName} ×${depCharges}`;
+      if (!this.deployableChipEl) {
+        const chip = document.createElement('div');
+        chip.className = 'perk-badge aux-chip perk-entering';
+        chip.style.setProperty('--stim-col', col);
+        const span = document.createElement('span');
+        span.className = 'perk-badge-code';
+        span.textContent = depText;
+        chip.appendChild(span);
+        const finishChip = () => chip.classList.remove('perk-entering');
+        chip.addEventListener('animationend', finishChip, { once: true });
+        window.setTimeout(finishChip, 340);
+        this.elStimBar.appendChild(chip);
+        this.deployableChipEl = chip;
+      } else {
+        if (this.deployableChipEl.style.getPropertyValue('--stim-col') !== col) {
+          this.deployableChipEl.style.setProperty('--stim-col', col);
+        }
+        const span = this.deployableChipEl.firstElementChild;
+        if (span && span.textContent !== depText) {
+          span.textContent = depText;
+        }
+      }
+    } else if (this.deployableChipEl) {
+      if (this.deployableChipEl.parentNode) this.deployableChipEl.parentNode.removeChild(this.deployableChipEl);
+      this.deployableChipEl = null;
     }
 
     const inst = this.loadout[this.activeSlot] ?? null;
@@ -8775,20 +12833,31 @@ class ProjectAftermathGame {
       this.elAmmoMag.textContent = this.devUnlimitedAmmo ? '∞' : String(inst.mag);
       const isLowAmmo = !this.devUnlimitedAmmo && inst.mag <= Math.ceil(stats.magSize * 0.25);
       this.elAmmoMag.classList.toggle('low', isLowAmmo);
+      const isXr9 = isXr9Weapon(inst.id);
       this.elAmmoReserve.textContent = this.devUnlimitedAmmo ? '∞' : String(inst.reserve);
       this.elReloadStatus.textContent = this.reloading
-        ? 'RELOADING...'
+        ? isXr9
+          ? 'RELOADING CELLS...'
+          : 'RELOADING...'
         : this.reviveRecoveryTimer > 0
         ? 'RECOVERING...'
         : !this.devUnlimitedAmmo && inst.mag === 0 && inst.reserve === 0
-        ? 'OUT OF AMMO'
+        ? isXr9
+          ? 'OUT OF CELLS'
+          : 'OUT OF AMMO'
         : !this.devUnlimitedAmmo && inst.mag === 0 && inst.reserve > 0
-        ? 'PRESS R TO RELOAD'
+        ? isXr9
+          ? 'PRESS R — LOAD CELL'
+          : 'PRESS R TO RELOAD'
         : isLowAmmo
-        ? 'LOW AMMO'
+        ? isXr9
+          ? 'LOW CELLS'
+          : 'LOW AMMO'
+        : isXr9
+        ? XR9_AMMO_TYPE_LABEL
         : '';
 
-      if (isPrototypeWeapon(inst.id)) {
+      if (isPrototypeWeapon(inst.id) && !isXr9) {
         const specKey = formatBindingCode(this.settings.keybinds.specialAttack);
         const specName =
           inst.id === 'cryo_vortex'
@@ -8835,6 +12904,46 @@ class ProjectAftermathGame {
     }
     this.lastHudWeaponName = activeDisplayName;
 
+    // Reload progress bar (smoothly fills during active reload, hidden otherwise)
+    if (this.reloading && this.reloadDurationTotal > 0.05) {
+      const rPct = Math.round(
+        THREE.MathUtils.clamp(1 - this.reloadTimer / this.reloadDurationTotal, 0, 1) * 100
+      );
+      this.elReloadBarWrap.classList.add('visible');
+      this.elReloadBarFill.style.width = `${rPct}%`;
+    } else {
+      this.elReloadBarWrap.classList.remove('visible');
+    }
+
+    // Dual-wield indicator badge (shown during Last Stand dual pistols or any dual-wield weapon)
+    const dualActive = this.isDualWieldActive();
+    this.elDualBadge.classList.toggle('visible', dualActive);
+
+    // Compact weapon slot strip ([1], [2], [3]) when carrying multiple weapons
+    if (!dualActive && this.loadout.length > 1) {
+      const slotsHtml = this.loadout
+        .map((w, idx) => {
+          const cls = [
+            'weapon-slot-pill',
+            idx === this.activeSlot ? 'active' : '',
+            w.overclocked ? 'overclocked' : '',
+            isPrototypeWeapon(w.id) ? 'prototype' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          const tag = WEAPON_DEFS[w.id].category.slice(0, 3).toUpperCase();
+          return `<span class="${cls}">[${idx + 1}] ${tag}</span>`;
+        })
+        .join('');
+      if (slotsHtml !== this.lastHudSlotsHtml) {
+        this.lastHudSlotsHtml = slotsHtml;
+        this.elWeaponSlots.innerHTML = slotsHtml;
+      }
+    } else if (this.lastHudSlotsHtml !== '') {
+      this.lastHudSlotsHtml = '';
+      this.elWeaponSlots.innerHTML = '';
+    }
+
     // Developer Mode active HUD badge & optional perf telemetry bar
     if (this.devModeActive) {
       this.elDevActiveBadge.classList.add('visible');
@@ -8859,10 +12968,15 @@ class ProjectAftermathGame {
       this.elDevPerfBar.classList.remove('visible');
     }
 
-    // Optional subtle HUD quest tracker (press J to toggle; shows active PROJECT ECHO progress 0/3..3/3)
+    // Optional subtle HUD quest tracker (press J to toggle; shows active PROJECT ECHO or BLACKBOX progress)
     const questStates = this.getQuestStates();
     const activeQuest = questStates.find((q) => q.discovered && !q.completed);
-    if (activeQuest && this.questTrackerVisible) {
+    const bb = this.blackboxState;
+    if (bb.started && !bb.completed && this.questTrackerVisible) {
+      this.elQuestTracker.classList.add('visible');
+      this.elQuestTitle.textContent = `PROJECT ECHO: BLACKBOX (STAGE ${bb.stage}/6)`;
+      this.elQuestStep.textContent = getBlackboxStageLabel(bb);
+    } else if (activeQuest && this.questTrackerVisible) {
       this.elQuestTracker.classList.add('visible');
       this.elQuestTitle.textContent = `${activeQuest.title} (${activeQuest.progressCount}/${activeQuest.progressTarget})`;
       this.elQuestStep.textContent = activeQuest.statusLabel;
@@ -8878,6 +12992,20 @@ class ProjectAftermathGame {
       : this.echoStarted
         ? `IN PROGRESS (${echoCount}/${echoTotal})`
         : 'NOT DISCOVERED';
+    if (this.elSbBlackboxRow && this.elSbBlackboxStatus) {
+      this.elSbBlackboxRow.classList.toggle('completed', bb.completed);
+      this.elSbBlackboxRow.classList.toggle('active', bb.started && !bb.completed);
+      this.elSbBlackboxStatus.textContent = bb.completed
+        ? 'BLACKBOX: DECRYPTED'
+        : bb.started
+          ? `STAGE ${bb.stage}/6`
+          : this.echoCompleted && this.powerOn
+            ? 'CARRIER DETECTED'
+            : 'LOCKED';
+    }
+    if (this.elSbBlackboxClueRow) {
+      this.elSbBlackboxClueRow.style.display = bb.departmentOrderRevealed ? 'flex' : 'none';
+    }
 
     this.elGrenades.textContent = String(this.grenades);
     this.elFragDisc?.classList.toggle('empty', this.grenades <= 0);
@@ -8908,6 +13036,84 @@ class ProjectAftermathGame {
     if (this.scoreboardVisible) {
       this.updateScoreboardUI();
     }
+
+    this.syncMobileHud();
+  }
+
+  private syncMobileHud(): void {
+    if (!this.mobileCtrl) return;
+    const activeInst = this.loadout[this.activeSlot] ?? null;
+    const isProto = activeInst ? isPrototypeWeapon(activeInst.id) && !isXr9Weapon(activeInst.id) : false;
+    const protoLabel = activeInst
+      ? activeInst.id === 'cryo_vortex'
+        ? 'CRYO'
+        : activeInst.id === 'plasma_carbine'
+        ? 'BEAM'
+        : activeInst.id === 'vortex_pulse_pistol'
+        ? 'NOVA'
+        : 'PULSE'
+      : 'SPEC';
+    const hasDeployable = Boolean(this.buildableMgr?.activeDeployable && !this.downed);
+    const deployLabel =
+      this.buildableMgr?.activeDeployable === 'portable_defense'
+        ? 'TURRET'
+        : this.buildableMgr?.activeDeployable === 'experimental_equipment'
+        ? 'PULSE'
+        : 'DEPLOY';
+    const specDef = this.specialGrenadeType ? SPECIAL_GRENADE_DEFS[this.specialGrenadeType] : null;
+    const interaction: MobileInteractionInfo =
+      this.downed && !this.downedWithDefib
+        ? {
+            visible: true,
+            label: 'REVIVE',
+            costText: '',
+            holdMode: true,
+            canTrigger: true,
+            isRevive: true,
+            revivePct: Math.round(this.reviveProgress * 100),
+          }
+        : this.lastMobileInteraction;
+
+    this.mobileCtrl.syncState({
+      screen: this.screen,
+      settingsOpen: this.settingsOpen,
+      devPanelOpen: this.devPanelOpen,
+      devModeActive: this.devModeActive,
+      downed: this.downed,
+      downedWithDefib: this.downedWithDefib,
+      reviveProgress: this.reviveProgress,
+      lastStandActive: this.lastStandActive,
+      dualWieldActive: this.isDualWieldActive(),
+      adsActive: this.adsBlend > 0.25,
+      adsBlend: this.adsBlend,
+      reloading: this.reloading,
+      stance: this.stance,
+      diving: this.diving,
+      cookingFrag: this.cookingFrag,
+      fragCookFraction: this.fragFuseDuration > 0 ? this.fragCookTimer / this.fragFuseDuration : 0,
+      grenades: this.grenades,
+      specialGrenades: this.specialGrenades,
+      specialGrenadeLabel: specDef ? specDef.shortName.split(' ')[0] : 'SPEC',
+      activeSlot: this.activeSlot,
+      loadout: this.loadout.map((w) => {
+        const def = WEAPON_DEFS[w.id];
+        const shortName = def.name.split(' ')[0].toUpperCase().slice(0, 8);
+        return {
+          name: def.name,
+          shortName,
+          mag: w.mag,
+          reserve: w.reserve,
+          overclocked: w.overclocked,
+        };
+      }),
+      protoSpecialVisible: isProto && !this.downed,
+      protoSpecialReady: isProto && this.specialAttackCooldown <= 0.05,
+      protoSpecialLabel: protoLabel,
+      deployableVisible: hasDeployable,
+      deployableLabel: deployLabel,
+      scoreboardVisible: this.scoreboardVisible,
+      interaction,
+    });
   }
 
   private syncWindowState(
@@ -8981,6 +13187,28 @@ class ProjectAftermathGame {
         totalClues: this.facility.projectEcho.clues.length,
         cluesFoundIds: Array.from(this.echoCluesFound),
       },
+      blackbox: {
+        stage: this.blackboxState.stage,
+        started: this.blackboxState.started,
+        completed: this.blackboxState.completed,
+        rewardGranted: this.blackboxState.rewardGranted,
+        loreUnlocked: this.blackboxState.loreUnlocked || this.blackboxLorePersisted,
+        tapesCollected: [...this.blackboxState.tapesCollected],
+        tapesLoaded: this.blackboxState.tapesLoaded,
+        frequencySolution: [...this.blackboxState.frequencySolution] as [number, number, number],
+        dialInputs: [...this.blackboxState.dialInputs] as [number, number, number],
+        frequencyCalibrated: this.blackboxState.frequencyCalibrated,
+        valvesActivated: [...this.blackboxState.valvesActivated],
+        valveTimerActive: this.blackboxState.valveTimerActive,
+        valveTimerRemaining: Number(this.blackboxState.valveTimerRemaining.toFixed(2)),
+        valvesCompleted: this.blackboxState.valvesCompleted,
+        uploadActive: this.blackboxState.uploadActive,
+        uploadPaused: this.blackboxState.uploadPaused,
+        uploadProgress: Number(this.blackboxState.uploadProgress.toFixed(2)),
+        uploadDuration: this.blackboxState.uploadDuration,
+        uploadCompleted: this.blackboxState.uploadCompleted,
+        rewardSummary: this.blackboxState.rewardSummary,
+      },
       activeProjectiles: this.prototypeProjectiles.length,
       activePowerUps: this.powerUpMgr
         ? this.powerUpMgr.getActiveTimers()
@@ -9003,6 +13231,27 @@ class ProjectAftermathGame {
       graphicsPreset: this.settings.graphics.preset,
       fps: Math.round(this.fpsEma),
       audio: this.sound.getAudioState(),
+      harvesters: this.harvesterMgr
+        ? {
+            completedCount: this.harvesterMgr.getCompletedCount(),
+            totalCount: HARVESTER_IDS.length,
+            allCompleted: this.harvesterMgr.areAllCompleted(),
+            genesisStageReady: this.harvesterMgr.areAllCompleted(),
+            activePlayerCount: this.harvesterMgr.getActivePlayerCount(),
+            units: this.harvesterMgr.getAllUnitStates().map((u) => ({
+              id: u.id,
+              code: u.code,
+              name: u.name,
+              zone: u.zone,
+              status: u.status,
+              currentKills: u.currentKills,
+              lockedRequiredKills: u.lockedRequiredKills,
+              x: u.x,
+              z: u.z,
+              collectionRadius: u.collectionRadius,
+            })),
+          }
+        : undefined,
       player: {
         x: Number(this.playerX.toFixed(2)),
         y: Number(this.playerY.toFixed(2)),
@@ -9136,10 +13385,12 @@ class ProjectAftermathGame {
           warehouse: [33.0, 12.0, Math.PI],
           aux_research: [0.0, 48.0, Math.PI],
           service_tunnel: [-30.5, -12.0, Math.PI],
+          sublevel_zero: [22.0, -76.0, 0],
         };
         const [x, z, yaw] = coords[zone];
         this.playerX = x;
         this.playerZ = z;
+        this.playerY = this.facility.getSurfaceHeightAt(x, z) + 1.65;
         this.diving = false;
         this.diveSpeed = 0;
         this.diveRecoveryTimer = 0;
@@ -9151,6 +13402,7 @@ class ProjectAftermathGame {
       setPlayerPose: (x: number, z: number, yaw = 0, pitch = 0) => {
         this.playerX = x;
         this.playerZ = z;
+        this.playerY = this.facility.getSurfaceHeightAt(x, z) + 1.65;
         this.camera.position.set(x, this.playerY, z);
         this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
         this.camera.updateMatrixWorld(true);
@@ -9163,7 +13415,8 @@ class ProjectAftermathGame {
         this.grounded = true;
         this.playerVelY = 0;
         this.stance = stance;
-        this.playerY = stance === 'prone' ? 0.55 : stance === 'crouching' ? 1.10 : 1.65;
+        const floorY = this.facility.getSurfaceHeightAt(this.playerX, this.playerZ);
+        this.playerY = floorY + (stance === 'prone' ? 0.55 : stance === 'crouching' ? 1.10 : 1.65);
         this.camera.position.y = this.playerY;
         this.updateHUD();
       },
@@ -9173,12 +13426,15 @@ class ProjectAftermathGame {
         return ok;
       },
       grantStim: (id: StimId) => {
+        if (id === 'emergency_defib' && this.gameMode === 'solo') {
+          this.soloRevivesLeft = Math.min(3, Math.max(1, this.soloRevivesLeft + 1));
+          this.updateHUD();
+          return true;
+        }
         this.ownedStims.add(id);
         if (id === 'vitality') {
           this.maxHealth = 250;
           this.health = 250;
-        } else if (id === 'emergency_defib') {
-          this.soloRevivesLeft = Math.max(1, this.soloRevivesLeft);
         }
         this.updateHUD();
         return true;
@@ -9188,6 +13444,10 @@ class ProjectAftermathGame {
         if (id === 'vitality') {
           this.maxHealth = 100;
           this.health = Math.min(this.health, 100);
+        } else if (id === 'tactical_holster') {
+          this.trimLoadoutToMaxSlots();
+        } else if (id === 'emergency_defib') {
+          this.soloRevivesLeft = 0;
         }
         this.updateHUD();
       },
@@ -9206,28 +13466,13 @@ class ProjectAftermathGame {
         this.updateHUD();
       },
       setRound: (round: number) => {
+        const wasDowned = this.downed || this.lastStandActive;
         this.zombieMgr.clearAll();
         this.health = this.maxHealth;
         this.downed = false;
         this.downedWithDefib = false;
-        this.diving = false;
-        this.diveSpeed = 0;
-        this.diveRecoveryTimer = 0;
-        this.grounded = true;
-        this.playerVelY = 0;
-        this.stance = 'standing';
-        this.playerY = 1.65;
-        this.reviveProgress = 0;
-        this.reviveRecoveryTimer = 0;
-        this.elDowned.classList.remove('visible');
-        this.beginRound(Math.max(1, Math.floor(round)));
-        this.updateHUD();
-      },
-      heal: () => {
-        const wasDowned = this.downed;
-        this.health = this.maxHealth;
-        this.downed = false;
-        this.downedWithDefib = false;
+        this.lastStandActive = false;
+        this.lastStandExplosive = false;
         this.diving = false;
         this.diveSpeed = 0;
         this.diveRecoveryTimer = 0;
@@ -9239,6 +13484,30 @@ class ProjectAftermathGame {
         this.reviveRecoveryTimer = 0;
         this.elDowned.classList.remove('visible');
         if (wasDowned) {
+          this.rebuildViewmodel();
+        }
+        this.beginRound(Math.max(1, Math.floor(round)));
+        this.updateHUD();
+      },
+      heal: () => {
+        const wasDowned = this.downed || this.lastStandActive;
+        this.health = this.maxHealth;
+        this.downed = false;
+        this.downedWithDefib = false;
+        this.lastStandActive = false;
+        this.lastStandExplosive = false;
+        this.diving = false;
+        this.diveSpeed = 0;
+        this.diveRecoveryTimer = 0;
+        this.grounded = true;
+        this.playerVelY = 0;
+        this.stance = 'standing';
+        this.playerY = 1.65;
+        this.reviveProgress = 0;
+        this.reviveRecoveryTimer = 0;
+        this.elDowned.classList.remove('visible');
+        if (wasDowned) {
+          this.rebuildViewmodel();
           this.zombieMgr.onPlayerRevived(this.playerX, this.playerZ, this.navGrid);
         }
         this.updateHUD();
@@ -9289,10 +13558,38 @@ class ProjectAftermathGame {
           zone: w.zone,
           x: w.x,
           z: w.z,
+          inwardX: w.inwardX,
+          inwardZ: w.inwardZ,
           spawnX: w.spawnX,
+          spawnY: w.spawnY,
           spawnZ: w.spawnZ,
+          entranceType: w.entranceType,
+          planks: w.planks,
         })),
       }),
+      setWindowPlanks: (id: string, planks: number) => {
+        const w = this.facility.windows.find((win) => win.id === id);
+        if (!w) return false;
+        const clamped = Math.max(0, Math.min(w.maxPlanks, Math.floor(planks)));
+        w.planks = clamped;
+        w.repairCooldown = 0;
+        for (let i = 0; i < w.plankMeshes.length; i++) {
+          w.plankMeshes[i].visible = i < clamped;
+        }
+        return true;
+      },
+      spawnAtWindow: (id: string) => {
+        const w = this.facility.windows.find((win) => win.id === id);
+        if (!w) return null;
+        const z = this.zombieMgr.spawnAtWindow(w, Math.max(1, this.round));
+        return {
+          id: z.id,
+          x: Number(z.root.position.x.toFixed(2)),
+          y: Number(z.root.position.y.toFixed(2)),
+          z: Number(z.root.position.z.toFixed(2)),
+          entryPhase: z.entryPhase,
+        };
+      },
       equipWeapon: (id: WeaponId, overclocked = false) => {
         if (!WEAPON_DEFS[id]) return;
         this.giveWeapon(id, overclocked);
@@ -9454,6 +13751,7 @@ class ProjectAftermathGame {
         const zz = this.playerZ + fwd.z * distance;
         const zYaw = Math.atan2(this.playerX - zx, this.playerZ - zz);
         const z = this.zombieMgr.spawnStandardAtPosition(zx, zz, zYaw, this.round, this.facility.windows[0]);
+        z.spawnSource = 'dev';
         this.updateHUD();
         return { id: z.id, hp: z.hp, maxHp: z.maxHp, round: this.round, movementType: z.movementType };
       },
@@ -9466,6 +13764,7 @@ class ProjectAftermathGame {
           this.facility.windows[0],
           movementType
         );
+        z.spawnSource = 'dev';
         this.updateHUD();
         return { id: z.id, hp: z.hp, maxHp: z.maxHp, round: this.round, movementType: z.movementType };
       },
@@ -9568,6 +13867,7 @@ class ProjectAftermathGame {
           const [rx, rz] = resolveCircleColliders(x, z, 0.40, this.facility.colliders, this.openDoors);
           const yaw = Math.atan2(this.playerX - rx, this.playerZ - rz);
           const h = this.zombieMgr.spawnEmberHoundAt(rx, rz, yaw, Math.max(1, this.specialRoundCount));
+          h.spawnSource = 'dev';
           this.updateHUD();
           return { id: h.id, strikeQueued: false, x: Number(rx.toFixed(2)), z: Number(rz.toFixed(2)) };
         }
@@ -9606,6 +13906,175 @@ class ProjectAftermathGame {
         this.updateHUD();
         return ok;
       },
+      xr9: {
+        setComponentsReady: (ready: boolean, playerId = 'local') => {
+          this.xr9WorkbenchMgr.setComponentsReady(playerId, ready);
+          this.updateHUD();
+        },
+        equipVariant: (variant: Xr9VariantId) => {
+          const weaponId = getXr9WeaponIdForVariant(variant);
+          if (variant === 'base') {
+            this.xr9WorkbenchMgr.markCraftedDev('local');
+          } else {
+            this.xr9WorkbenchMgr.lockUpgradeDev('local', variant);
+          }
+          this.giveWeapon(weaponId, false);
+          this.updateHUD();
+          return weaponId;
+        },
+        lockUpgrade: (variant: Xr9UpgradeVariant, playerId = 'local') => {
+          const ok = this.xr9WorkbenchMgr.lockUpgrade(playerId, variant);
+          if (ok && playerId === 'local') {
+            this.giveWeapon(getXr9WeaponIdForVariant(variant), false);
+            this.updateHUD();
+          }
+          return ok;
+        },
+        getWorkbenchState: (playerId = 'local') => {
+          const claim = this.xr9WorkbenchMgr.getPlayerClaim(playerId);
+          const xr9Inst = playerId === 'local' ? this.loadout.find((w) => isXr9Weapon(w.id)) ?? null : null;
+          const xr9Meta = xr9Inst ? getXr9VariantMeta(xr9Inst.id) : XR9_VARIANT_META.xr9_resonance;
+          const prompt = this.xr9WorkbenchMgr.getPromptState(
+            playerId,
+            this.round,
+            Boolean(xr9Inst),
+            xr9Inst ? xr9Inst.mag : 0,
+            xr9Inst ? xr9Inst.reserve : 0,
+            xr9Meta.magSize,
+            xr9Meta.reserveMax,
+            this.points,
+            Date.now(),
+            xr9Inst ? xr9Inst.id : null
+          );
+          return {
+            playerId,
+            componentsReady: claim.componentsReady,
+            crafted: claim.crafted,
+            upgradedVariant: claim.upgradedVariant,
+            teamHasUpgradedXr9: this.xr9WorkbenchMgr.hasAnyTeamUpgradedXr9(),
+            lastRechargeRound: claim.lastRechargeRound,
+            carryingXr9: Boolean(xr9Inst),
+            carriedWeaponId: xr9Inst ? xr9Inst.id : null,
+            rechargeCost: getXr9RechargeCost(xr9Inst ? xr9Inst.id : null),
+            mag: xr9Inst ? xr9Inst.mag : 0,
+            reserve: xr9Inst ? xr9Inst.reserve : 0,
+            prompt: prompt.promptHtml,
+            action: prompt.action,
+            canTrigger: prompt.canTrigger,
+          };
+        },
+        getUpgradeInfrastructure: () =>
+          summarizeXr9UpgradeInfrastructure(this.facility?.xr9UpgradeNodes ?? []),
+        getActiveEffects: () => ({
+          thermalZones: this.xr9ThermalZones.length,
+          gravityPulses: this.xr9GravityPulses.length,
+        }),
+        teleportToWorkbench: () => {
+          this.unlockedZones.add('sublevel_zero');
+          const wb = this.facility.workbenches.find((w) => w.isXr9Workbench);
+          const tx = wb ? wb.x : 33.6;
+          const ty = wb?.y ?? -8.0;
+          const tz = wb ? wb.z - 1.55 : -81.4;
+          this.playerX = tx;
+          this.playerZ = tz;
+          this.playerY = ty + 1.65;
+          this.playerVelY = 0;
+          this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+          this.camera.rotation.set(-0.15, Math.PI, 0, 'YXZ');
+          this.camera.updateMatrixWorld(true);
+          this.updateHUD();
+          return { x: this.playerX, y: this.playerY, z: this.playerZ };
+        },
+        validateSystem: () => runXr9SystemValidation(),
+      },
+      xr9Quests: {
+        getState: (playerId = 'local') => this.xr9QuestMgr.getPlayerSnapshot(playerId),
+        getSyncSnapshot: () => this.xr9QuestMgr.getSyncSnapshot(),
+        selectPath: (variant: Xr9UpgradeVariant, playerId = 'local') => {
+          const carryingBase =
+            playerId === 'local' ? this.loadout.some((w) => w.id === XR9_WEAPON_ID) : true;
+          const res = this.xr9QuestMgr.selectPath(playerId, variant, carryingBase);
+          this.updateHUD();
+          return res;
+        },
+        interactNode: (nodeId: string, playerId = 'local') => {
+          if (playerId === 'local') {
+            const node = this.facility.xr9UpgradeNodes.find((n) => n.id === nodeId);
+            if (node) {
+              this.handleXr9QuestNodeInteraction(node);
+              return this.xr9QuestMgr.getPlayerSnapshot('local');
+            }
+          }
+          const res = this.xr9QuestMgr.interactWithNode(playerId, nodeId, Date.now());
+          this.updateHUD();
+          return res;
+        },
+        completeStabilization: (playerId = 'local') => {
+          const carryingBase =
+            playerId === 'local' ? this.loadout.some((w) => w.id === XR9_WEAPON_ID) : true;
+          const res = this.xr9QuestMgr.completeFinalStabilization(playerId, carryingBase);
+          if (res.success && res.weaponId && playerId === 'local') {
+            this.giveWeapon(res.weaponId, false);
+            this.sound.playQuestComplete();
+          }
+          this.updateHUD();
+          return res;
+        },
+        openPathModal: () => this.openXr9PathModal(),
+        closePathModal: () => this.closeXr9PathModal(),
+        isPathModalOpen: () => this.xr9PathModalOpen,
+        teleportToObjective: () => this.teleportToXr9QuestObjective(),
+        validateSystem: () => runXr9UpgradeQuestValidation(),
+      },
+      genesis: {
+        getState: () => this.genesisMgr.getSnapshot(this.getGenesisExternalState()),
+        getTerminalPrompt: () => this.genesisMgr.getTerminalPromptInfo(this.getGenesisExternalState()),
+        getEncounterConsolePrompt: () => this.genesisMgr.getEncounterConsolePromptInfo(),
+        interactTerminal: (playerId = 'local') => {
+          const res = this.genesisMgr.interactWithSubLevelTerminal(playerId, this.getGenesisExternalState(), Date.now());
+          this.updateHUD();
+          return res;
+        },
+        interactEncounterConsole: (playerId = 'local') => {
+          const res = this.genesisMgr.interactWithEncounterStagingConsole(playerId, Date.now());
+          this.updateHUD();
+          return res;
+        },
+        interactCellIntercom: (cell: 'vance' | 'julian', playerId = 'local') => {
+          const res = this.genesisMgr.interactWithCellIntercom(cell, playerId, Date.now());
+          this.updateHUD();
+          return res;
+        },
+        grantPrerequisites: () => {
+          if (!this.powerOn) {
+            this.powerOn = true;
+            this.facility.setPowerState(true);
+            this.sound.playPowerOn();
+          }
+          if (!this.echoCompleted) this.completeProjectEcho(true);
+          if (!this.blackboxState.completed) this.completeBlackboxFinalPlayback(true);
+          this.updateHUD();
+          return this.genesisMgr.getSnapshot(this.getGenesisExternalState());
+        },
+        jumpStage: (stage: GenesisStage) => {
+          const snap = this.genesisMgr.devJumpToStage(stage, this.getGenesisExternalState());
+          this.updateHUD();
+          return snap;
+        },
+        skipDialogue: () => {
+          this.genesisMgr.skipActiveDialogue(this.getGenesisExternalState());
+          this.updateHUD();
+          return this.genesisMgr.getSnapshot(this.getGenesisExternalState());
+        },
+        reset: () => {
+          this.genesisMgr.reset();
+          this.renderGenesisDialogue(null);
+          this.updateHUD();
+        },
+        teleportToTerminal: () => this.teleportToGenesisTerminal(),
+        teleportToEncounterConsole: () => this.teleportToGenesisEncounterConsole(),
+        validateSystem: () => runProtocolGenesisValidation(this.settings.graphics.preset),
+      },
       getExteriorWeatherState: () => this.exteriorWeather?.getDebugState() ?? null,
       lighting: {
         getTelemetry: () => this.lightingCtrl?.getTelemetry() ?? null,
@@ -9627,6 +14096,7 @@ class ProjectAftermathGame {
           type === 'armored_unit'
             ? this.zombieMgr.spawnArmoredUnitAt(rx, rz, yaw, this.round)
             : this.zombieMgr.spawnAgileSubjectAt(rx, rz, yaw, this.round);
+        unit.spawnSource = 'dev';
         if (customHp && customHp > 0) this.zombieMgr.setZombieHealth(unit.id, customHp);
         if (type === 'armored_unit' && customArmor !== undefined && customArmor >= 0) {
           this.zombieMgr.setZombieArmor(unit.id, customArmor);
@@ -9706,10 +14176,11 @@ class ProjectAftermathGame {
         if (this.facility.overclockStation.storedWeapon) {
           excludedIds.push(this.facility.overclockStation.storedWeapon.id);
         }
-        const poolWeights = getOrdnancePoolWeights(excludedIds);
-        const rolled = forceWeaponId ?? rollOrdnanceWeapon(excludedIds);
+        const poolWeights = getOrdnancePoolWeights(excludedIds, this.round);
+        const rolled = forceWeaponId ?? rollOrdnanceWeapon(excludedIds, this.round);
         const ol = this.facility.ordnanceLocker;
         ol.state = 'rolling';
+        ol.activeUserId = 'player_1';
         ol.timer = 0.05;
         ol.rolledWeaponId = rolled;
         ol.rolledIsPrototype = isPrototypeWeapon(rolled);
@@ -9719,6 +14190,430 @@ class ProjectAftermathGame {
           isPrototype: ol.rolledIsPrototype,
           poolWeights,
         };
+      },
+      getOrdnanceLockerTelemetry: () => {
+        const ol = this.facility.ordnanceLocker;
+        const excludedIds: WeaponId[] = this.loadout.map((w) => w.id);
+        if (this.facility.overclockStation.storedWeapon) {
+          excludedIds.push(this.facility.overclockStation.storedWeapon.id);
+        }
+        const pool = getOrdnancePoolWeights(excludedIds, this.round);
+        const categorySharesPct: Record<OrdnanceRewardCategory, number> = {
+          standard: 0,
+          heavy_precision: 0,
+          experimental: 0,
+          special_rare: 0,
+        };
+        let probSum = 0;
+        for (const entry of pool) {
+          probSum += entry.probability;
+          categorySharesPct[entry.category] += entry.probability * 100;
+        }
+        for (const k of Object.keys(categorySharesPct) as OrdnanceRewardCategory[]) {
+          categorySharesPct[k] = Number(categorySharesPct[k].toFixed(2));
+        }
+        const fireSaleActive = Boolean(this.powerUpMgr?.isActive('fire_sale'));
+        const curLoc = this.facility.ordnanceLocations[ol.locationIndex] ?? this.facility.ordnanceLocations[0];
+        return {
+          state: ol.state,
+          locationIndex: ol.locationIndex,
+          locationZone: curLoc.zone,
+          totalLocations: this.facility.ordnanceLocations.length,
+          usesAtLocation: ol.usesAtLocation,
+          totalRelocations: ol.totalRelocations,
+          relocationChance: getOrdnanceRelocationChance(ol.usesAtLocation + 1, fireSaleActive),
+          fireSaleActive,
+          activeUserId: ol.activeUserId,
+          rolledWeaponId: ol.rolledWeaponId,
+          round: this.round,
+          roundTier: getOrdnanceRoundTier(this.round),
+          poolCount: pool.length,
+          probabilitySumPct: Number((probSum * 100).toFixed(4)),
+          categorySharesPct,
+          pool,
+        };
+      },
+      simulateOrdnanceCoop: (playerCount: number, rollsPerPlayer = 12, round = this.round) => {
+        const nPlayers = Math.max(1, Math.min(4, Math.floor(playerCount || 1)));
+        const nRolls = Math.max(1, Math.min(200, Math.floor(rollsPerPlayer || 12)));
+        const simRound = Math.max(1, Math.floor(round || 1));
+        const loadouts: Record<string, WeaponId[]> = {};
+        const perPlayerCounts: Record<string, number> = {};
+        for (let i = 1; i <= nPlayers; i++) {
+          const pid = `player_${i}`;
+          loadouts[pid] = ['m9_pistol'];
+          perPlayerCounts[pid] = 0;
+        }
+        const categoryCounts: Record<OrdnanceRewardCategory, number> = {
+          standard: 0,
+          heavy_precision: 0,
+          experimental: 0,
+          special_rare: 0,
+        };
+        let interruptAttemptsBlocked = 0;
+        let duplicateWeaponsGranted = 0;
+        let invalidWeaponsGranted = 0;
+        let relocationsTriggered = 0;
+        let usesAtLoc = 0;
+        let maxUsesBeforeRelocation = 0;
+        let minUsesBeforeRelocation: number | null = null;
+        let locIdx = 0;
+        const locCount = Math.max(2, this.facility.ordnanceLocations.length);
+
+        for (let r = 0; r < nRolls; r++) {
+          for (let i = 1; i <= nPlayers; i++) {
+            const pid = `player_${i}`;
+            const owned = loadouts[pid];
+            // Simulate active owner lock while rolling/ready
+            const ownerLock: string = pid;
+            if (nPlayers > 1) {
+              const otherPid = `player_${(i % nPlayers) + 1}`;
+              // Another player attempting to claim or start roll while owned by pid must be blocked
+              if (ownerLock !== otherPid) {
+                interruptAttemptsBlocked += 1;
+              }
+            }
+            const rolled = rollOrdnanceWeapon(owned, simRound);
+            if (!WEAPON_DEFS[rolled]) {
+              invalidWeaponsGranted += 1;
+            }
+            if (owned.includes(rolled)) {
+              duplicateWeaponsGranted += 1;
+            }
+            // Replace slot cleanly (max 2 slots)
+            if (owned.length < 2) {
+              owned.push(rolled);
+            } else {
+              owned[1] = rolled;
+            }
+            categoryCounts[getOrdnanceRewardCategory(rolled)] += 1;
+            perPlayerCounts[pid] += 1;
+
+            // Evaluate usage-based relocation after pickup completes
+            usesAtLoc += 1;
+            const chance = getOrdnanceRelocationChance(usesAtLoc, false);
+            if (chance > 0 && Math.random() < chance) {
+              relocationsTriggered += 1;
+              maxUsesBeforeRelocation = Math.max(maxUsesBeforeRelocation, usesAtLoc);
+              minUsesBeforeRelocation =
+                minUsesBeforeRelocation === null ? usesAtLoc : Math.min(minUsesBeforeRelocation, usesAtLoc);
+              usesAtLoc = 0;
+              locIdx = (locIdx + 1 + Math.floor(Math.random() * (locCount - 1))) % locCount;
+            }
+          }
+        }
+        return {
+          playerCount: nPlayers,
+          rollsPerPlayer: nRolls,
+          round: simRound,
+          totalRolls: nPlayers * nRolls,
+          interruptAttemptsBlocked,
+          duplicateWeaponsGranted,
+          invalidWeaponsGranted,
+          relocationsTriggered,
+          maxUsesBeforeRelocation,
+          minUsesBeforeRelocation,
+          categoryCounts,
+          perPlayerCounts,
+        };
+      },
+      getPointsFeedbackState: () => ({
+        points: this.points,
+        displayedPoints: Number(this.displayedPoints.toFixed(2)),
+        poolSize: this.pointsFeedPool.length,
+        maxConcurrent: this.getMaxConcurrentPointFloats(),
+        activeFloats: this.pointsFeedPool
+          .filter((p) => p.active)
+          .map((p) => ({
+            amount: p.amount,
+            category: p.category,
+            x: Number(p.x.toFixed(1)),
+            y: Number(p.y.toFixed(1)),
+            age: Number(p.age.toFixed(3)),
+            duration: p.duration,
+          })),
+      }),
+      triggerPointsReward: (amount: number, category?: PointFeedbackCategory) => {
+        this.addPoints(amount, true, category);
+      },
+      fireDualWieldHand: (hand: DualHand, zeroSpread = true) => {
+        const res = this.fireDualWieldHand(hand, zeroSpread);
+        this.updateHUD();
+        return res;
+      },
+      getPowerUpEligibility: () => {
+        const ctx = this.getPowerUpDropContext();
+        const eligible = {} as Record<PowerUpType, boolean>;
+        for (const t of ALL_POWERUP_TYPES) {
+          eligible[t] = this.powerUpMgr ? this.powerUpMgr.isEligible(t, ctx) : true;
+        }
+        return {
+          damagedWindowsCount: ctx.damagedWindowsCount ?? 0,
+          missingPlanksTotal: ctx.missingPlanksTotal ?? 0,
+          ordnanceRelocated: Boolean(ctx.ordnanceRelocated),
+          eligible,
+          dropStats: this.powerUpMgr
+            ? this.powerUpMgr.getDropStats()
+            : { dropsThisRound: 0, maxDropsPerRound: 4, killsSinceLastDrop: 0, dropCooldown: 0, activeFloorDrops: 0 },
+        };
+      },
+      simulateSurvivalCoop: (playerCount: number) => runSurvivalCoopValidation(playerCount),
+      simulateBlackboxCoop: (playerCount: number, seed?: number) => runBlackboxCoopValidation(playerCount, seed),
+      getBlackboxSnapshot: () => this.getBlackboxDevSnapshot(),
+      blackboxActions: {
+        start: (force = false) => this.startBlackboxQuest(force),
+        collectTape: (id: BlackboxTapeId) => this.collectBlackboxTape(id, false),
+        loadDeck: () => this.loadBlackboxTapeDeck(false),
+        cycleDial: (idx: number) => this.cycleBlackboxDial(idx),
+        submitFreq: () => this.submitBlackboxFrequency(),
+        activateValve: (id: BlackboxValveId) => this.activateBlackboxValve(id),
+        startUpload: () => this.startBlackboxUpload(),
+        completeFinal: (force = false) => this.completeBlackboxFinalPlayback(force),
+        jumpStage: (stage: number) => this.jumpBlackboxStageDev(stage),
+        reset: () => this.resetBlackbox(false),
+      },
+      mobile: {
+        isActive: () => this.mobileCtrl?.isActive() ?? false,
+        getEnvironment: () => (this.mobileCtrl ? { ...this.mobileCtrl.getEnvironment() } : {}),
+        getSettings: () => ({ ...this.settings.mobile }),
+        setInputMode: (mode: MobileInputMode) => {
+          this.settings.mobile.inputMode = mode;
+          savePlayerSettings(this.settings);
+          this.mobileCtrl?.refreshActivation();
+          this.mobileCtrl?.applyLayout();
+          this.renderMobileSettingsUI();
+          this.syncMobileHud();
+        },
+        setLayoutPreset: (preset: MobileHudPresetId) => {
+          this.settings.mobile.layoutPreset = preset;
+          savePlayerSettings(this.settings);
+          this.mobileCtrl?.applyLayout();
+          this.renderMobileSettingsUI();
+        },
+        openHudEditor: () => this.mobileCtrl?.openHudEditor(),
+        closeHudEditor: (save: boolean) => this.mobileCtrl?.closeHudEditor(save),
+        getActiveTouchCount: () => this.mobileCtrl?.getActiveTouchCount() ?? 0,
+        getJoystickVector: () => ({
+          x: this.mobileCtrl?.moveX ?? 0,
+          y: this.mobileCtrl?.moveY ?? 0,
+          sprinting: this.mobileCtrl?.isSprinting() ?? false,
+        }),
+        simulateJoystick: (x: number, y: number) => this.mobileCtrl?.simulateJoystick(x, y),
+        simulateCameraDelta: (dx: number, dy: number) => this.mobileCtrl?.applyCameraSwipeDelta(dx, dy),
+        clearInputs: () => this.mobileCtrl?.clearAllInputs(),
+      },
+      vance: {
+        getState: () => this.facility?.vance?.getState() ?? null,
+        setLod: (tier: 'ultra' | 'medium' | 'low' | 'potato') => {
+          this.facility?.vance?.setLodTier(tier);
+        },
+        setDialogue: (active: boolean, mood: 'neutral' | 'serious' | 'pragmatic' | 'alert' = 'serious') => {
+          this.facility?.vance?.setDialogueState(active, mood);
+        },
+        triggerGesture: (mood: 'neutral' | 'serious' | 'pragmatic' | 'alert' = 'pragmatic') => {
+          this.facility?.vance?.triggerDialogueGesture(mood);
+        },
+        teleportToObservation: (offsetX = 0) => {
+          const x = 29.1 + Math.max(-2.0, Math.min(2.0, offsetX));
+          const z = -74.35;
+          const dx = 29.1 - x;
+          const dz = -70.6 - z;
+          const yaw = Math.atan2(-dx, -dz);
+          this.playerX = x;
+          this.playerZ = z;
+          this.playerY = this.facility.getSurfaceHeightAt(x, z) + 1.65;
+          this.unlockedZones.add('containment');
+          this.unlockedZones.add('sublevel_zero');
+          this.camera.position.set(x, this.playerY, z);
+          this.camera.rotation.set(-0.08, yaw, 0, 'YXZ');
+          this.camera.updateMatrixWorld(true);
+          this.updateHUD();
+        },
+      },
+      julian: {
+        getState: () => this.facility?.julian?.getState() ?? null,
+        setLod: (tier: 'ultra' | 'medium' | 'low' | 'potato') => {
+          this.facility?.julian?.setLodTier(tier);
+        },
+        setDialogue: (
+          active: boolean,
+          mood: 'analytical' | 'composed' | 'concerned' | 'urgent' | 'somber' | 'determined' = 'analytical'
+        ) => {
+          this.facility?.julian?.setDialogueState(active, mood);
+        },
+        triggerGesture: (
+          mood: 'analytical' | 'composed' | 'concerned' | 'urgent' | 'somber' | 'determined' = 'analytical'
+        ) => {
+          this.facility?.julian?.triggerDialogueGesture(mood);
+        },
+        teleportToObservation: (offsetX = 0) => {
+          const x = 13.5 + Math.max(-2.0, Math.min(2.0, offsetX));
+          const z = -74.35;
+          const dx = 13.5 - x;
+          const dz = -70.6 - z;
+          const yaw = Math.atan2(-dx, -dz);
+          this.playerX = x;
+          this.playerZ = z;
+          this.playerY = this.facility.getSurfaceHeightAt(x, z) + 1.65;
+          this.unlockedZones.add('containment');
+          this.unlockedZones.add('sublevel_zero');
+          this.camera.position.set(x, this.playerY, z);
+          this.camera.rotation.set(-0.08, yaw, 0, 'YXZ');
+          this.camera.updateMatrixWorld(true);
+          this.updateHUD();
+        },
+      },
+      subLevelZero: {
+        teleportToArea: (
+          area:
+            | 'entrance'
+            | 'descent_top'
+            | 'descent_mid'
+            | 'vestibule'
+            | 'corridor'
+            | 'cellA_north'
+            | 'cellB_north'
+            | 'operations'
+            | 'testing'
+            | 'sanctum_view'
+        ) => {
+          const views: Record<string, [number, number, number, number]> = {
+            entrance: [18.2, -45.2, 0, -0.05],
+            descent_top: [18.1, -48.2, 0, -0.34],
+            descent_mid: [18.1, -58.5, 0, -0.32],
+            vestibule: [18.1, -69.5, 0, -0.04],
+            corridor: [22.0, -75.7, 0, -0.04],
+            cellA_north: [29.1, -74.3, Math.PI, -0.06],
+            cellB_north: [13.5, -74.3, Math.PI, -0.06],
+            operations: [30.2, -83.2, -Math.PI * 0.35, -0.05],
+            testing: [9.0, -82.5, 0, -0.04],
+            sanctum_view: [17.8, -98.0, -Math.PI / 2, 0.08],
+          };
+          const [x, z, yaw, pitch] = views[area] ?? views.corridor;
+          this.playerX = x;
+          this.playerZ = z;
+          this.playerY = this.facility.getSurfaceHeightAt(x, z) + 1.65;
+          this.unlockedZones.add('containment');
+          this.unlockedZones.add('sublevel_zero');
+          this.camera.position.set(x, this.playerY, z);
+          this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
+          this.camera.updateMatrixWorld(true);
+          this.updateHUD();
+        },
+        unlockEntrance: () => {
+          const door = this.facility.doors.find((d) => d.id === 'door_sublevel_entrance');
+          if (door && !door.open) {
+            door.open = true;
+            door.openProgress = 1;
+            door.mesh.position.y = 3.4;
+            this.openDoors.add(door.id);
+            this.unlockedZones.add('containment');
+            this.unlockedZones.add('sublevel_zero');
+            this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
+          }
+        },
+        verifyConnectivity: () => {
+          const check = (x: number, z: number) => this.navGrid.isPointReachableFrom(x, z, 18.2, -45.2, 0.45);
+          return {
+            surfaceY: this.facility.getSurfaceHeightAt(18.2, -45.2),
+            midLandingY: this.facility.getSurfaceHeightAt(18.1, -58.5),
+            subLevelFloorY: this.facility.getSurfaceHeightAt(22.0, -76.0),
+            testingObsPlatformY: this.facility.getSurfaceHeightAt(-3.6, -91.0),
+            descentTopWalkable: check(18.1, -48.2),
+            descentMidWalkable: check(18.1, -58.5),
+            entranceWalkable: check(18.1, -70.2),
+            corridorWalkable: check(22.0, -76.0),
+            operationsWalkable: check(30.0, -85.5),
+            testingWalkable: check(9.0, -85.0),
+            testingObsPlatformWalkable: check(-3.6, -91.0),
+            sanctumSealed: !this.navGrid.isPointReachableFrom(30.0, -98.0, 18.2, -45.2, 0.45),
+            cellASealed: !this.navGrid.isPointReachableFrom(29.1, -70.2, 18.2, -45.2, 0.45),
+            cellBSealed: !this.navGrid.isPointReachableFrom(13.5, -70.2, 18.2, -45.2, 0.45),
+          };
+        },
+      },
+      harvesters: {
+        getSnapshot: () => this.harvesterMgr?.getSyncSnapshot() ?? null,
+        getGenesisReadiness: () =>
+          this.harvesterMgr?.getGenesisReadiness() ?? {
+            completedCount: 0,
+            totalCount: 3,
+            allCompleted: false,
+            genesisStageReady: false,
+            xr9UpgradeQuestsActivated: false as const,
+            completedIds: [],
+          },
+        activate: (id: HarvesterId, playerId = 'local') => {
+          const res = this.harvesterMgr.activateHarvester(id, this.round, playerId);
+          this.updateHUD();
+          return res;
+        },
+        setActivePlayers: (playerIds: string[]) => {
+          this.harvesterMgr.setActivePlayers(playerIds);
+          this.updateHUD();
+        },
+        handlePlayerDisconnect: (playerId: string) => {
+          const snap = this.harvesterMgr.handlePlayerDisconnect(playerId);
+          this.updateHUD();
+          return snap;
+        },
+        handlePlayerJoin: (playerId: string) => {
+          const snap = this.harvesterMgr.handlePlayerJoin(playerId);
+          this.updateHUD();
+          return snap;
+        },
+        teleportTo: (id: HarvesterId) => {
+          const spec = HARVESTER_SPECS.find((s) => s.id === id) ?? HARVESTER_SPECS[0];
+          this.unlockedZones.add(spec.zone);
+          this.playerX = spec.teleportPos.x;
+          this.playerZ = spec.teleportPos.z;
+          this.playerY = this.facility.getSurfaceHeightAt(spec.teleportPos.x, spec.teleportPos.z) + 1.65;
+          this.playerVelY = 0;
+          const dx = spec.x - this.playerX;
+          const dz = spec.z - this.playerZ;
+          const yaw = Math.atan2(-dx, -dz);
+          this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+          this.camera.rotation.set(-0.14, yaw, 0, 'YXZ');
+          this.camera.updateMatrixWorld(true);
+          this.updateHUD();
+          return { x: this.playerX, z: this.playerZ, yaw };
+        },
+        spawnRoundEnemyNear: (
+          id: HarvesterId,
+          type: 'standard' | 'agile_subject' | 'armored_unit' | 'ember_hound' = 'standard',
+          distanceOffset = 2.4
+        ) => {
+          const spec = HARVESTER_SPECS.find((s) => s.id === id) ?? HARVESTER_SPECS[0];
+          const dirX = Math.sin(spec.facing);
+          const dirZ = Math.cos(spec.facing);
+          const rawX = spec.x + dirX * distanceOffset;
+          const rawZ = spec.z + dirZ * distanceOffset;
+          const [rx, rz] = resolveCircleColliders(rawX, rawZ, 0.45, this.facility.colliders, this.openDoors);
+          const yaw = Math.atan2(this.playerX - rx, this.playerZ - rz);
+          let unit;
+          if (type === 'ember_hound') {
+            unit = this.zombieMgr.spawnEmberHoundAt(rx, rz, yaw, Math.max(1, this.specialRoundCount));
+            unit.spawnSource = this.isSpecialRound ? 'special_round' : 'round';
+          } else if (type === 'armored_unit') {
+            unit = this.zombieMgr.spawnArmoredUnitAt(rx, rz, yaw, this.round);
+            unit.spawnSource = 'round';
+          } else if (type === 'agile_subject') {
+            unit = this.zombieMgr.spawnAgileSubjectAt(rx, rz, yaw, this.round);
+            unit.spawnSource = 'round';
+          } else {
+            unit = this.zombieMgr.spawnStandardAtPosition(rx, rz, yaw, this.round, this.facility.windows[0]);
+            unit.spawnSource = 'round';
+          }
+          this.updateHUD();
+          return {
+            id: unit.id,
+            type: unit.type,
+            spawnSource: unit.spawnSource ?? 'round',
+            x: Number(rx.toFixed(2)),
+            z: Number(rz.toFixed(2)),
+          };
+        },
+        validateSystem: () => runHarvesterSystemValidation(),
       },
       getQuestStates: () => this.getQuestStates(),
       getProjectEchoState: () => this.getProjectEchoState(),
@@ -10295,6 +15190,8 @@ class ProjectAftermathGame {
     const ol = this.facility.ordnanceLocker;
     ol.locationIndex = 0;
     ol.usesAtLocation = 0;
+    ol.totalRelocations = 0;
+    ol.activeUserId = null;
     ol.state = 'idle';
     ol.timer = 0;
     ol.rolledWeaponId = null;
@@ -10307,11 +15204,14 @@ class ProjectAftermathGame {
     this.updateOrdnanceCollider(loc0.x, loc0.z, loc0.facing);
     ol.previewGroup.clear();
     ol.prototypeBeam.visible = false;
+    if (ol.rarityRing) ol.rarityRing.visible = false;
     const oc = this.facility.overclockStation;
     oc.state = 'idle';
     oc.timer = 0;
     oc.storedWeapon = null;
+    oc.transformedMeshShown = false;
     oc.previewGroup.clear();
+    if (oc.forgeRing) oc.forgeRing.visible = false;
     this.navGrid.setColliders(this.facility.colliders, this.openDoors);
   }
 
@@ -10923,12 +15823,16 @@ class ProjectAftermathGame {
           ? p.aoeRadius
           : p.kind === 'vortex_pulse_orb'
           ? p.splashRadius
+          : p.kind === 'xr9_bolt'
+          ? XR9_CHAIN_RADIUS
           : p.pullRadius;
       const col =
         p.kind === 'cryo_orb'
           ? 0x6beeff
           : p.kind === 'vortex_pulse_orb'
           ? 0x39ff7a
+          : p.kind === 'xr9_bolt'
+          ? 0x58d8e8
           : 0xff5ce6;
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(Math.max(0.1, rad - 0.08), rad, 24),
@@ -11131,6 +16035,8 @@ class ProjectAftermathGame {
           if (id === 'vitality') {
             this.maxHealth = 100;
             this.health = Math.min(this.health, 100);
+          } else if (id === 'tactical_holster') {
+            this.trimLoadoutToMaxSlots();
           }
         } else {
           this.ownedStims.add(id);
@@ -11156,6 +16062,7 @@ class ProjectAftermathGame {
         this.ownedStims.clear();
         this.maxHealth = 100;
         this.health = Math.min(this.health, 100);
+        this.trimLoadoutToMaxSlots();
         this.updateHUD();
       },
       setGrenades: (count) => {
@@ -11295,7 +16202,7 @@ class ProjectAftermathGame {
         this.updateHUD();
       },
       relocateOrdnanceLocker: () => {
-        this.relocateOrdnanceLocker();
+        this.relocateOrdnanceLocker(true);
         this.updateHUD();
       },
       resetOrdnanceLocker: () => {
@@ -11303,6 +16210,8 @@ class ProjectAftermathGame {
         const ol = this.facility.ordnanceLocker;
         ol.locationIndex = 0;
         ol.usesAtLocation = 0;
+        ol.totalRelocations = 0;
+        ol.activeUserId = null;
         ol.state = 'idle';
         ol.x = loc0.x;
         ol.z = loc0.z;
@@ -11315,8 +16224,9 @@ class ProjectAftermathGame {
       },
       forceRollOrdnanceLocker: (weaponId) => {
         const ol = this.facility.ordnanceLocker;
-        const rolled = weaponId ?? rollOrdnanceWeapon(this.loadout.map((w) => w.id));
+        const rolled = weaponId ?? rollOrdnanceWeapon(this.loadout.map((w) => w.id), this.round);
         ol.state = 'rolling';
+        ol.activeUserId = 'player_1';
         ol.timer = 0.05;
         ol.rolledWeaponId = rolled;
         ol.rolledIsPrototype = isPrototypeWeapon(rolled);
@@ -11474,6 +16384,120 @@ class ProjectAftermathGame {
       },
       resetProjectEcho: () => this.resetProjectEcho(false),
       completeProjectEcho: () => this.completeProjectEcho(true),
+      getBlackboxState: () => this.getBlackboxDevSnapshot(),
+      startBlackboxDev: () => {
+        this.startBlackboxQuest(true);
+      },
+      jumpBlackboxStageDev: (stage) => {
+        this.jumpBlackboxStageDev(stage);
+      },
+      completeBlackboxDev: () => {
+        this.completeBlackboxFinalPlayback(true);
+      },
+      resetBlackboxDev: () => {
+        this.resetBlackbox(false);
+      },
+      testBlackboxUploadDefenseDev: () => {
+        this.jumpBlackboxStageDev(4);
+        const tp = this.facility.blackbox.uploadConsole.teleportPos;
+        this.playerX = tp.x;
+        this.playerZ = tp.z;
+        this.playerY = this.facility.getSurfaceHeightAt(tp.x, tp.z) + 1.65;
+        this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+        this.camera.rotation.y = tp.yaw;
+        this.startBlackboxUpload();
+      },
+      runBlackboxCoopSimDev: (playerCount) => runBlackboxCoopValidation(playerCount),
+      getXr9UpgradeQuestState: () => this.xr9QuestMgr.getPlayerSnapshot('local'),
+      getXr9UpgradeQuestSync: () => this.xr9QuestMgr.getSyncSnapshot(),
+      selectXr9UpgradePathDev: (variant) => {
+        if (!this.loadout.some((w) => w.id === XR9_WEAPON_ID)) {
+          this.giveWeapon(XR9_WEAPON_ID, false);
+        }
+        this.xr9QuestMgr.devSelectPath('local', variant);
+        this.updateHUD();
+      },
+      advanceXr9UpgradeQuestDev: () => {
+        this.xr9QuestMgr.devAdvanceStep('local');
+        this.updateHUD();
+      },
+      completeXr9UpgradeQuestDev: () => {
+        const snap = this.xr9QuestMgr.getPlayerSnapshot('local');
+        const variant = snap.selectedPath ?? 'borealis';
+        if (!snap.selectedPath) {
+          this.xr9QuestMgr.devSelectPath('local', variant);
+        }
+        while (this.xr9QuestMgr.getPlayerSnapshot('local').step < 5) {
+          this.xr9QuestMgr.devAdvanceStep('local');
+        }
+        const res = this.xr9QuestMgr.completeFinalStabilization('local', true);
+        if (res.success && res.weaponId) {
+          this.giveWeapon(res.weaponId, false);
+          this.sound.playQuestComplete();
+        }
+        this.updateHUD();
+      },
+      resetXr9UpgradeQuestDev: () => {
+        this.xr9QuestMgr.devResetPlayerQuest('local');
+        this.updateHUD();
+      },
+      completeAssignedHarvesterDev: () => {
+        const snap = this.xr9QuestMgr.getPlayerSnapshot('local');
+        const hId = snap.assignedHarvesterId ?? 'harvester_research';
+        const spec = HARVESTER_SPECS.find((s) => s.id === hId) ?? HARVESTER_SPECS[0];
+        this.harvesterMgr.activateHarvester(hId, this.round, 'local');
+        const u = this.harvesterMgr.getUnitState(hId);
+        const needed = Math.max(0, u.lockedRequiredKills - u.currentKills);
+        const baseId = 900000 + Math.floor(Math.random() * 50000);
+        for (let i = 0; i < needed; i++) {
+          this.harvesterMgr.recordAuthoritativeEnemyDefeat({
+            enemyId: baseId + i,
+            enemyType: 'standard',
+            spawnSource: 'round',
+            x: spec.x + 0.8,
+            y: 0,
+            z: spec.z + 0.8,
+            currentRound: this.round,
+            isSpecialRound: false,
+            killerPlayerId: 'local',
+          });
+        }
+        this.updateHUD();
+      },
+      teleportToXr9QuestObjectiveDev: () => this.teleportToXr9QuestObjective(),
+      teleportToXr9WorkbenchDev: () => this.teleportToXr9Workbench(),
+      runXr9UpgradeQuestValidationDev: () => runXr9UpgradeQuestValidation(),
+      getProtocolGenesisState: () => this.genesisMgr.getSnapshot(this.getGenesisExternalState()),
+      grantGenesisPrerequisitesDev: () => {
+        if (!this.powerOn) {
+          this.powerOn = true;
+          this.facility.setPowerState(true);
+          this.sound.playPowerOn();
+        }
+        if (!this.echoCompleted) this.completeProjectEcho(true);
+        if (!this.blackboxState.completed) this.completeBlackboxFinalPlayback(true);
+        this.updateHUD();
+      },
+      jumpProtocolGenesisStageDev: (stage) => {
+        this.genesisMgr.devJumpToStage(stage, this.getGenesisExternalState());
+        this.updateHUD();
+      },
+      skipGenesisDialogueDev: () => {
+        this.genesisMgr.skipActiveDialogue(this.getGenesisExternalState());
+        this.updateHUD();
+      },
+      resetProtocolGenesisDev: () => {
+        this.genesisMgr.reset();
+        this.renderGenesisDialogue(null);
+        this.updateHUD();
+      },
+      teleportToGenesisTerminalDev: () => {
+        this.teleportToGenesisTerminal();
+      },
+      teleportToGenesisEncounterConsoleDev: () => {
+        this.teleportToGenesisEncounterConsole();
+      },
+      runProtocolGenesisValidationDev: () => runProtocolGenesisValidation(this.settings.graphics.preset),
       getDiagnosticsSnapshot: () => {
         const cur = this.loadout[this.activeSlot] ?? null;
         const st = cur ? this.getStatsFor(cur) : null;
@@ -11535,6 +16559,8 @@ class ProjectAftermathGame {
               ? `CryoOrb(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)} r=${p.aoeRadius.toFixed(1)})`
               : p.kind === 'vortex_pulse_orb'
               ? `VortexPulse(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)} r=${p.splashRadius.toFixed(1)})`
+              : p.kind === 'xr9_bolt'
+              ? `Xr9Bolt(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)} dmg=${p.damage})`
               : `Rift[${p.state}](${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)} r=${p.pullRadius.toFixed(1)} t=${p.activeTimer.toFixed(1)}s)`
           ),
           lastShot: this.lastShotTelemetry,
@@ -11804,6 +16830,7 @@ class ProjectAftermathGame {
     this.canvas.removeEventListener('webglcontextlost', this.contextLostHandler);
     this.canvas.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
     this.clearActiveGrenadesAndExplosions();
+    this.mobileCtrl?.dispose();
     this.zombieMgr?.dispose();
     this.lightingCtrl?.dispose();
     this.graphicsPipeline?.dispose();

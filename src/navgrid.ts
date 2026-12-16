@@ -7,7 +7,7 @@ import { AABB } from './types';
 export class NavGrid {
   public readonly minX = -46;
   public readonly maxX = 48;
-  public readonly minZ = -55;
+  public readonly minZ = -106;
   public readonly maxZ = 64;
   public readonly cellSize = 1.0;
   public readonly cols: number;
@@ -528,7 +528,9 @@ export class NavGrid {
     x2: number,
     z2: number,
     margin = 0.28,
-    wallsOnly = false
+    wallsOnly = false,
+    ignoreDoorId?: string,
+    ignoreColliderTag?: string
   ): boolean {
     const dx = x2 - x1;
     const dz = z2 - z1;
@@ -542,7 +544,8 @@ export class NavGrid {
 
     for (let i = 0; i < this.colliders.length; i++) {
       const b = this.colliders[i];
-      if (b.doorId && this.openDoors.has(b.doorId)) continue;
+      if (b.doorId && (this.openDoors.has(b.doorId) || b.doorId === ignoreDoorId)) continue;
+      if (ignoreColliderTag && b.tag === ignoreColliderTag) continue;
       if (wallsOnly) {
         if (b.kind !== 'wall' && b.kind !== 'door' && b.kind !== 'window' && b.kind !== 'shaft') {
           continue;

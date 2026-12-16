@@ -191,18 +191,27 @@ export function buildStandardZombieVisual(
   // Attach department-specific Cold-War clothing & gear silhouette details
   if (torso) {
     if (department === 'research') {
-      // Flowing worn lab coat tails below waist
+      // Flowing worn lab coat tails pivoted at the waist for subtle secondary motion during strides/turns
+      const skirtLPivot = new THREE.Group();
+      skirtLPivot.name = 'CoatSkirtL';
+      skirtLPivot.position.set(-0.095, 0.08, -0.008);
       const skirtL = new THREE.Mesh(geos.coatSkirtL, palette.upper);
-      skirtL.position.set(-0.11, -0.06, -0.01);
-      skirtL.rotation.z = 0.06;
+      skirtL.position.set(0, -0.15, 0);
+      skirtL.rotation.z = 0.05;
+      skirtLPivot.add(skirtL);
+
+      const skirtRPivot = new THREE.Group();
+      skirtRPivot.name = 'CoatSkirtR';
+      skirtRPivot.position.set(0.095, 0.08, -0.008);
       const skirtR = new THREE.Mesh(geos.coatSkirtR, palette.upper);
-      skirtR.position.set(0.11, -0.05, -0.01);
-      skirtR.rotation.z = -0.05;
-      torso.add(skirtL, skirtR);
+      skirtR.position.set(0, -0.14, 0);
+      skirtR.rotation.z = -0.04;
+      skirtRPivot.add(skirtR);
+      torso.add(skirtLPivot, skirtRPivot);
 
       // Laminated Facility ID Badge clipped to left chest
       const badge = new THREE.Mesh(geos.idCard, lib.idBadgeCard);
-      badge.position.set(-0.11, 0.34, 0.142);
+      badge.position.set(-0.108, 0.34, 0.140);
       badge.rotation.y = -0.18;
       const stripe = new THREE.Mesh(geos.idStripe, lib.idBadgeStripe);
       stripe.position.set(0, 0.022, 0.002);
@@ -263,26 +272,26 @@ export function buildStandardZombieVisual(
     }
   }
 
-  // Headgear & hair variation (controlled per department)
+  // Headgear & hair variation (controlled per department, seated flush on refined cranium)
   if (head) {
     const headStyle = (id + variantIndex) % 3;
     if (department === 'research') {
       if (headStyle === 0 || headStyle === 1) {
         const hair = new THREE.Mesh(geos.hairCap, hairMat);
-        hair.position.set(0, 0.235, 0.015);
+        hair.position.set(0, 0.198, 0.015);
         hair.scale.set(1.0, 0.92, 1.08);
         head.add(hair);
       }
       if (headStyle === 1 || headStyle === 2) {
         // Bent lab safety glasses
         const glasses = new THREE.Group();
-        glasses.position.set(0, 0.215, 0.145);
+        glasses.position.set(0, 0.178, 0.136);
         glasses.rotation.z = headStyle === 2 ? 0.08 : -0.05;
         const bridge = new THREE.Mesh(geos.glassesBridge, lib.securityCap);
         const lensL = new THREE.Mesh(geos.glassesLens, lib.safetyGlass);
-        lensL.position.set(-0.038, 0, 0.003);
+        lensL.position.set(-0.036, 0, 0.003);
         const lensR = new THREE.Mesh(geos.glassesLens, lib.safetyGlass);
-        lensR.position.set(0.038, 0, 0.003);
+        lensR.position.set(0.036, 0, 0.003);
         glasses.add(bridge, lensL, lensR);
         head.add(glasses);
       }
@@ -290,23 +299,23 @@ export function buildStandardZombieVisual(
       if (headStyle === 0) {
         // Cold-War steel/kevlar security helmet
         const dome = new THREE.Mesh(geos.helmetDome, lib.securityHelmet);
-        dome.position.set(0, 0.228, 0.018);
+        dome.position.set(0, 0.192, 0.018);
         dome.scale.set(1.0, 0.95, 1.08);
         const brim = new THREE.Mesh(geos.helmetBrim, lib.securityHelmet);
-        brim.position.set(0, 0.225, 0.018);
+        brim.position.set(0, 0.189, 0.018);
         head.add(dome, brim);
       } else if (headStyle === 1) {
         // Peaked security cap
         const crown = new THREE.Mesh(geos.capCrown, lib.securityCap);
-        crown.position.set(0, 0.285, 0.012);
+        crown.position.set(0, 0.248, 0.012);
         const visor = new THREE.Mesh(geos.capVisor, lib.securityCap);
-        visor.position.set(0, 0.256, 0.115);
+        visor.position.set(0, 0.220, 0.112);
         visor.rotation.x = 0.18;
         head.add(crown, visor);
       } else {
         // Short-cropped hair
         const hair = new THREE.Mesh(geos.hairCap, hairMat);
-        hair.position.set(0, 0.236, 0.018);
+        hair.position.set(0, 0.199, 0.018);
         hair.scale.set(0.98, 0.85, 1.06);
         head.add(hair);
       }
@@ -315,27 +324,27 @@ export function buildStandardZombieVisual(
         // Industrial safety hard hat (scuffed yellow or white)
         const hatMat = variantIndex % 2 === 0 ? lib.hardHatYellow : lib.hardHatWhite;
         const dome = new THREE.Mesh(geos.hardHatDome, hatMat);
-        dome.position.set(0, 0.232, 0.016);
+        dome.position.set(0, 0.196, 0.016);
         dome.scale.set(1.0, 0.96, 1.08);
         const brim = new THREE.Mesh(geos.hardHatBrim, hatMat);
-        brim.position.set(0, 0.232, 0.025);
+        brim.position.set(0, 0.196, 0.024);
         const ridge = new THREE.Mesh(geos.hardHatRidge, hatMat);
-        ridge.position.set(0, 0.342, 0.016);
+        ridge.position.set(0, 0.305, 0.016);
         head.add(dome, brim, ridge);
       } else if (headStyle === 1) {
         // Knit watch cap (beanie)
         const beanie = new THREE.Mesh(geos.beanieCap, lib.watchCap);
-        beanie.position.set(0, 0.242, 0.014);
+        beanie.position.set(0, 0.205, 0.014);
         beanie.scale.set(1.0, 1.05, 1.06);
         head.add(beanie);
       } else {
         // Tousled hair + sideburns
         const hair = new THREE.Mesh(geos.hairCap, hairMat);
-        hair.position.set(0, 0.234, 0.016);
+        hair.position.set(0, 0.197, 0.016);
         const sideL = new THREE.Mesh(geos.hairSide, hairMat);
-        sideL.position.set(-0.095, 0.20, 0.01);
+        sideL.position.set(-0.090, 0.165, 0.01);
         const sideR = new THREE.Mesh(geos.hairSide, hairMat);
-        sideR.position.set(0.095, 0.20, 0.01);
+        sideR.position.set(0.090, 0.165, 0.01);
         head.add(hair, sideL, sideR);
       }
     }

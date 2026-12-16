@@ -18,7 +18,8 @@ export type ZoneId =
   | 'security_annex'
   | 'warehouse'
   | 'aux_research'
-  | 'service_tunnel';
+  | 'service_tunnel'
+  | 'sublevel_zero';
 
 export type DualHand = 'left' | 'right';
 
@@ -43,7 +44,12 @@ export type WeaponId =
   | 'plasma_carbine'
   | 'cryo_vortex'
   | 'singularity_rift'
-  | 'vortex_pulse_pistol';
+  | 'vortex_pulse_pistol'
+  | 'xr9_resonance'
+  | 'xr9_borealis'
+  | 'xr9_voltaic'
+  | 'xr9_helios'
+  | 'xr9_singularity';
 
 export type WeaponCategory =
   | 'pistol'
@@ -55,7 +61,8 @@ export type WeaponCategory =
   | 'plasma'
   | 'cryo'
   | 'singularity'
-  | 'vortex_pulse';
+  | 'vortex_pulse'
+  | 'resonance';
 
 export type WeaponFireMode = 'semi' | 'auto' | 'burst';
 
@@ -159,6 +166,11 @@ export type WeaponReticleStyle =
   | 'holo_cryo'
   | 'holo_singularity'
   | 'emerald_ring'
+  | 'xr9_resonance'
+  | 'xr9_borealis'
+  | 'xr9_voltaic'
+  | 'xr9_helios'
+  | 'xr9_singularity'
   | 'iron';
 
 export interface WeaponOpticConfig {
@@ -318,6 +330,58 @@ export interface GameplayIntegrityReport {
   notes: string[];
 }
 
+export type MobileInputMode = 'auto' | 'desktop' | 'mobile';
+export type MobileHudPresetId = 'simple' | 'advanced' | 'custom';
+export type MobileAdsMode = 'toggle' | 'hold';
+export type MobileFireBehavior = 'hold' | 'tap_ads';
+
+export type MobileControlId =
+  | 'joystick'
+  | 'sprint'
+  | 'fire'
+  | 'fire_left'
+  | 'ads'
+  | 'reload'
+  | 'jump'
+  | 'crouch'
+  | 'prone'
+  | 'melee'
+  | 'interact'
+  | 'weapons'
+  | 'frag'
+  | 'special'
+  | 'proto_special'
+  | 'deployable'
+  | 'pause'
+  | 'scoreboard';
+
+export interface MobileControlLayoutItem {
+  x: number; // 0..100 viewport width %
+  y: number; // 0..100 viewport height %
+  scale: number; // 0.6..1.5
+  opacity: number; // 0.25..1.0
+  visible: boolean;
+}
+
+export interface MobileSettings {
+  inputMode: MobileInputMode;
+  cameraSensitivity: number;
+  adsSensitivity: number;
+  aimAcceleration: number;
+  joystickSize: number;
+  joystickOpacity: number;
+  buttonSize: number;
+  buttonOpacity: number;
+  autoSprint: boolean;
+  adsMode: MobileAdsMode;
+  fireButtonBehavior: MobileFireBehavior;
+  gyroscopeEnabled: boolean;
+  leftHanded: boolean;
+  hapticsEnabled: boolean;
+  layoutPreset: MobileHudPresetId;
+  customLayout: Partial<Record<MobileControlId, MobileControlLayoutItem>>;
+}
+
 export interface PlayerSettings {
   sensitivity: number;
   adsSensitivity: number;
@@ -328,6 +392,7 @@ export interface PlayerSettings {
   muted: boolean;
   keybinds: KeybindConfig;
   graphics: GraphicsSettings;
+  mobile: MobileSettings;
 }
 
 export interface AABB {
@@ -377,6 +442,8 @@ export interface DoorDef {
   statusLight?: THREE.MeshStandardMaterial;
 }
 
+export type WindowEntranceType = 'direct' | 'around_corner' | 'ground_emerge';
+
 export interface WindowBarricade {
   id: string;
   zone: ZoneId;
@@ -385,7 +452,10 @@ export interface WindowBarricade {
   inwardX: number;
   inwardZ: number;
   spawnX: number;
+  spawnY: number;
   spawnZ: number;
+  entranceType: WindowEntranceType;
+  approachWaypoints: Array<{ x: number; y: number; z: number }>;
   planks: number; // 0..4
   maxPlanks: number;
   plankMeshes: THREE.Mesh[];
@@ -518,6 +588,7 @@ export interface ProjectEchoTerminalDef {
   ledMat: THREE.MeshStandardMaterial;
   light: THREE.PointLight;
   updateScreen: (mode: 'corrupted' | 'active' | 'complete', cluesFound: number) => void;
+  setBlackboxScreen?: (header: string, statusLine: string, accentHex: number) => void;
 }
 
 export interface ProjectEchoClueDef {
@@ -559,6 +630,22 @@ export interface ProjectEchoRuntimeState {
   terminalPos: { x: number; z: number; yaw: number };
 }
 
+export type OrdnanceRewardCategory =
+  | 'standard'
+  | 'heavy_precision'
+  | 'experimental'
+  | 'special_rare';
+
+export type PointFeedbackCategory =
+  | 'hit'
+  | 'kill'
+  | 'headshot'
+  | 'melee'
+  | 'repair'
+  | 'powerup'
+  | 'bonus'
+  | 'spend';
+
 export interface OrdnanceLockerState {
   x: number;
   z: number;
@@ -568,12 +655,15 @@ export interface OrdnanceLockerState {
   timer: number;
   rolledWeaponId: WeaponId | null;
   rolledIsPrototype: boolean;
+  activeUserId: string | null;
   usesAtLocation: number;
+  totalRelocations: number;
   locationIndex: number;
   root: THREE.Group;
   lid: THREE.Object3D | null;
   previewGroup: THREE.Group;
   prototypeBeam: THREE.Mesh;
+  rarityRing?: THREE.Mesh;
   light: THREE.PointLight;
   collider: AABB;
 }
@@ -586,8 +676,10 @@ export interface OverclockStationState {
   state: 'idle' | 'upgrading' | 'ready';
   timer: number;
   storedWeapon: WeaponInstance | null;
+  transformedMeshShown?: boolean;
   root: THREE.Group;
   previewGroup: THREE.Group;
+  forgeRing?: THREE.Mesh;
   light: THREE.PointLight;
   collider: AABB;
 }
@@ -729,8 +821,10 @@ export interface BuildableWorkbenchDef {
   label: string;
   zone: ZoneId;
   x: number;
+  y?: number;
   z: number;
   facing: number;
+  isXr9Workbench?: boolean;
   root: THREE.Group;
   light: THREE.PointLight;
   collider: AABB;
@@ -847,6 +941,28 @@ export interface GameHandle {
       totalClues: number;
       cluesFoundIds: ProjectEchoClueId[];
     };
+    blackbox?: {
+      stage: number;
+      started: boolean;
+      completed: boolean;
+      rewardGranted: boolean;
+      loreUnlocked: boolean;
+      tapesCollected: string[];
+      tapesLoaded: boolean;
+      frequencySolution: [number, number, number];
+      dialInputs: [number, number, number];
+      frequencyCalibrated: boolean;
+      valvesActivated: string[];
+      valveTimerActive: boolean;
+      valveTimerRemaining: number;
+      valvesCompleted: boolean;
+      uploadActive: boolean;
+      uploadPaused: boolean;
+      uploadProgress: number;
+      uploadDuration: number;
+      uploadCompleted: boolean;
+      rewardSummary: string;
+    };
     activeProjectiles: number;
     activePowerUps: ActivePowerUpTimers;
     droppedPowerUpsCount: number;
@@ -875,6 +991,25 @@ export interface GameHandle {
       ambientPlaying: boolean;
       currentZone: ZoneId | null;
     };
+    harvesters?: {
+      completedCount: number;
+      totalCount: number;
+      allCompleted: boolean;
+      genesisStageReady: boolean;
+      activePlayerCount: number;
+      units: Array<{
+        id: 'harvester_research' | 'harvester_reactor' | 'harvester_testing';
+        code: string;
+        name: string;
+        zone: ZoneId;
+        status: 'inactive' | 'active' | 'completed';
+        currentKills: number;
+        lockedRequiredKills: number;
+        x: number;
+        z: number;
+        collectionRadius: number;
+      }>;
+    };
     player: { x: number; y: number; z: number; yaw: number };
   };
   sim(seconds: number): void;
@@ -901,8 +1036,22 @@ export interface GameHandle {
     bioStims: Array<{ id: StimId; name: string; cost: number; x: number; z: number; facing: number; zone: ZoneId; collider?: AABB }>;
     ordnanceLocker: { x: number; z: number; collider: AABB };
     overclockStation: { x: number; z: number; state: string; collider: AABB };
-    windows: Array<{ id: string; zone: ZoneId; x: number; z: number; spawnX: number; spawnZ: number }>;
+    windows: Array<{
+      id: string;
+      zone: ZoneId;
+      x: number;
+      z: number;
+      inwardX: number;
+      inwardZ: number;
+      spawnX: number;
+      spawnY: number;
+      spawnZ: number;
+      entranceType: WindowEntranceType;
+      planks: number;
+    }>;
   };
+  setWindowPlanks?(id: string, planks: number): boolean;
+  spawnAtWindow?(id: string): { id: number; x: number; y: number; z: number; entryPhase: string } | null;
   equipWeapon?(id: WeaponId, overclocked?: boolean): void;
   overclockCurrentWeapon?(): { overclocked: boolean; displayName: string; specialEffect: OverclockEffect };
   getWeaponStats?(): {
@@ -1014,6 +1163,68 @@ export interface GameHandle {
     allowInLocker?: boolean
   ): void;
   inspectWeapon?(): boolean;
+  xr9?: {
+    setComponentsReady(ready: boolean, playerId?: string): void;
+    equipVariant(variant: 'base' | 'borealis' | 'voltaic' | 'helios' | 'singularity'): WeaponId;
+    lockUpgrade(variant: 'borealis' | 'voltaic' | 'helios' | 'singularity', playerId?: string): boolean;
+    getWorkbenchState(playerId?: string): {
+      playerId: string;
+      componentsReady: boolean;
+      crafted: boolean;
+      upgradedVariant: string | null;
+      teamHasUpgradedXr9: boolean;
+      lastRechargeRound: number;
+      carryingXr9: boolean;
+      carriedWeaponId: WeaponId | null;
+      rechargeCost: number;
+      mag: number;
+      reserve: number;
+      prompt: string;
+      action: string;
+      canTrigger: boolean;
+    };
+    getUpgradeInfrastructure(): Array<{
+      id: string;
+      variant: string;
+      role: string;
+      label: string;
+      zone: ZoneId;
+      x: number;
+      y: number;
+      z: number;
+      active: boolean;
+    }>;
+    getActiveEffects(): { thermalZones: number; gravityPulses: number };
+    teleportToWorkbench(): { x: number; y: number; z: number };
+    validateSystem(): { passed: boolean; checks: Record<string, boolean>; notes: string[] };
+  };
+  xr9Quests?: {
+    getState(playerId?: string): unknown;
+    getSyncSnapshot(): unknown;
+    selectPath(variant: 'borealis' | 'voltaic' | 'helios' | 'singularity', playerId?: string): unknown;
+    interactNode(nodeId: string, playerId?: string): unknown;
+    completeStabilization(playerId?: string): unknown;
+    openPathModal(): void;
+    closePathModal(): void;
+    isPathModalOpen(): boolean;
+    teleportToObjective(): void;
+    validateSystem(): { passed: boolean; checks: Record<string, boolean>; notes: string[] };
+  };
+  genesis?: {
+    getState(): unknown;
+    getTerminalPrompt(): { canTrigger: boolean; promptHtml: string; statusLabel: string };
+    getEncounterConsolePrompt(): { visible: boolean; canTrigger: boolean; promptHtml: string; statusLabel: string };
+    interactTerminal(playerId?: string): unknown;
+    interactEncounterConsole(playerId?: string): unknown;
+    interactCellIntercom(cell: 'vance' | 'julian', playerId?: string): unknown;
+    grantPrerequisites(): unknown;
+    jumpStage(stage: 0 | 1 | 2 | 3 | 4 | 5 | 6): unknown;
+    skipDialogue(): unknown;
+    reset(): void;
+    teleportToTerminal(): { x: number; y: number; z: number };
+    teleportToEncounterConsole(): { x: number; y: number; z: number };
+    validateSystem(): { passed: boolean; checks: Record<string, boolean>; notes: string[] };
+  };
   grantDefibCharge?(count?: number): number;
   setDefibCharges?(count: number): number;
   resetDefibLimit?(): void;
@@ -1185,6 +1396,169 @@ export interface GameHandle {
     teleportToTransition(transitionId: string): boolean;
   };
   getOpticDiagnostics?(): OpticDiagnosticsSnapshot;
+  getOrdnanceLockerTelemetry?(): {
+    state: 'idle' | 'rolling' | 'ready';
+    locationIndex: number;
+    locationZone: ZoneId;
+    totalLocations: number;
+    usesAtLocation: number;
+    totalRelocations: number;
+    relocationChance: number;
+    fireSaleActive: boolean;
+    activeUserId: string | null;
+    rolledWeaponId: WeaponId | null;
+    round: number;
+    roundTier: 'early' | 'mid' | 'late';
+    poolCount: number;
+    probabilitySumPct: number;
+    categorySharesPct: Record<OrdnanceRewardCategory, number>;
+    pool: Array<{
+      id: WeaponId;
+      category: OrdnanceRewardCategory;
+      weight: number;
+      probability: number;
+      isPrototype: boolean;
+    }>;
+  };
+  simulateOrdnanceCoop?(
+    playerCount: number,
+    rollsPerPlayer?: number,
+    round?: number
+  ): {
+    playerCount: number;
+    rollsPerPlayer: number;
+    round: number;
+    totalRolls: number;
+    interruptAttemptsBlocked: number;
+    duplicateWeaponsGranted: number;
+    invalidWeaponsGranted: number;
+    relocationsTriggered: number;
+    maxUsesBeforeRelocation: number;
+    minUsesBeforeRelocation: number | null;
+    categoryCounts: Record<OrdnanceRewardCategory, number>;
+    perPlayerCounts: Record<string, number>;
+  };
+  getPointsFeedbackState?(): {
+    points: number;
+    displayedPoints: number;
+    poolSize: number;
+    maxConcurrent: number;
+    activeFloats: Array<{
+      amount: number;
+      category: PointFeedbackCategory;
+      x: number;
+      y: number;
+      age: number;
+      duration: number;
+    }>;
+  };
+  triggerPointsReward?(amount: number, category?: PointFeedbackCategory): void;
+  fireDualWieldHand?(hand: DualHand, zeroSpread?: boolean): {
+    fired: boolean;
+    hits: ShotHitRecord[];
+    totalDamage: number;
+    pelletCount: number;
+    blockedByWall: boolean;
+  };
+  getPowerUpEligibility?(): {
+    damagedWindowsCount: number;
+    missingPlanksTotal: number;
+    ordnanceRelocated: boolean;
+    eligible: Record<PowerUpType, boolean>;
+    dropStats: {
+      dropsThisRound: number;
+      maxDropsPerRound: number;
+      killsSinceLastDrop: number;
+      dropCooldown: number;
+      activeFloorDrops: number;
+    };
+  };
+  simulateSurvivalCoop?(playerCount: number): unknown;
+  simulateBlackboxCoop?(playerCount: number, seed?: number): unknown;
+  getBlackboxSnapshot?(): unknown;
+  blackboxActions?: {
+    start: (force?: boolean) => boolean;
+    collectTape: (id: 'bb_tape_archives' | 'bb_tape_annex' | 'bb_tape_ops') => boolean;
+    loadDeck: () => boolean;
+    cycleDial: (idx: number) => void;
+    submitFreq: () => boolean;
+    activateValve: (id: 'bb_valve_containment' | 'bb_valve_loading' | 'bb_valve_exterior') => boolean;
+    startUpload: () => boolean;
+    completeFinal: (force?: boolean) => void;
+    jumpStage: (stage: number) => void;
+    reset: () => void;
+  };
+  mobile?: {
+    isActive: () => boolean;
+    getEnvironment: () => Record<string, unknown>;
+    getSettings: () => MobileSettings;
+    setInputMode: (mode: MobileInputMode) => void;
+    setLayoutPreset: (preset: MobileHudPresetId) => void;
+    openHudEditor: () => void;
+    closeHudEditor: (save: boolean) => void;
+    getActiveTouchCount: () => number;
+    getJoystickVector: () => { x: number; y: number; sprinting: boolean };
+    simulateJoystick: (x: number, y: number) => void;
+    simulateCameraDelta: (dx: number, dy: number) => void;
+    clearInputs: () => void;
+  };
+  vance?: {
+    getState: () => unknown;
+    setLod: (tier: 'ultra' | 'medium' | 'low' | 'potato') => void;
+    setDialogue: (active: boolean, mood?: 'neutral' | 'serious' | 'pragmatic' | 'alert') => void;
+    triggerGesture: (mood?: 'neutral' | 'serious' | 'pragmatic' | 'alert') => void;
+    teleportToObservation: (offsetX?: number) => void;
+  };
+  julian?: {
+    getState: () => unknown;
+    setLod: (tier: 'ultra' | 'medium' | 'low' | 'potato') => void;
+    setDialogue: (
+      active: boolean,
+      mood?: 'analytical' | 'composed' | 'concerned' | 'urgent' | 'somber' | 'determined'
+    ) => void;
+    triggerGesture: (
+      mood?: 'analytical' | 'composed' | 'concerned' | 'urgent' | 'somber' | 'determined'
+    ) => void;
+    teleportToObservation: (offsetX?: number) => void;
+  };
+  subLevelZero?: {
+    teleportToArea: (
+      area: 'entrance' | 'corridor' | 'cellA_north' | 'cellB_north' | 'operations' | 'testing' | 'sanctum_view'
+    ) => void;
+    unlockEntrance: () => void;
+    verifyConnectivity: () => {
+      entranceWalkable: boolean;
+      corridorWalkable: boolean;
+      operationsWalkable: boolean;
+      testingWalkable: boolean;
+      testingObsPlatformWalkable: boolean;
+      sanctumSealed: boolean;
+      cellASealed: boolean;
+      cellBSealed: boolean;
+    };
+  };
+  harvesters?: {
+    getSnapshot: () => unknown;
+    getGenesisReadiness: () => {
+      completedCount: number;
+      totalCount: number;
+      allCompleted: boolean;
+      genesisStageReady: boolean;
+      xr9UpgradeQuestsActivated: false;
+      completedIds: Array<'harvester_research' | 'harvester_reactor' | 'harvester_testing'>;
+    };
+    activate: (id: 'harvester_research' | 'harvester_reactor' | 'harvester_testing', playerId?: string) => unknown;
+    setActivePlayers: (playerIds: string[]) => void;
+    handlePlayerDisconnect: (playerId: string) => unknown;
+    handlePlayerJoin: (playerId: string) => unknown;
+    teleportTo: (id: 'harvester_research' | 'harvester_reactor' | 'harvester_testing') => { x: number; z: number; yaw: number };
+    spawnRoundEnemyNear: (
+      id: 'harvester_research' | 'harvester_reactor' | 'harvester_testing',
+      type?: 'standard' | 'agile_subject' | 'armored_unit' | 'ember_hound',
+      distanceOffset?: number
+    ) => { id: number; type: string; spawnSource: string; x: number; z: number };
+    validateSystem: () => unknown;
+  };
 }
 
 declare global {

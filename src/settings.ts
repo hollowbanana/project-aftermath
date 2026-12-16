@@ -1,6 +1,7 @@
-import { GraphicsSettings, KeybindAction, KeybindConfig, PlayerSettings, SpecialGrenadeDef, SpecialGrenadeId } from './types';
+import { GraphicsSettings, KeybindAction, KeybindConfig, MobileSettings, PlayerSettings, SpecialGrenadeDef, SpecialGrenadeId } from './types';
 import { loadSettingsJsonAsync, loadSettingsJsonSync, saveSettingsJson } from './platform';
 import { cloneDefaultGraphicsSettings, sanitizeGraphicsSettings } from './graphics';
+import { cloneDefaultMobileSettings, sanitizeMobileSettings } from './mobileControls';
 
 export const DEFAULT_KEYBINDS: KeybindConfig = {
   moveForward: 'KeyW',
@@ -39,6 +40,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   muted: false,
   keybinds: { ...DEFAULT_KEYBINDS },
   graphics: cloneDefaultGraphicsSettings(),
+  mobile: cloneDefaultMobileSettings(),
 };
 
 export const KEYBIND_ACTION_LIST: Array<{ action: KeybindAction; label: string }> = [
@@ -115,6 +117,7 @@ export function cloneDefaultSettings(): PlayerSettings {
     ...DEFAULT_SETTINGS,
     keybinds: { ...DEFAULT_KEYBINDS },
     graphics: cloneDefaultGraphicsSettings(),
+    mobile: cloneDefaultMobileSettings(),
   };
 }
 
@@ -160,7 +163,10 @@ function mergeParsedSettings(raw: string | null): PlayerSettings {
     return base;
   }
   try {
-    const parsed = JSON.parse(raw) as Partial<PlayerSettings> & { graphics?: Partial<GraphicsSettings> };
+    const parsed = JSON.parse(raw) as Partial<PlayerSettings> & {
+      graphics?: Partial<GraphicsSettings>;
+      mobile?: Partial<MobileSettings>;
+    };
     if (typeof parsed.sensitivity === 'number' && Number.isFinite(parsed.sensitivity)) {
       base.sensitivity = Math.max(0.2, Math.min(3.0, parsed.sensitivity));
     }
@@ -196,6 +202,9 @@ function mergeParsedSettings(raw: string | null): PlayerSettings {
       base.graphics = sanitizeGraphicsSettings(parsed.graphics);
     } else {
       lastLoadedHadGraphics = false;
+    }
+    if (parsed.mobile && typeof parsed.mobile === 'object') {
+      base.mobile = sanitizeMobileSettings(parsed.mobile);
     }
   } catch {
     lastLoadedHadGraphics = false;

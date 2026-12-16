@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  GraphicsPresetId,
   MeleeWeaponDef,
   MeleeWeaponId,
   OverclockEffect,
@@ -12,6 +13,19 @@ import {
 } from './types';
 import { PROTOTYPE_REGISTRY, getPrototypeConfig, isPrototypeWeapon } from './prototypes';
 import { buildOverhauledDualPistolMesh, buildOverhauledWeaponMesh } from './weaponModels';
+import {
+  XR9_BOREALIS_MAG_SIZE,
+  XR9_BOREALIS_RESERVE_MAX,
+  XR9_DISPLAY_NAME,
+  XR9_HELIOS_MAG_SIZE,
+  XR9_HELIOS_RESERVE_MAX,
+  XR9_MAG_SIZE,
+  XR9_RESERVE_MAX,
+  XR9_SINGULARITY_MAG_SIZE,
+  XR9_SINGULARITY_RESERVE_MAX,
+  XR9_VOLTAIC_MAG_SIZE,
+  XR9_VOLTAIC_RESERVE_MAX,
+} from './xr9Resonance';
 
 /**
  * Centralized Weapon Balancing Configuration for PROJECT AFTERMATH.
@@ -61,7 +75,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
       headshotMult: 1.5,
       rpm: 300,
       magSize: 12,
-      reserveMax: 96,
+      reserveMax: 120,
       reloadTime: 1.45,
       effectiveRange: 24,
       maxFalloffRange: 45,
@@ -86,7 +100,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     headshotMult: 2.8,
     rpm: 440,
     magSize: 18,
-    reserveMax: 144,
+    reserveMax: 162,
     reloadTime: 1.45,
     pellets: 1,
     effectiveRange: 14,
@@ -109,7 +123,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
       headshotMult: 3.2,
       rpm: 740,
       magSize: 36,
-      reserveMax: 288,
+      reserveMax: 360,
       reloadTime: 1.25,
       effectiveRange: 19,
       maxFalloffRange: 36,
@@ -241,7 +255,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     headshotMult: 2.6,
     rpm: 820,
     magSize: 32,
-    reserveMax: 256,
+    reserveMax: 288,
     reloadTime: 1.55,
     pellets: 1,
     effectiveRange: 14,
@@ -264,7 +278,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
       headshotMult: 3.0,
       rpm: 960,
       magSize: 56,
-      reserveMax: 448,
+      reserveMax: 560,
       reloadTime: 1.25,
       effectiveRange: 18,
       maxFalloffRange: 36,
@@ -292,7 +306,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     headshotMult: 2.8,
     rpm: 650,
     magSize: 30,
-    reserveMax: 240,
+    reserveMax: 270,
     reloadTime: 1.85,
     pellets: 1,
     effectiveRange: 22,
@@ -315,7 +329,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
       headshotMult: 3.3,
       rpm: 760,
       magSize: 48,
-      reserveMax: 384,
+      reserveMax: 480,
       reloadTime: 1.45,
       effectiveRange: 28,
       maxFalloffRange: 50,
@@ -339,7 +353,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     headshotMult: 3.0,
     rpm: 540,
     magSize: 28,
-    reserveMax: 224,
+    reserveMax: 252,
     reloadTime: 2.05,
     pellets: 1,
     effectiveRange: 26,
@@ -362,7 +376,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
       headshotMult: 3.6,
       rpm: 640,
       magSize: 42,
-      reserveMax: 336,
+      reserveMax: 420,
       reloadTime: 1.60,
       effectiveRange: 34,
       maxFalloffRange: 55,
@@ -591,7 +605,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     headshotMult: 1.4,
     rpm: 115,
     magSize: 10,
-    reserveMax: 60,
+    reserveMax: 70,
     reloadTime: 2.35,
     pellets: 1,
     effectiveRange: 26,
@@ -614,7 +628,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
       headshotMult: 1.6,
       rpm: 150,
       magSize: 18,
-      reserveMax: 108,
+      reserveMax: 126,
       reloadTime: 1.80,
       effectiveRange: 34,
       maxFalloffRange: 58,
@@ -729,9 +743,407 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
       specialEffect: 'vortex_overdrive_pulse',
     },
   },
+
+  // =========================================================================
+  // PROJECT CHIMERA-0 PROTOTYPE: XR-9 RESONANCE EMITTER (BASE PROTOTYPE)
+  // Heavy Cold-War electromagnetic carbine firing kinetic-resonance bolts.
+  // Dedicated Resonance Cells ammo; base prototype only (Phase 6.7.2).
+  // =========================================================================
+  xr9_resonance: {
+    id: 'xr9_resonance',
+    name: XR9_DISPLAY_NAME,
+    overclockedName: XR9_DISPLAY_NAME,
+    category: 'resonance',
+    fireMode: 'semi',
+    automatic: false,
+    burstCount: 1,
+    burstDelay: 0,
+    damage: 340, // High-impact kinetic-resonance bolt; briefly staggers Standard Zombies + chains to 1 target at 55% dmg
+    headshotMult: 2.2,
+    rpm: 185, // Heavy, deliberate Cold-War experimental carbine cadence
+    magSize: XR9_MAG_SIZE,
+    reserveMax: XR9_RESERVE_MAX,
+    reloadTime: 2.25,
+    pellets: 1,
+    effectiveRange: 28,
+    maxFalloffRange: 54,
+    minDamageMult: 0.80,
+    spreadHip: 0.011,
+    spreadAds: 0.0018,
+    recoilKick: 0.044,
+    adsFov: 58,
+    moveSpeedMult: 0.94,
+    maxPenetration: 1,
+    penetrationFalloff: 1.0,
+    rarityWeight: 0, // Sub-Level Zero Workbench prototype only (not in Ordnance Locker)
+    tracerColor: 0x58d8e8,
+    overclockedTracerColor: 0x58d8e8,
+    overclock: {
+      name: XR9_DISPLAY_NAME,
+      description: 'BASE CHIMERA-0 ELECTROMAGNETIC PROTOTYPE',
+      damage: 340,
+      headshotMult: 2.2,
+      rpm: 185,
+      magSize: XR9_MAG_SIZE,
+      reserveMax: XR9_RESERVE_MAX,
+      reloadTime: 2.25,
+      effectiveRange: 28,
+      maxFalloffRange: 54,
+      minDamageMult: 0.80,
+      maxPenetration: 1,
+      penetrationFalloff: 1.0,
+      tracerColor: 0x58d8e8,
+      specialEffect: 'none',
+    },
+  },
+  // =========================================================================
+  // PHASE 6.7.3 — XR-9 FOUR-PATH UPGRADE VARIANTS
+  // =========================================================================
+  xr9_borealis: {
+    id: 'xr9_borealis',
+    name: 'XR-9 Borealis',
+    overclockedName: 'XR-9 Borealis',
+    category: 'resonance',
+    fireMode: 'semi',
+    automatic: false,
+    burstCount: 1,
+    burstDelay: 0,
+    damage: 245, // 5 concentrated cryogenic shards in a controlled cone; chills/freezes & triggers restrained shatter
+    headshotMult: 1.85,
+    rpm: 155,
+    magSize: XR9_BOREALIS_MAG_SIZE,
+    reserveMax: XR9_BOREALIS_RESERVE_MAX,
+    reloadTime: 2.35,
+    pellets: 5,
+    effectiveRange: 18,
+    maxFalloffRange: 34,
+    minDamageMult: 0.65,
+    spreadHip: 0.016,
+    spreadAds: 0.005,
+    recoilKick: 0.048,
+    adsFov: 58,
+    moveSpeedMult: 0.94,
+    maxPenetration: 1,
+    penetrationFalloff: 1.0,
+    rarityWeight: 0,
+    tracerColor: 0x6ce8ff,
+    overclockedTracerColor: 0x6ce8ff,
+    overclock: {
+      name: 'XR-9 Borealis',
+      description: 'CRYO-STATIC CONVERTER — CROWD CONTROL',
+      damage: 245,
+      headshotMult: 1.85,
+      rpm: 155,
+      magSize: XR9_BOREALIS_MAG_SIZE,
+      reserveMax: XR9_BOREALIS_RESERVE_MAX,
+      reloadTime: 2.35,
+      effectiveRange: 18,
+      maxFalloffRange: 34,
+      minDamageMult: 0.65,
+      maxPenetration: 1,
+      penetrationFalloff: 1.0,
+      tracerColor: 0x6ce8ff,
+      specialEffect: 'none',
+    },
+  },
+  xr9_voltaic: {
+    id: 'xr9_voltaic',
+    name: 'XR-9 Voltaic',
+    overclockedName: 'XR-9 Voltaic',
+    category: 'resonance',
+    fireMode: 'semi',
+    automatic: false,
+    burstCount: 1,
+    burstDelay: 0,
+    damage: 380, // High-voltage electrical resonance bolt; anti-armor + chains 5-6 eligible targets + brief stun
+    headshotMult: 2.1,
+    rpm: 170,
+    magSize: XR9_VOLTAIC_MAG_SIZE,
+    reserveMax: XR9_VOLTAIC_RESERVE_MAX,
+    reloadTime: 2.30,
+    pellets: 1,
+    effectiveRange: 30,
+    maxFalloffRange: 56,
+    minDamageMult: 0.82,
+    spreadHip: 0.010,
+    spreadAds: 0.0016,
+    recoilKick: 0.046,
+    adsFov: 58,
+    moveSpeedMult: 0.94,
+    maxPenetration: 1,
+    penetrationFalloff: 1.0,
+    rarityWeight: 0,
+    tracerColor: 0x4ca8ff,
+    overclockedTracerColor: 0x4ca8ff,
+    overclock: {
+      name: 'XR-9 Voltaic',
+      description: 'ARC-TESLA RESONATOR — ANTI-ARMOR & CHAIN',
+      damage: 380,
+      headshotMult: 2.1,
+      rpm: 170,
+      magSize: XR9_VOLTAIC_MAG_SIZE,
+      reserveMax: XR9_VOLTAIC_RESERVE_MAX,
+      reloadTime: 2.30,
+      effectiveRange: 30,
+      maxFalloffRange: 56,
+      minDamageMult: 0.82,
+      maxPenetration: 1,
+      penetrationFalloff: 1.0,
+      tracerColor: 0x4ca8ff,
+      specialEffect: 'none',
+    },
+  },
+  xr9_helios: {
+    id: 'xr9_helios',
+    name: 'XR-9 Helios',
+    overclockedName: 'XR-9 Helios',
+    category: 'resonance',
+    fireMode: 'semi',
+    automatic: false,
+    burstCount: 1,
+    burstDelay: 0,
+    damage: 310, // Thermal-plasma projectile; impact produces ~4s localized thermal zone
+    headshotMult: 1.65,
+    rpm: 135,
+    magSize: XR9_HELIOS_MAG_SIZE,
+    reserveMax: XR9_HELIOS_RESERVE_MAX,
+    reloadTime: 2.45,
+    pellets: 1,
+    effectiveRange: 26,
+    maxFalloffRange: 50,
+    minDamageMult: 0.80,
+    spreadHip: 0.013,
+    spreadAds: 0.0024,
+    recoilKick: 0.054,
+    adsFov: 58,
+    moveSpeedMult: 0.93,
+    maxPenetration: 1,
+    penetrationFalloff: 1.0,
+    rarityWeight: 0,
+    tracerColor: 0xff7b29,
+    overclockedTracerColor: 0xff7b29,
+    overclock: {
+      name: 'XR-9 Helios',
+      description: 'THERMAL-PLASMA EMITTER — AREA DENIAL',
+      damage: 310,
+      headshotMult: 1.65,
+      rpm: 135,
+      magSize: XR9_HELIOS_MAG_SIZE,
+      reserveMax: XR9_HELIOS_RESERVE_MAX,
+      reloadTime: 2.45,
+      effectiveRange: 26,
+      maxFalloffRange: 50,
+      minDamageMult: 0.80,
+      maxPenetration: 1,
+      penetrationFalloff: 1.0,
+      tracerColor: 0xff7b29,
+      specialEffect: 'none',
+    },
+  },
+  xr9_singularity: {
+    id: 'xr9_singularity',
+    name: 'XR-9 Singularity',
+    overclockedName: 'XR-9 Singularity',
+    category: 'resonance',
+    fireMode: 'semi',
+    automatic: false,
+    burstCount: 1,
+    burstDelay: 0,
+    damage: 220, // Gravity-shear pulse; pulls ~1.5s then releases 640-dmg high-penetration resonance shockwave
+    headshotMult: 1.4,
+    rpm: 95,
+    magSize: XR9_SINGULARITY_MAG_SIZE,
+    reserveMax: XR9_SINGULARITY_RESERVE_MAX,
+    reloadTime: 2.60,
+    pellets: 1,
+    effectiveRange: 28,
+    maxFalloffRange: 54,
+    minDamageMult: 0.85,
+    spreadHip: 0.012,
+    spreadAds: 0.0020,
+    recoilKick: 0.062,
+    adsFov: 58,
+    moveSpeedMult: 0.92,
+    maxPenetration: 1,
+    penetrationFalloff: 1.0,
+    rarityWeight: 0,
+    tracerColor: 0xa462ff,
+    overclockedTracerColor: 0xa462ff,
+    overclock: {
+      name: 'XR-9 Singularity',
+      description: 'GRAVITY-SHEAR PROJECTOR — HORDE COMPRESSION',
+      damage: 220,
+      headshotMult: 1.4,
+      rpm: 95,
+      magSize: XR9_SINGULARITY_MAG_SIZE,
+      reserveMax: XR9_SINGULARITY_RESERVE_MAX,
+      reloadTime: 2.60,
+      effectiveRange: 28,
+      maxFalloffRange: 54,
+      minDamageMult: 0.85,
+      maxPenetration: 1,
+      penetrationFalloff: 1.0,
+      tracerColor: 0xa462ff,
+      specialEffect: 'none',
+    },
+  },
 };
 
 export const ALL_WEAPON_IDS: WeaponId[] = Object.keys(WEAPON_DEFS) as WeaponId[];
+
+export interface WeaponHandlingProfile {
+  adsSpeed: number;
+  drawDuration: number;
+  recoilRecoverZ: number;
+  recoilRecoverPitch: number;
+  recoilRecoverRoll: number;
+  cameraKickPitch: number;
+  cameraKickRoll: number;
+  swayScale: number;
+}
+
+/**
+ * Category-tuned weapon handling & feel profiles (Phase 6.3).
+ * Keeps controls crisp and responsive while giving each weapon class distinct weight,
+ * ADS transition cadence, recoil recovery, and subtle self-recovering camera kick.
+ */
+export function getWeaponHandlingProfile(id: WeaponId): WeaponHandlingProfile {
+  const def = WEAPON_DEFS[id];
+  switch (def.category) {
+    case 'pistol':
+      return {
+        adsSpeed: 18.0,
+        drawDuration: 0.16,
+        recoilRecoverZ: 18.5,
+        recoilRecoverPitch: 16.5,
+        recoilRecoverRoll: 17.0,
+        cameraKickPitch: 0.0085,
+        cameraKickRoll: 0.0035,
+        swayScale: 0.85,
+      };
+    case 'smg':
+      return {
+        adsSpeed: 16.5,
+        drawDuration: 0.18,
+        recoilRecoverZ: 19.0,
+        recoilRecoverPitch: 16.0,
+        recoilRecoverRoll: 16.5,
+        cameraKickPitch: 0.0065,
+        cameraKickRoll: 0.0045,
+        swayScale: 0.90,
+      };
+    case 'shotgun':
+      return {
+        adsSpeed: 13.0,
+        drawDuration: 0.23,
+        recoilRecoverZ: 12.0,
+        recoilRecoverPitch: 10.5,
+        recoilRecoverRoll: 12.0,
+        cameraKickPitch: id === 'breacher_shotgun' ? 0.026 : 0.019,
+        cameraKickRoll: 0.0085,
+        swayScale: 1.05,
+      };
+    case 'ar':
+      return {
+        adsSpeed: 14.0,
+        drawDuration: 0.21,
+        recoilRecoverZ: 16.0,
+        recoilRecoverPitch: 14.0,
+        recoilRecoverRoll: 15.0,
+        cameraKickPitch: id === 'phantom_carbine' ? 0.0125 : 0.0095,
+        cameraKickRoll: 0.0045,
+        swayScale: 1.0,
+      };
+    case 'sniper':
+      return {
+        adsSpeed: id === 'valkyrie_sniper' ? 10.5 : 12.0,
+        drawDuration: id === 'valkyrie_sniper' ? 0.27 : 0.24,
+        recoilRecoverZ: 10.5,
+        recoilRecoverPitch: 9.5,
+        recoilRecoverRoll: 11.0,
+        cameraKickPitch: id === 'valkyrie_sniper' ? 0.032 : 0.018,
+        cameraKickRoll: 0.007,
+        swayScale: 1.08,
+      };
+    case 'lmg':
+      return {
+        adsSpeed: 10.0,
+        drawDuration: 0.28,
+        recoilRecoverZ: 13.5,
+        recoilRecoverPitch: 12.0,
+        recoilRecoverRoll: 13.0,
+        cameraKickPitch: 0.013,
+        cameraKickRoll: 0.0065,
+        swayScale: 1.15,
+      };
+    case 'vortex_pulse':
+      return {
+        adsSpeed: 16.5,
+        drawDuration: 0.17,
+        recoilRecoverZ: 16.0,
+        recoilRecoverPitch: 14.5,
+        recoilRecoverRoll: 15.0,
+        cameraKickPitch: 0.015,
+        cameraKickRoll: 0.005,
+        swayScale: 0.90,
+      };
+    case 'plasma':
+    case 'cryo':
+    case 'singularity':
+      return {
+        adsSpeed: 13.5,
+        drawDuration: 0.23,
+        recoilRecoverZ: 14.5,
+        recoilRecoverPitch: 13.0,
+        recoilRecoverRoll: 14.0,
+        cameraKickPitch: def.category === 'singularity' ? 0.024 : 0.012,
+        cameraKickRoll: 0.005,
+        swayScale: 1.02,
+      };
+    case 'resonance':
+      // Heavy, deliberate Cold-War experimental carbine handling
+      return {
+        adsSpeed: 12.8,
+        drawDuration: 0.25,
+        recoilRecoverZ: 14.0,
+        recoilRecoverPitch: 12.5,
+        recoilRecoverRoll: 13.5,
+        cameraKickPitch: 0.014,
+        cameraKickRoll: 0.005,
+        swayScale: 1.04,
+      };
+  }
+}
+
+export type WeaponRarityTier = 'standard' | 'heavy' | 'prototype';
+
+export function getWeaponRarityTier(id: WeaponId): {
+  tier: WeaponRarityTier;
+  label: string;
+  glowHex: number;
+} {
+  if (isPrototypeWeapon(id)) {
+    const cfg = PROTOTYPE_REGISTRY[id];
+    return {
+      tier: 'prototype',
+      label: 'EXPERIMENTAL PROTOTYPE',
+      glowHex: cfg ? cfg.accentColor : 0xffd84d,
+    };
+  }
+  const cat = WEAPON_DEFS[id].category;
+  if (cat === 'sniper' || cat === 'lmg' || id === 'sweeper_shotgun' || id === 'phantom_carbine') {
+    return {
+      tier: 'heavy',
+      label: cat === 'sniper' ? 'PRECISION RIFLE' : cat === 'lmg' ? 'HEAVY ORDNANCE' : 'TACTICAL HEAVY',
+      glowHex: 0x38c8ff,
+    };
+  }
+  return {
+    tier: 'standard',
+    label: cat === 'shotgun' ? 'CLOSE-QUARTERS' : cat === 'smg' ? 'SUBMACHINE GUN' : cat === 'ar' ? 'ASSAULT RIFLE' : 'SIDEARM',
+    glowHex: 0xffaa33,
+  };
+}
 
 /**
  * Computes distance-based damage multiplier along a weapon's range falloff curve.
@@ -832,32 +1244,245 @@ export function getEffectiveStats(
   };
 }
 
-export function getOrdnancePoolWeights(
-  excludeIds: WeaponId[]
-): Array<{ id: WeaponId; weight: number; isPrototype: boolean }> {
-  const result: Array<{ id: WeaponId; weight: number; isPrototype: boolean }> = [];
-  for (const id of ALL_WEAPON_IDS) {
-    if (excludeIds.includes(id)) continue;
-    const proto = getPrototypeConfig(id);
-    if (proto) {
-      if (!proto.inOrdnanceLocker || proto.ordnanceLockerWeight <= 0) continue;
-      result.push({ id, weight: proto.ordnanceLockerWeight, isPrototype: true });
-    } else {
-      const w = WEAPON_DEFS[id].rarityWeight;
-      if (w <= 0) continue;
-      result.push({ id, weight: w, isPrototype: false });
-    }
+export type OrdnanceRewardCategory =
+  | 'standard'
+  | 'heavy_precision'
+  | 'experimental'
+  | 'special_rare';
+
+export interface OrdnancePoolEntry {
+  id: WeaponId;
+  weight: number; // Normalized percentage points summing strictly to 100.0
+  probability: number; // Normalized [0..1] probability summing strictly to 1.0
+  category: OrdnanceRewardCategory;
+  isPrototype: boolean;
+}
+
+/**
+ * Phase 6.3.1 — Usage-based Ordnance Locker relocation probability curve.
+ * - Uses 1–3 at a location: 0% (reliable early window to acquire weapons)
+ * - Use 4: 15%
+ * - Use 5: 30%
+ * - Use 6: 50%
+ * - Use 7: 75%
+ * - Use 8+: 100% (guaranteed relocation; expected ~5.82 uses per location)
+ * Suppressed (0%) while Fire Sale is active.
+ */
+export const ORDNANCE_RELOCATION_CURVE: readonly number[] = [
+  0.0, // Use 1
+  0.0, // Use 2
+  0.0, // Use 3
+  0.15, // Use 4
+  0.3, // Use 5
+  0.5, // Use 6
+  0.75, // Use 7
+  1.0, // Use 8+
+];
+
+export function getOrdnanceRelocationChance(usesAtLocation: number, fireSaleActive = false): number {
+  if (fireSaleActive) return 0;
+  if (usesAtLocation <= 0) return 0;
+  const idx = Math.min(usesAtLocation - 1, ORDNANCE_RELOCATION_CURVE.length - 1);
+  return ORDNANCE_RELOCATION_CURVE[idx];
+}
+
+/**
+ * Classifies every weapon into its Ordnance Locker reward category.
+ */
+export function getOrdnanceRewardCategory(id: WeaponId): OrdnanceRewardCategory {
+  if (id === 'vortex_pulse_pistol') return 'special_rare';
+  if (isPrototypeWeapon(id)) return 'experimental';
+  const cat = WEAPON_DEFS[id].category;
+  if (cat === 'sniper' || cat === 'lmg' || id === 'sweeper_shotgun' || id === 'phantom_carbine') {
+    return 'heavy_precision';
   }
-  if (result.length > 0) return result;
-  // Fallback if player somehow carries every eligible standard+locker weapon:
-  // still strictly exclude quest-exclusive prototypes and any currently owned prototypes whenever possible.
-  for (const id of ALL_WEAPON_IDS) {
-    const proto = getPrototypeConfig(id);
-    if (proto) {
-      if (!proto.inOrdnanceLocker || proto.ordnanceLockerWeight <= 0 || excludeIds.includes(id)) continue;
-      result.push({ id, weight: proto.ordnanceLockerWeight, isPrototype: true });
-    } else if (WEAPON_DEFS[id].rarityWeight > 0) {
-      result.push({ id, weight: WEAPON_DEFS[id].rarityWeight, isPrototype: false });
+  return 'standard';
+}
+
+/**
+ * Category target shares (summing strictly to 100.0) across survival progression tiers.
+ * Modestly increases Heavy/Precision, Experimental Prototype, and Special/Rare availability
+ * in later rounds without making powerful weapons guaranteed or excessively common.
+ */
+export const ORDNANCE_CATEGORY_PROFILES: Record<
+  'early' | 'mid' | 'late',
+  Record<OrdnanceRewardCategory, number>
+> = {
+  // Rounds 1–5 (92% conventional, 8% prototype/special)
+  early: {
+    standard: 50.0,
+    heavy_precision: 42.0,
+    experimental: 5.5,
+    special_rare: 2.5,
+  },
+  // Rounds 6–12 (89% conventional, 11% prototype/special)
+  mid: {
+    standard: 44.0,
+    heavy_precision: 45.0,
+    experimental: 7.5,
+    special_rare: 3.5,
+  },
+  // Rounds 13+ (85% conventional, 15% prototype/special)
+  late: {
+    standard: 38.0,
+    heavy_precision: 47.0,
+    experimental: 10.5,
+    special_rare: 4.5,
+  },
+};
+
+export function getOrdnanceRoundTier(round: number): 'early' | 'mid' | 'late' {
+  const r = Math.max(1, Math.floor(round || 1));
+  if (r <= 5) return 'early';
+  if (r <= 12) return 'mid';
+  return 'late';
+}
+
+// Intra-category relative weights (normalized per category; quest-exclusive weapons have 0)
+const INTRA_CATEGORY_WEIGHTS: Record<WeaponId, number> = {
+  // Standard Firearms (sum = 100)
+  m9_pistol: 4,
+  burst_pistol: 16,
+  breacher_shotgun: 24,
+  tactical_smg: 28,
+  vanguard_ar15: 28,
+  // Heavy & Precision (sum = 100)
+  sweeper_shotgun: 22,
+  phantom_carbine: 22,
+  sentinel_marksman: 20,
+  valkyrie_sniper: 18,
+  vulcan_lmg: 18,
+  // Experimental Prototypes (scaled dynamically by PROTOTYPE_REGISTRY.ordnanceLockerWeight)
+  plasma_carbine: 3.5,
+  cryo_vortex: 3.0,
+  singularity_rift: 0, // Quest-exclusive
+  xr9_resonance: 0, // Sub-Level Zero Workbench prototype only
+  xr9_borealis: 0, // XR-9 Upgrade path only
+  xr9_voltaic: 0, // XR-9 Upgrade path only
+  xr9_helios: 0, // XR-9 Upgrade path only
+  xr9_singularity: 0, // XR-9 Upgrade path only
+  // Special / Rare Signature Weapon (scaled dynamically by PROTOTYPE_REGISTRY.ordnanceLockerWeight)
+  vortex_pulse_pistol: 2.8,
+};
+
+export function getOrdnancePoolWeights(
+  excludeIds: WeaponId[],
+  round = 1
+): OrdnancePoolEntry[] {
+  const tier = getOrdnanceRoundTier(round);
+  const baseProfile = ORDNANCE_CATEGORY_PROFILES[tier];
+  const excludedSet = new Set<WeaponId>(excludeIds);
+
+  const collectCandidates = (respectExclusions: boolean): Array<{
+    id: WeaponId;
+    category: OrdnanceRewardCategory;
+    intraWeight: number;
+    isPrototype: boolean;
+    protoScale: number;
+  }> => {
+    const list: Array<{
+      id: WeaponId;
+      category: OrdnanceRewardCategory;
+      intraWeight: number;
+      isPrototype: boolean;
+      protoScale: number;
+    }> = [];
+    for (const id of ALL_WEAPON_IDS) {
+      if (respectExclusions && excludedSet.has(id)) continue;
+      const proto = getPrototypeConfig(id);
+      if (proto) {
+        if (!proto.inOrdnanceLocker || proto.ordnanceLockerWeight <= 0) continue;
+        // Never duplicate an already-owned prototype even during fallback
+        if (!respectExclusions && excludedSet.has(id)) continue;
+        const defaultProtoW = INTRA_CATEGORY_WEIGHTS[id] || 3.0;
+        const protoScale = proto.ordnanceLockerWeight / defaultProtoW;
+        list.push({
+          id,
+          category: getOrdnanceRewardCategory(id),
+          intraWeight: proto.ordnanceLockerWeight,
+          isPrototype: true,
+          protoScale,
+        });
+      } else {
+        const w = INTRA_CATEGORY_WEIGHTS[id] ?? WEAPON_DEFS[id].rarityWeight;
+        if (w <= 0) continue;
+        list.push({
+          id,
+          category: getOrdnanceRewardCategory(id),
+          intraWeight: w,
+          isPrototype: false,
+          protoScale: 1,
+        });
+      }
+    }
+    return list;
+  };
+
+  let raw = collectCandidates(true);
+  if (raw.length === 0) {
+    raw = collectCandidates(false);
+  }
+  if (raw.length === 0) return [];
+
+  // Group eligible weapons by category and compute effective category share
+  const byCategory: Record<OrdnanceRewardCategory, typeof raw> = {
+    standard: [],
+    heavy_precision: [],
+    experimental: [],
+    special_rare: [],
+  };
+  for (const item of raw) {
+    byCategory[item.category].push(item);
+  }
+
+  const effectiveCategoryShares: Record<OrdnanceRewardCategory, number> = {
+    standard: 0,
+    heavy_precision: 0,
+    experimental: 0,
+    special_rare: 0,
+  };
+  let totalCategoryShare = 0;
+
+  const categories: OrdnanceRewardCategory[] = ['standard', 'heavy_precision', 'experimental', 'special_rare'];
+  for (const cat of categories) {
+    const items = byCategory[cat];
+    if (items.length === 0) continue;
+    // Respect devmode prototype weight overrides proportionally if modified from default
+    let avgScale = 1;
+    if (cat === 'experimental' || cat === 'special_rare') {
+      avgScale = items.reduce((acc, it) => acc + it.protoScale, 0) / items.length;
+    }
+    const share = Math.max(0, baseProfile[cat] * avgScale);
+    effectiveCategoryShares[cat] = share;
+    totalCategoryShare += share;
+  }
+
+  if (totalCategoryShare <= 0) {
+    const uniformProb = 1 / raw.length;
+    return raw.map((it) => ({
+      id: it.id,
+      weight: Number((uniformProb * 100).toFixed(4)),
+      probability: uniformProb,
+      category: it.category,
+      isPrototype: it.isPrototype,
+    }));
+  }
+
+  const result: OrdnancePoolEntry[] = [];
+  for (const cat of categories) {
+    const items = byCategory[cat];
+    if (items.length === 0) continue;
+    const catProb = effectiveCategoryShares[cat] / totalCategoryShare;
+    const intraTotal = items.reduce((acc, it) => acc + it.intraWeight, 0);
+    for (const it of items) {
+      const prob = intraTotal > 0 ? catProb * (it.intraWeight / intraTotal) : catProb / items.length;
+      result.push({
+        id: it.id,
+        weight: Number((prob * 100).toFixed(4)),
+        probability: prob,
+        category: cat,
+        isPrototype: it.isPrototype,
+      });
     }
   }
   return result;
@@ -867,21 +1492,21 @@ export function getOrdnanceDisplayPoolIds(): WeaponId[] {
   return ALL_WEAPON_IDS.filter((id) => {
     const proto = getPrototypeConfig(id);
     if (proto) return proto.inOrdnanceLocker && proto.ordnanceLockerWeight > 0;
-    return WEAPON_DEFS[id].rarityWeight > 0;
+    return (INTRA_CATEGORY_WEIGHTS[id] ?? WEAPON_DEFS[id].rarityWeight) > 0;
   });
 }
 
-export function rollOrdnanceWeapon(excludeIds: WeaponId[]): WeaponId {
-  const candidates = getOrdnancePoolWeights(excludeIds);
+export function rollOrdnanceWeapon(excludeIds: WeaponId[], round = 1): WeaponId {
+  const candidates = getOrdnancePoolWeights(excludeIds, round);
   if (candidates.length === 0) return 'vanguard_ar15';
   let total = 0;
-  for (const c of candidates) total += c.weight;
+  for (const c of candidates) total += c.probability;
   let r = Math.random() * total;
   for (const c of candidates) {
-    r -= c.weight;
+    r -= c.probability;
     if (r <= 0) return c.id;
   }
-  return candidates[0].id;
+  return candidates[candidates.length - 1].id;
 }
 
 /**
@@ -1106,6 +1731,86 @@ export const WEAPON_OPTIC_CONFIGS: Record<WeaponId, WeaponOpticConfig> = {
     reticleColor: 0x4dff88,
     overclockReticleColor: 0x00ffaa,
     lensTint: 0x55ffaa,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  xr9_resonance: {
+    opticType: 'reflex',
+    opticLabel: 'Chimera-0 Collimator Sight',
+    magnified: false,
+    opticCenterY: 0.088,
+    opticCenterZ: -0.035,
+    rearOpticZ: -0.002,
+    adsOffset: { x: 0, y: -0.088, z: -0.25 },
+    adsFovOverride: 60,
+    reticleStyle: 'xr9_resonance',
+    reticleColor: 0x62e2f2,
+    overclockReticleColor: 0x62e2f2,
+    lensTint: 0x82d4e4,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  xr9_borealis: {
+    opticType: 'reflex',
+    opticLabel: 'Borealis Cryo-Collimator',
+    magnified: false,
+    opticCenterY: 0.088,
+    opticCenterZ: -0.035,
+    rearOpticZ: -0.002,
+    adsOffset: { x: 0, y: -0.088, z: -0.25 },
+    adsFovOverride: 60,
+    reticleStyle: 'xr9_borealis',
+    reticleColor: 0x6ce8ff,
+    overclockReticleColor: 0x6ce8ff,
+    lensTint: 0xaaf4ff,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  xr9_voltaic: {
+    opticType: 'reflex',
+    opticLabel: 'Voltaic Arc-Collimator',
+    magnified: false,
+    opticCenterY: 0.088,
+    opticCenterZ: -0.035,
+    rearOpticZ: -0.002,
+    adsOffset: { x: 0, y: -0.088, z: -0.25 },
+    adsFovOverride: 60,
+    reticleStyle: 'xr9_voltaic',
+    reticleColor: 0x4ca8ff,
+    overclockReticleColor: 0x4ca8ff,
+    lensTint: 0x8cc8ff,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  xr9_helios: {
+    opticType: 'reflex',
+    opticLabel: 'Helios Thermal-Collimator',
+    magnified: false,
+    opticCenterY: 0.088,
+    opticCenterZ: -0.035,
+    rearOpticZ: -0.002,
+    adsOffset: { x: 0, y: -0.088, z: -0.25 },
+    adsFovOverride: 60,
+    reticleStyle: 'xr9_helios',
+    reticleColor: 0xff7b29,
+    overclockReticleColor: 0xff7b29,
+    lensTint: 0xffb880,
+    lensOpacity: 0.06,
+    hideHipCrosshairInAds: true,
+  },
+  xr9_singularity: {
+    opticType: 'reflex',
+    opticLabel: 'Singularity Shear-Collimator',
+    magnified: false,
+    opticCenterY: 0.088,
+    opticCenterZ: -0.035,
+    rearOpticZ: -0.002,
+    adsOffset: { x: 0, y: -0.088, z: -0.25 },
+    adsFovOverride: 60,
+    reticleStyle: 'xr9_singularity',
+    reticleColor: 0xa462ff,
+    overclockReticleColor: 0xa462ff,
+    lensTint: 0xc298ff,
     lensOpacity: 0.06,
     hideHipCrosshairInAds: true,
   },
@@ -1338,6 +2043,87 @@ function getReticleTexture(style: WeaponReticleStyle, colorHex: number): THREE.C
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(c, c, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (
+    style === 'xr9_resonance' ||
+    style === 'xr9_borealis' ||
+    style === 'xr9_voltaic' ||
+    style === 'xr9_helios' ||
+    style === 'xr9_singularity'
+  ) {
+    // Cold-War Chimera-0 laboratory collimator reticles with distinct variant geometry
+    ctx.shadowColor = css;
+    ctx.shadowBlur = 7;
+    ctx.strokeStyle = css;
+    ctx.lineWidth = 2.2;
+    ctx.globalAlpha = 0.80;
+    if (style === 'xr9_borealis') {
+      // Hexagonal cryo-cone brackets + frost ticks
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
+        const x1 = c + Math.cos(a) * 26;
+        const y1 = c + Math.sin(a) * 26;
+        const x2 = c + Math.cos(a) * 44;
+        const y2 = c + Math.sin(a) * 44;
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+      }
+      ctx.stroke();
+    } else if (style === 'xr9_voltaic') {
+      // Twin high-voltage arc chevron prongs
+      ctx.beginPath();
+      ctx.moveTo(c - 48, c - 14); ctx.lineTo(c - 22, c); ctx.lineTo(c - 48, c + 14);
+      ctx.moveTo(c + 48, c - 14); ctx.lineTo(c + 22, c); ctx.lineTo(c + 48, c + 14);
+      ctx.moveTo(c, c - 36); ctx.lineTo(c, c - 18);
+      ctx.moveTo(c, c + 18); ctx.lineTo(c, c + 36);
+      ctx.stroke();
+    } else if (style === 'xr9_helios') {
+      // Thermal zone concentric segmented rings
+      ctx.beginPath();
+      ctx.arc(c, c, 36, -Math.PI * 0.22, Math.PI * 0.22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(c, c, 36, Math.PI * 0.78, Math.PI * 1.22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(c, c, 22, Math.PI * 0.28, Math.PI * 0.72);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(c, c, 22, -Math.PI * 0.72, -Math.PI * 0.28);
+      ctx.stroke();
+    } else if (style === 'xr9_singularity') {
+      // Gravity-shear inward convergence ticks + outer horizon arc
+      ctx.beginPath();
+      ctx.arc(c, c, 38, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        ctx.moveTo(c + Math.cos(a) * 48, c + Math.sin(a) * 48);
+        ctx.lineTo(c + Math.cos(a) * 18, c + Math.sin(a) * 18);
+      }
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(c - 48, c); ctx.lineTo(c - 18, c);
+      ctx.moveTo(c + 18, c); ctx.lineTo(c + 48, c);
+      ctx.moveTo(c, c + 18); ctx.lineTo(c, c + 42);
+      ctx.arc(c, c, 34, -Math.PI * 0.28, Math.PI * 0.28);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(c, c, 34, Math.PI * 0.72, Math.PI * 1.28);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1.0;
+    ctx.fillStyle = css;
+    ctx.beginPath();
+    ctx.arc(c, c, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(c, c, 1.9, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1632,7 +2418,12 @@ function buildRingOptic(
  * Builds an upgraded 1980s-1990s Cold-War 3D weapon mesh for both the first-person viewmodel
  * (`includeHands = true`) and Ordnance Locker / Fabrication Pedestal floating weapon previews (`includeHands = false`).
  */
-export function buildWeaponMesh(id: WeaponId, overclocked: boolean, includeHands = false): THREE.Group {
+export function buildWeaponMesh(
+  id: WeaponId,
+  overclocked: boolean,
+  includeHands = false,
+  graphicsPreset: GraphicsPresetId = 'medium'
+): THREE.Group {
   const def = WEAPON_DEFS[id];
   const optic = WEAPON_OPTIC_CONFIGS[id];
   const protoCfg = isPrototypeWeapon(id) ? PROTOTYPE_REGISTRY[id] : null;
@@ -1654,7 +2445,8 @@ export function buildWeaponMesh(id: WeaponId, overclocked: boolean, includeHands
       buildHoloSight,
       buildRingOptic,
     },
-    includeHands
+    includeHands,
+    graphicsPreset
   );
 }
 

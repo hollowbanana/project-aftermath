@@ -77,11 +77,33 @@ export interface RoundPlanSummary {
   crawlerDamage: number;
 }
 
+/**
+ * Preserved Phase 6.1 baseline balance configuration for before-and-after comparison.
+ */
+export const BASELINE_PHASE_6_1_CONFIG: Readonly<EnemyBalanceConfig> = Object.freeze({
+  roundDifficultyScale: 1.0,
+  spawnFrequencyMult: 1.0,
+  maxSimultaneousEnemies: 20,
+  specialEnemyFrequencyMult: 1.0,
+  maxSimultaneousSprintersCap: 5,
+  houndWaveScale: 1.0,
+  maxSimultaneousHoundsCap: 4,
+  crawlerTransformChanceMult: 1.0,
+  enemies: Object.freeze({
+    standard: Object.freeze({ healthMult: 1.0, damageMult: 1.0, speedMult: 1.0 }),
+    sprinter: Object.freeze({ healthMult: 1.0, damageMult: 1.0, speedMult: 1.0 }),
+    armored_unit: Object.freeze({ healthMult: 1.0, damageMult: 1.0, speedMult: 1.0, armorMult: 1.0 }),
+    agile_subject: Object.freeze({ healthMult: 1.0, damageMult: 1.0, speedMult: 1.0 }),
+    ember_hound: Object.freeze({ healthMult: 1.0, damageMult: 1.0, speedMult: 1.0 }),
+    crawler: Object.freeze({ healthMult: 1.0, damageMult: 1.0, speedMult: 1.0 }),
+  }),
+});
+
 export function createDefaultBalanceConfig(): EnemyBalanceConfig {
   return {
     roundDifficultyScale: 1.0,
     spawnFrequencyMult: 1.0,
-    maxSimultaneousEnemies: 20,
+    maxSimultaneousEnemies: 24,
     specialEnemyFrequencyMult: 1.0,
     maxSimultaneousSprintersCap: 5,
     houndWaveScale: 1.0,
@@ -359,11 +381,12 @@ export function computeNormalRoundTotalEnemies(round: number, cfg: EnemyBalanceC
 
 /**
  * Performance-safe simultaneous enemy cap on normal rounds.
+ * Scales smoothly from 8 on R1 to 13 on R5, 19 on R10, and 24 on R14+.
  */
 export function computeMaxSimultaneousNormal(round: number, cfg: EnemyBalanceConfig): number {
   const r = Math.max(1, Math.floor(round));
-  const natural = Math.min(20, 7 + Math.floor(r * 1.3));
-  return Math.max(4, Math.min(cfg.maxSimultaneousEnemies, Math.round(natural * (cfg.maxSimultaneousEnemies / 20))));
+  const natural = Math.min(24, 7 + Math.floor(r * 1.25));
+  return Math.max(4, Math.min(cfg.maxSimultaneousEnemies, Math.round(natural * (cfg.maxSimultaneousEnemies / 24))));
 }
 
 /**

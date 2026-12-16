@@ -262,6 +262,34 @@ export interface DevBridge {
   completeProjectEchoClue(clueId: ProjectEchoClueId): void;
   resetProjectEcho(): void;
   completeProjectEcho(): void;
+  // PROJECT ECHO: BLACKBOX (Medium Easter Egg — Dev Testing)
+  getBlackboxState(): import('./blackboxQuest').BlackboxDevSnapshot;
+  startBlackboxDev(): void;
+  jumpBlackboxStageDev(stage: number): void;
+  completeBlackboxDev(): void;
+  resetBlackboxDev(): void;
+  testBlackboxUploadDefenseDev(): void;
+  runBlackboxCoopSimDev(playerCount: number): import('./blackboxQuest').BlackboxValidationReport;
+  // XR-9 FOUR-PATH UPGRADE QUESTS (Phase 6.7.5 — Dev Testing)
+  getXr9UpgradeQuestState(): import('./xr9UpgradeQuests').Xr9PlayerQuestSnapshot;
+  getXr9UpgradeQuestSync(): import('./xr9UpgradeQuests').Xr9QuestSyncSnapshot;
+  selectXr9UpgradePathDev(variant: import('./xr9Resonance').Xr9UpgradeVariant): void;
+  advanceXr9UpgradeQuestDev(): void;
+  completeXr9UpgradeQuestDev(): void;
+  resetXr9UpgradeQuestDev(): void;
+  completeAssignedHarvesterDev(): void;
+  teleportToXr9QuestObjectiveDev(): void;
+  teleportToXr9WorkbenchDev(): void;
+  runXr9UpgradeQuestValidationDev(): import('./xr9UpgradeQuests').Xr9UpgradeQuestValidationReport;
+  // PROTOCOL: GENESIS (Main Easter Egg Progression — Phase 6.7.6 Dev Testing)
+  getProtocolGenesisState(): import('./protocolGenesis').GenesisRuntimeSnapshot;
+  grantGenesisPrerequisitesDev(): void;
+  jumpProtocolGenesisStageDev(stage: import('./protocolGenesis').GenesisStage): void;
+  skipGenesisDialogueDev(): void;
+  resetProtocolGenesisDev(): void;
+  teleportToGenesisTerminalDev(): void;
+  teleportToGenesisEncounterConsoleDev(): void;
+  runProtocolGenesisValidationDev(): import('./protocolGenesis').GenesisValidationReport;
 
   // Developer Movement Modes (Flight & Noclip — Dev Mode Only)
   getDevMovementState(): { flightMode: boolean; noclipMode: boolean; flightSpeed: number; noclipSpeed: number };
@@ -836,19 +864,31 @@ export class DevModeController {
 
       const overclockOnly = this.weaponFilter === 'overclocked';
       for (const id of ids) {
+        const isXr9Any =
+          id === 'xr9_resonance' ||
+          id === 'xr9_borealis' ||
+          id === 'xr9_voltaic' ||
+          id === 'xr9_helios' ||
+          id === 'xr9_singularity';
+        if (overclockOnly && isXr9Any) continue;
         const def = WEAPON_DEFS[id];
         const proto = isPrototypeWeapon(id);
+        const isXr9Upgrade = isXr9Any && id !== 'xr9_resonance';
         const card = document.createElement('div');
         card.className = 'dev-weapon-card' + (proto ? ' proto' : '') + (this.selectedWeaponId === id ? ' selected' : '');
         card.innerHTML = `
           <div class="dw-head">
             <span class="dw-name">${overclockOnly ? def.overclock.name : def.name}</span>
-            <span class="dw-cat">${proto ? 'PROTOTYPE' : def.category.toUpperCase()}</span>
+            <span class="dw-cat">${isXr9Upgrade ? 'XR-9 UPGRADE' : isXr9Any ? 'CHIMERA-0 BASE' : proto ? 'PROTOTYPE' : def.category.toUpperCase()}</span>
           </div>
-          <div class="dw-sub">${overclockOnly ? def.overclock.description : `MK-II: ${def.overclock.name}`} • DMG ${overclockOnly ? def.overclock.damage : def.damage} • MAG ${overclockOnly ? def.overclock.magSize : def.magSize}</div>
+          <div class="dw-sub">${
+            isXr9Any
+              ? `${def.overclock.description} • CELLS ${def.magSize}/${def.reserveMax}`
+              : `${overclockOnly ? def.overclock.description : `MK-II: ${def.overclock.name}`} • DMG ${overclockOnly ? def.overclock.damage : def.damage} • MAG ${overclockOnly ? def.overclock.magSize : def.magSize}`
+          }</div>
           <div class="dw-actions">
             ${overclockOnly ? '' : '<button class="dev-btn sm" data-mode="normal">EQUIP</button>'}
-            <button class="dev-btn sm accent" data-mode="oc">${overclockOnly ? 'EQUIP OVERCLOCKED' : 'OVERCLOCKED'}</button>
+            ${isXr9Any ? '' : `<button class="dev-btn sm accent" data-mode="oc">${overclockOnly ? 'EQUIP OVERCLOCKED' : 'OVERCLOCKED'}</button>`}
           </div>
         `;
         card.querySelector('[data-mode="normal"]')?.addEventListener('click', () => {
@@ -1794,21 +1834,160 @@ export class DevModeController {
     `;
     wrap.appendChild(echoCard);
 
+    const bb = this.bridge.getBlackboxState();
+    const bbStatusColor = bb.completed ? '#4ef2c8' : bb.started ? '#f4a236' : '#8899aa';
     const medCard = document.createElement('div');
     medCard.className = 'dev-card';
     medCard.innerHTML = `
-      <div class="dev-card-title" style="margin-bottom:4px;">[MEDIUM] OPTIONAL EASTER EGG — NOT IMPLEMENTED YET</div>
-      <div class="dq-status">Intentionally disabled/reserved for a later update. Only PROJECT ECHO (Easy Easter Egg) is active in this build.</div>
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div class="dev-card-title" style="margin:0;">[MEDIUM] PROJECT ECHO: BLACKBOX — STAGE ${bb.stage}/6</div>
+          <div class="dq-status" style="color:${bbStatusColor};">Status: ${bb.stageLabel}</div>
+          <div class="dq-status" style="font-size:11px;opacity:0.85;">
+            Prereqs: Easy Echo ${bb.easyEchoCompleted ? 'DONE' : 'PENDING'} • Main Power ${bb.powerOn ? 'ON' : 'OFF'} •
+            [DEV ONLY] Match Freq: <strong style="color:#ffcb6b;">${bb.frequencySolution.join('-')}</strong> •
+            Dials: ${bb.dialInputs.join('-')}
+          </div>
+        </div>
+        <div class="dev-row-wrap">
+          <button class="dev-btn sm accent" id="dev-bb-start">START BLACKBOX</button>
+          <button class="dev-btn sm" id="dev-bb-defense">TEST UPLOAD DEFENSE</button>
+          <button class="dev-btn sm" id="dev-bb-complete">COMPLETE BLACKBOX</button>
+          <button class="dev-btn sm danger" id="dev-bb-reset">RESET BLACKBOX</button>
+        </div>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;gap:4px;">
+        <button class="dev-btn sm" data-bb-jump="1">JUMP S1/S2 (TAPES)</button>
+        <button class="dev-btn sm" data-bb-jump="2">JUMP S3 (FREQ)</button>
+        <button class="dev-btn sm" data-bb-jump="3">JUMP S4 (VALVES)</button>
+        <button class="dev-btn sm" data-bb-jump="4">JUMP S5 (UPLOAD)</button>
+        <button class="dev-btn sm" data-bb-jump="5">JUMP S6 (FINAL)</button>
+      </div>
+      <div class="dev-section-stack" style="gap:4px;">
+        <div class="dev-quest-row" style="padding:5px 8px;">
+          <div class="dq-title" style="font-size:11px;">STAGE 2 TAPES (${bb.tapesCollected.length}/3) &amp; DECK ${bb.tapesLoaded ? '[DECODED]' : '[PENDING]'}</div>
+          <div class="dev-row-wrap">
+            ${bb.tapes
+              .map(
+                (t, i) =>
+                  `<button class="dev-btn sm" data-tp-x="${t.x}" data-tp-z="${t.z}" data-tp-yaw="${t.yaw}">TP T${i + 1}${t.collected ? ' ✓' : ''}</button>`
+              )
+              .join('')}
+            <button class="dev-btn sm" data-tp-x="${bb.tapeDeckPos.x}" data-tp-z="${bb.tapeDeckPos.z}" data-tp-yaw="${bb.tapeDeckPos.yaw}">TP DECK</button>
+          </div>
+        </div>
+        <div class="dev-quest-row" style="padding:5px 8px;">
+          <div class="dq-title" style="font-size:11px;">STAGE 3 GAUGES &amp; CONSOLE ${bb.frequencyCalibrated ? '[LOCKED]' : '[PENDING]'}</div>
+          <div class="dev-row-wrap">
+            ${bb.gauges
+              .map(
+                (g, i) =>
+                  `<button class="dev-btn sm" data-tp-x="${g.x}" data-tp-z="${g.z}" data-tp-yaw="${g.yaw}">TP G${i + 1} (${g.digit})</button>`
+              )
+              .join('')}
+            <button class="dev-btn sm" data-tp-x="${bb.freqConsolePos.x}" data-tp-z="${bb.freqConsolePos.z}" data-tp-yaw="${bb.freqConsolePos.yaw}">TP CONSOLE</button>
+          </div>
+        </div>
+        <div class="dev-quest-row" style="padding:5px 8px;">
+          <div class="dq-title" style="font-size:11px;">STAGE 4 VALVES (${bb.valvesActivated.length}/3${bb.valveTimerActive ? ` • ${Math.ceil(bb.valveTimerRemaining)}s` : ''})</div>
+          <div class="dev-row-wrap">
+            ${bb.valves
+              .map(
+                (v, i) =>
+                  `<button class="dev-btn sm" data-tp-x="${v.x}" data-tp-z="${v.z}" data-tp-yaw="${v.yaw}">TP V${i + 1}${v.activated ? ' ✓' : ''}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="dev-quest-row" style="padding:5px 8px;">
+          <div class="dq-title" style="font-size:11px;">STAGE 5 UPLOAD (${Math.round(bb.uploadProgress)}s / ${bb.uploadDuration}s${bb.uploadPaused ? ' • PAUSED' : ''})</div>
+          <div class="dev-row-wrap">
+            <button class="dev-btn sm" data-tp-x="${bb.uploadConsolePos.x}" data-tp-z="${bb.uploadConsolePos.z}" data-tp-yaw="${bb.uploadConsolePos.yaw}">TP UPLOAD CONSOLE</button>
+          </div>
+        </div>
+        <div class="dev-quest-row" style="padding:5px 8px;">
+          <div class="dq-title" style="font-size:11px;">CO-OP QUEST VALIDATION (1–4P)</div>
+          <div class="dev-row-wrap">
+            <button class="dev-btn sm" data-bb-sim="1">SIM 1P</button>
+            <button class="dev-btn sm" data-bb-sim="2">SIM 2P</button>
+            <button class="dev-btn sm" data-bb-sim="3">SIM 3P</button>
+            <button class="dev-btn sm" data-bb-sim="4">SIM 4P</button>
+          </div>
+        </div>
+        <div id="dev-bb-sim-out" class="dq-status" style="font-size:11px;color:#88d8f0;"></div>
+      </div>
     `;
     wrap.appendChild(medCard);
 
-    const futureCard = document.createElement('div');
-    futureCard.className = 'dev-card';
-    futureCard.innerHTML = `
-      <div class="dev-card-title" style="margin-bottom:4px;">[HARD] MAIN STORY EASTER EGG — RESERVED</div>
-      <div class="dq-status">Intentionally unrevealed and reserved for a future development stage.</div>
+    const xr9q = this.bridge.getXr9UpgradeQuestState();
+    const xr9Sync = this.bridge.getXr9UpgradeQuestSync();
+    const xr9Card = document.createElement('div');
+    xr9Card.className = 'dev-card';
+    xr9Card.innerHTML = `
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div class="dev-card-title" style="margin:0;">[PROTOCOL: GENESIS] XR-9 FOUR-PATH UPGRADE QUESTS</div>
+          <div class="dq-status" style="color:${xr9q.completed ? '#4ef2c8' : xr9q.selectedPath ? '#6ce8ff' : '#8899aa'};">
+            Path: ${xr9q.selectedPath ? xr9q.selectedPath.toUpperCase() : 'NONE'} • ${xr9q.activeStepProgressText} • ${xr9q.activeStepTitle}
+          </div>
+          <div class="dq-status" style="font-size:11px;opacity:0.85;">
+            Location: ${xr9q.activeStepLocation} • Harvesters: BKH-01 ${xr9Sync.harvestersCompleted.harvester_research ? '✓' : '—'} | BKH-02 ${xr9Sync.harvestersCompleted.harvester_reactor ? '✓' : '—'} | BKH-03 ${xr9Sync.harvestersCompleted.harvester_testing ? '✓' : '—'} • Team Upgraded: ${xr9Sync.teamUpgradedCount}
+          </div>
+        </div>
+        <div class="dev-row-wrap">
+          <button class="dev-btn sm" id="dev-xr9q-tp-wb">TP WORKBENCH</button>
+          <button class="dev-btn sm" id="dev-xr9q-tp-obj">TP OBJECTIVE</button>
+          <button class="dev-btn sm accent" id="dev-xr9q-adv">ADVANCE STEP</button>
+          <button class="dev-btn sm" id="dev-xr9q-harv">CHARGE HARVESTER</button>
+          <button class="dev-btn sm accent" id="dev-xr9q-complete">COMPLETE UPGRADE</button>
+          <button class="dev-btn sm danger" id="dev-xr9q-reset">RESET QUEST</button>
+        </div>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:6px;gap:4px;">
+        <button class="dev-btn sm" data-xr9-path="borealis">START BOREALIS</button>
+        <button class="dev-btn sm" data-xr9-path="voltaic">START VOLTAIC</button>
+        <button class="dev-btn sm" data-xr9-path="helios">START HELIOS</button>
+        <button class="dev-btn sm" data-xr9-path="singularity">START SINGULARITY</button>
+        <button class="dev-btn sm accent" id="dev-xr9q-validate">RUN 1-4P QUEST VALIDATION</button>
+      </div>
+      <div id="dev-xr9q-val-out" class="dq-status" style="font-size:11px;color:#6ce8ff;"></div>
     `;
-    wrap.appendChild(futureCard);
+    wrap.appendChild(xr9Card);
+
+    const gen = this.bridge.getProtocolGenesisState();
+    const genColor = gen.stage >= 6 ? '#4ef2c8' : gen.stage >= 4 ? '#ff6b57' : gen.activated ? '#f4a236' : '#8899aa';
+    const genesisCard = document.createElement('div');
+    genesisCard.className = 'dev-card';
+    genesisCard.innerHTML = `
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div class="dev-card-title" style="margin:0;">[HARD] PROTOCOL: GENESIS — ${gen.stageCode} (${gen.stageTitle})</div>
+          <div class="dq-status" style="color:${genColor};">${gen.objectiveText}</div>
+          <div class="dq-status" style="font-size:11px;opacity:0.85;">
+            Prereqs: Power ${gen.prerequisites.powerOn ? 'ON' : 'OFF'} • Easy Echo ${gen.prerequisites.easyEchoCompleted ? 'DONE' : 'PENDING'} • Blackbox ${gen.prerequisites.mediumBlackboxCompleted ? 'DONE' : 'PENDING'} |
+            Harvesters ${gen.progress.harvestersCompletedCount}/3 • Team XR-9 Upgraded: ${gen.progress.teamHasUpgradedXr9 ? 'YES' : 'NO'} • Boss AI Spawned: ${gen.bossSpawned ? 'YES' : 'NO (LOCKED 6.7.6)'}
+          </div>
+        </div>
+        <div class="dev-row-wrap">
+          <button class="dev-btn sm accent" id="dev-gen-prereqs">GRANT PREREQS</button>
+          <button class="dev-btn sm" id="dev-gen-tp-term">TP SLZ TERMINAL</button>
+          <button class="dev-btn sm" id="dev-gen-tp-stage">TP TESTING CONSOLE</button>
+          <button class="dev-btn sm" id="dev-gen-skip-dlg">SKIP DIALOGUE</button>
+          <button class="dev-btn sm danger" id="dev-gen-reset">RESET GENESIS</button>
+        </div>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:6px;gap:4px;">
+        <button class="dev-btn sm" data-gen-stage="1">S1: DEBRIEF</button>
+        <button class="dev-btn sm" data-gen-stage="2">S2: STABILIZE PREP</button>
+        <button class="dev-btn sm" data-gen-stage="3">S3: ROUTING READY</button>
+        <button class="dev-btn sm" data-gen-stage="4">S4: THORNE BETRAYAL</button>
+        <button class="dev-btn sm" data-gen-stage="5">S5: PREP WINDOW</button>
+        <button class="dev-btn sm" data-gen-stage="6">S6: STAGED</button>
+        <button class="dev-btn sm accent" id="dev-gen-validate">RUN GENESIS VALIDATION</button>
+      </div>
+      <div id="dev-gen-val-out" class="dq-status" style="font-size:11px;color:#4ef2c8;"></div>
+    `;
+    wrap.appendChild(genesisCard);
 
     this.bodyEl.appendChild(wrap);
 
@@ -1836,6 +2015,118 @@ export class DevModeController {
           this.renderActiveTab();
         }
       });
+    });
+    wrap.querySelector('#dev-bb-start')?.addEventListener('click', () => {
+      this.bridge.startBlackboxDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-bb-defense')?.addEventListener('click', () => {
+      this.bridge.testBlackboxUploadDefenseDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-bb-complete')?.addEventListener('click', () => {
+      this.bridge.completeBlackboxDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-bb-reset')?.addEventListener('click', () => {
+      this.bridge.resetBlackboxDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelectorAll('[data-bb-jump]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const st = Number((el as HTMLElement).dataset.bbJump || 1);
+        this.bridge.jumpBlackboxStageDev(st);
+        this.renderActiveTab();
+      });
+    });
+    wrap.querySelectorAll('[data-bb-sim]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const count = Number((el as HTMLElement).dataset.bbSim || 1);
+        const rep = this.bridge.runBlackboxCoopSimDev(count);
+        const out = wrap.querySelector('#dev-bb-sim-out');
+        if (out) {
+          out.textContent = `${count}P (${rep.mode.toUpperCase()}): ${rep.passed ? 'ALL 14 CHECKS PASSED' : 'FAILED: ' + rep.notes.join('; ')} • Freq ${rep.frequencySolution.join('-')}`;
+        }
+        this.log(rep.passed ? 'info' : 'error', 'BLACKBOX', `Sim ${count}P: ${rep.passed ? 'PASS' : 'FAIL'}`);
+      });
+    });
+    wrap.querySelectorAll('[data-xr9-path]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const variant = (el as HTMLElement).dataset.xr9Path as import('./xr9Resonance').Xr9UpgradeVariant;
+        if (variant) {
+          this.bridge.selectXr9UpgradePathDev(variant);
+          this.renderActiveTab();
+        }
+      });
+    });
+    wrap.querySelector('#dev-xr9q-adv')?.addEventListener('click', () => {
+      this.bridge.advanceXr9UpgradeQuestDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-xr9q-harv')?.addEventListener('click', () => {
+      this.bridge.completeAssignedHarvesterDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-xr9q-complete')?.addEventListener('click', () => {
+      this.bridge.completeXr9UpgradeQuestDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-xr9q-reset')?.addEventListener('click', () => {
+      this.bridge.resetXr9UpgradeQuestDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-xr9q-tp-obj')?.addEventListener('click', () => {
+      this.bridge.teleportToXr9QuestObjectiveDev();
+    });
+    wrap.querySelector('#dev-xr9q-tp-wb')?.addEventListener('click', () => {
+      this.bridge.teleportToXr9WorkbenchDev();
+    });
+    wrap.querySelector('#dev-xr9q-validate')?.addEventListener('click', () => {
+      const rep = this.bridge.runXr9UpgradeQuestValidationDev();
+      const out = wrap.querySelector('#dev-xr9q-val-out');
+      if (out) {
+        const count = Object.keys(rep.checks).length;
+        out.textContent = rep.passed
+          ? `PASS (${count}/${count} XR-9 1-4P Quest & Harvester Checks Passed)`
+          : `FAIL: ${rep.notes.join('; ')}`;
+      }
+      this.log(rep.passed ? 'info' : 'error', 'XR-9 QUEST', `Validation: ${rep.passed ? 'PASS' : 'FAIL'}`);
+    });
+    wrap.querySelector('#dev-gen-prereqs')?.addEventListener('click', () => {
+      this.bridge.grantGenesisPrerequisitesDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-gen-tp-term')?.addEventListener('click', () => {
+      this.bridge.teleportToGenesisTerminalDev();
+    });
+    wrap.querySelector('#dev-gen-tp-stage')?.addEventListener('click', () => {
+      this.bridge.teleportToGenesisEncounterConsoleDev();
+    });
+    wrap.querySelector('#dev-gen-skip-dlg')?.addEventListener('click', () => {
+      this.bridge.skipGenesisDialogueDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-gen-reset')?.addEventListener('click', () => {
+      this.bridge.resetProtocolGenesisDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelectorAll('[data-gen-stage]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const st = Number((el as HTMLElement).dataset.genStage || 0) as import('./protocolGenesis').GenesisStage;
+        this.bridge.jumpProtocolGenesisStageDev(st);
+        this.renderActiveTab();
+      });
+    });
+    wrap.querySelector('#dev-gen-validate')?.addEventListener('click', () => {
+      const rep = this.bridge.runProtocolGenesisValidationDev();
+      const out = wrap.querySelector('#dev-gen-val-out');
+      if (out) {
+        const count = Object.keys(rep.checks).length;
+        out.textContent = rep.passed
+          ? `PASS (${count}/${count} Protocol: Genesis Checks Passed)`
+          : `FAIL: ${rep.notes.join('; ')}`;
+      }
+      this.log(rep.passed ? 'info' : 'error', 'GENESIS', `Validation: ${rep.passed ? 'PASS' : 'FAIL'}`);
     });
     wrap.querySelectorAll('[data-tp-x]').forEach((el) => {
       el.addEventListener('click', () => {

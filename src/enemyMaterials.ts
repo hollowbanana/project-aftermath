@@ -109,7 +109,7 @@ export function getEnemyTextures(): EnemyTextureSet {
     ctx.putImageData(img, 0, 0);
   }, false, 2, 2);
 
-  // 2. Woven Cold-War cotton / twill fabric diffuse with subtle dust & fold shading
+  // 2. Woven Cold-War cotton / twill fabric diffuse with subtle dust & natural vertical fold shading
   const fabricDiffuse = makeCanvasTexture(128, (ctx, s) => {
     const rng = mulberry32(530201);
     ctx.fillStyle = '#e2e2e2';
@@ -123,6 +123,17 @@ export function getEnemyTextures(): EnemyTextureSet {
     for (let x = 0; x < s; x += 4) {
       ctx.fillStyle = 'rgba(180,180,180,0.16)';
       ctx.fillRect(x, 0, 1, s);
+    }
+    // Natural soft vertical cloth drape/wrinkle folds
+    for (let i = 0; i < 9; i++) {
+      const fx = (i + 0.5) * (s / 9) + (rng() - 0.5) * 6;
+      const grad = ctx.createLinearGradient(fx - 7, 0, fx + 7, 0);
+      grad.addColorStop(0, 'rgba(130,130,130,0)');
+      grad.addColorStop(0.45, 'rgba(128,126,122,0.18)');
+      grad.addColorStop(0.65, 'rgba(245,245,242,0.12)');
+      grad.addColorStop(1, 'rgba(130,130,130,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(fx - 7, 0, 14, s);
     }
     // Subtle dust & wear smudges
     for (let i = 0; i < 34; i++) {
@@ -143,9 +154,19 @@ export function getEnemyTextures(): EnemyTextureSet {
     for (let y = 0; y < s; y += 3) {
       for (let x = 0; x < s; x += 3) {
         const odd = ((x + y) / 3) % 2 === 0;
-        ctx.fillStyle = odd ? '#9e9e9e' : '#585858';
+        ctx.fillStyle = odd ? '#9c9c9c' : '#5a5a5a';
         ctx.fillRect(x, y, 2, 2);
       }
+    }
+    // Subtle raised cloth crease ridges
+    for (let i = 0; i < 7; i++) {
+      const fx = i * (s / 7) + 6;
+      const g = ctx.createLinearGradient(fx - 5, 0, fx + 5, 0);
+      g.addColorStop(0, 'rgba(120,120,120,0)');
+      g.addColorStop(0.5, 'rgba(190,190,190,0.22)');
+      g.addColorStop(1, 'rgba(120,120,120,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(fx - 5, 0, 10, s);
     }
   }, false, 3, 3);
 

@@ -31,6 +31,8 @@ import {
 } from './types';
 import { WEAPON_DEFS } from './weapons';
 import { buildSurfaceExpansion } from './mapExpansion';
+import { BlackboxMapObjects, buildBlackboxProps } from './blackboxQuest';
+import { buildXr9UpgradeInfrastructure, Xr9UpgradeInfraNode } from './xr9UpgradeInfrastructure';
 import {
   buildDepartmentArchitecture,
   createDepartmentMaterials,
@@ -38,6 +40,14 @@ import {
   getDepartmentForZone,
 } from './departmentArchitecture';
 import { buildPhase3Interiors } from './interiorDesign';
+import { VanceCharacterController } from './vanceCharacter';
+import { JulianCharacterController } from './julianCharacter';
+import { buildSubLevelZero } from './subLevelZero';
+import {
+  buildBioKineticHarvesters,
+  HarvesterId,
+  HarvesterPropObject,
+} from './bioKineticHarvester';
 
 export interface FacilityLight {
   light: THREE.PointLight;
@@ -75,6 +85,7 @@ export interface FacilityMap {
   questSwitches: QuestSwitchDef[];
   prototypePedestals: PrototypePedestalState[];
   projectEcho: ProjectEchoMapObjects;
+  blackbox: BlackboxMapObjects;
   walkableSurfaces: WalkableSurface[];
   traps: TrapDef[];
   buildableParts: BuildablePartDef[];
@@ -92,6 +103,10 @@ export interface FacilityMap {
   houndTemplate: THREE.Group | null;
   agileTemplate: THREE.Group | null;
   armoredTemplate: THREE.Group | null;
+  vance: VanceCharacterController | null;
+  julian: JulianCharacterController | null;
+  xr9UpgradeNodes: Xr9UpgradeInfraNode[];
+  harvesters: Record<HarvesterId, HarvesterPropObject>;
   ordnanceLocations: Array<{ x: number; z: number; facing: number; zone: ZoneId }>;
   setPowerState(on: boolean): void;
   getZoneAt(x: number, z: number): ZoneId;
@@ -118,6 +133,7 @@ const ZONE_NAMES: Record<ZoneId, string> = {
   warehouse: 'SECTOR 14 — INDUSTRIAL WAREHOUSE',
   aux_research: 'SECTOR 15 — AUXILIARY RESEARCH BUILDING',
   service_tunnel: 'SECTOR 16 — UNDERGROUND SERVICE TUNNEL',
+  sublevel_zero: 'SUB-LEVEL ZERO — PROTOCOL GENESIS',
 };
 
 function makeSignTexture(title: string, subtitle: string, accentHex = '#e6a832'): THREE.CanvasTexture {
@@ -435,7 +451,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
   };
 
-  // Load all GLB hero models in parallel
+  // Load all GLB hero models in parallel (including Vance Subject 04 & Julian Subject 07 LODs at subterranean Y = -8.0m)
+  const vanceController = new VanceCharacterController(new THREE.Vector3(29.1, -8.0, -70.6), Math.PI);
+  const julianController = new JulianCharacterController(new THREE.Vector3(13.5, -8.0, -70.6), Math.PI);
   const [zombieGlb, houndGlb, agileGlb, armoredGlb, lockerGlb, overclockGlb, stimGlb, genGlb] = await Promise.all([
     loadGlb('assets/models/zombie.glb'),
     loadGlb('assets/models/ember_hound.glb'),
@@ -445,6 +463,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     loadGlb('assets/models/overclock_station.glb'),
     loadGlb('assets/models/biostim_machine.glb'),
     loadGlb('assets/models/generator.glb'),
+    vanceController.loadModels(gltfLoader),
+    julianController.loadModels(gltfLoader),
   ]);
 
   // Shared PBR Materials
@@ -563,6 +583,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   const deptMats = createDepartmentMaterials(texLoader, loadTileTexture);
 
   const getZoneAtCoord = (x: number, z: number): ZoneId => {
+    if (z < -53.2 || (z < -47.0 && x >= 15.6 && x <= 20.6)) {
+      return 'sublevel_zero';
+    }
     if (z >= 45) return 'aux_research';
     if (z >= 7) {
       if (x < -24) return 'security_annex';
@@ -614,6 +637,13 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     if (z >= -37 && z <= -31 && x >= -36 && x <= 34) return true; // tunnels, testing, containment
     if (z >= -47 && z <= -37 && x >= -36 && x <= 34) return true; // tunnels, reactor, containment
     if (z >= -53 && z <= -47 && x >= -10 && x <= 10) return true; // reactor north bay
+    if (z >= -68.0 && z <= -47.0 && x >= 15.8 && x <= 20.4) return true; // Sub-Level Zero Descent Shaft
+    if (z >= -72.4 && z <= -68.0 && x >= 11.2 && x <= 20.4) return true; // Subterranean Cell B & Entrance Vestibule
+    if (z >= -72.4 && z <= -68.0 && x >= 26.8 && x <= 31.4) return true; // Subterranean Cell A
+    if (z >= -79.0 && z <= -72.4 && x >= 10.6 && x <= 33.4) return true; // Sub-Level Zero Observation Corridor
+    if (z >= -93.0 && z <= -79.0 && x >= 24.0 && x <= 42.0) return true; // Sub-Level Zero Research Operations Room
+    if (z >= -103.0 && z <= -79.0 && x >= -6.0 && x <= 24.0) return true; // Sub-Level Zero Central Testing Chamber
+    if (z >= -103.0 && z <= -93.0 && x >= 24.0 && x <= 38.0) return true; // Sub-Level Zero Observation Sanctum
     return false;
   };
 
@@ -634,7 +664,16 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   // Helper to create a department-differentiated wall with per-side PBR material & AABB collider
-  const addWall = (x1: number, z1: number, x2: number, z2: number, yMin = 0, yMax = WALL_H, addCollider = true) => {
+  const addWall = (
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    yMin = 0,
+    yMax = WALL_H,
+    addCollider = true,
+    floorBaseY = 0
+  ) => {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
@@ -660,17 +699,17 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
 
     let wallMaterial: THREE.Material | THREE.Material[];
     if (posDept && negDept && posDept === negDept) {
-      wallMaterial = deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H);
+      wallMaterial = deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H, floorBaseY);
     } else if (posDept || negDept) {
       // Shared wall between two different departments, or interior/exterior perimeter wall
       const posMat = posDept
-        ? deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H)
+        ? deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H, floorBaseY)
         : makeFallbackConcreteMat(len, h);
       const negMat = negDept
-        ? deptMats.getWallMaterial(negDept, len, yMin, yMax, WALL_H)
+        ? deptMats.getWallMaterial(negDept, len, yMin, yMax, WALL_H, floorBaseY)
         : makeFallbackConcreteMat(len, h);
       const edgeMat = posDept
-        ? deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H)
+        ? deptMats.getWallMaterial(posDept, len, yMin, yMax, WALL_H, floorBaseY)
         : negMat;
       if (isHorizontal) {
         // BoxGeometry face order: [+X, -X, +Y, -Y, +Z, -Z]
@@ -702,19 +741,33 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
   };
 
-  // Floor & Ceiling across underground facility (x: -38..44, z: -55..7; exterior z > 7 has open sky)
-  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(86, 65), floorMat);
+  // Floor & Ceiling across main above-ground facility (stops cleanly at z = -47, plus Reactor North Bay z = -53..-47)
+  // Keeping z < -47 open for x > 10 ensures zero floor-lid clipping or ceiling z-fighting with Sub-Level Zero's descent shaft!
+  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(86, 54), floorMat);
   floorMesh.rotation.x = -Math.PI / 2;
-  floorMesh.position.set(2, 0, -25.5);
+  floorMesh.position.set(2, 0, -20.0); // x: -41..45, z: -47..7
   floorMesh.receiveShadow = true;
   scene.add(floorMesh);
   staticSolidMeshes.push(floorMesh);
 
-  const ceilMeshNorth = new THREE.Mesh(new THREE.PlaneGeometry(80, 44), ceilMat);
+  const floorMeshReactorNorth = new THREE.Mesh(new THREE.PlaneGeometry(20, 6), floorMat);
+  floorMeshReactorNorth.rotation.x = -Math.PI / 2;
+  floorMeshReactorNorth.position.set(0, 0, -50.0); // x: -10..10, z: -53..-47
+  floorMeshReactorNorth.receiveShadow = true;
+  scene.add(floorMeshReactorNorth);
+  staticSolidMeshes.push(floorMeshReactorNorth);
+
+  const ceilMeshNorth = new THREE.Mesh(new THREE.PlaneGeometry(80, 34), ceilMat);
   ceilMeshNorth.rotation.x = Math.PI / 2;
-  ceilMeshNorth.position.set(2, WALL_H, -35.0); // x: -38..42, z: -57..-13
+  ceilMeshNorth.position.set(2, WALL_H, -30.0); // x: -38..42, z: -47..-13
   scene.add(ceilMeshNorth);
   staticSolidMeshes.push(ceilMeshNorth);
+
+  const ceilMeshReactorNorth = new THREE.Mesh(new THREE.PlaneGeometry(20, 6), ceilMat);
+  ceilMeshReactorNorth.rotation.x = Math.PI / 2;
+  ceilMeshReactorNorth.position.set(0, WALL_H, -50.0); // x: -10..10, z: -53..-47
+  scene.add(ceilMeshReactorNorth);
+  staticSolidMeshes.push(ceilMeshReactorNorth);
 
   const ceilMeshSouth = new THREE.Mesh(new THREE.PlaneGeometry(62, 20), ceilMat);
   ceilMeshSouth.rotation.x = Math.PI / 2;
@@ -868,6 +921,52 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
   };
 
+  // Shared materials for Phase 6.2 believable recessed window environments (zero dynamic PointLight cost;
+  // subtle emissive bounce simulates practical room illumination inside the adjacent space)
+  const winAlcoveFloorResearch = new THREE.MeshStandardMaterial({ color: 0x4b585e, emissive: 0x101d22, emissiveIntensity: 0.45, roughness: 0.78, metalness: 0.08 });
+  const winAlcoveFloorMilitary = new THREE.MeshStandardMaterial({ color: 0x3b423c, emissive: 0x16140e, emissiveIntensity: 0.42, roughness: 0.88, metalness: 0.06 });
+  const winAlcoveFloorIndustrial = new THREE.MeshStandardMaterial({ color: 0x363a3e, emissive: 0x18130e, emissiveIntensity: 0.42, roughness: 0.90, metalness: 0.14 });
+  const winAlcoveFloorExterior = new THREE.MeshStandardMaterial({ color: 0x2f343a, emissive: 0x0e141c, emissiveIntensity: 0.40, roughness: 0.94, metalness: 0.04 });
+  const winAlcoveCeilingMat = new THREE.MeshStandardMaterial({ color: 0x252a30, emissive: 0x0c1014, emissiveIntensity: 0.35, roughness: 0.92, metalness: 0.08 });
+  const winAlcoveWallResearch = new THREE.MeshStandardMaterial({ color: 0x6c7c84, emissive: 0x1a2e36, emissiveIntensity: 0.55, roughness: 0.78, metalness: 0.08 });
+  const winAlcoveWallMilitary = new THREE.MeshStandardMaterial({ color: 0x525c4d, emissive: 0x221e14, emissiveIntensity: 0.50, roughness: 0.88, metalness: 0.08 });
+  const winAlcoveWallIndustrial = new THREE.MeshStandardMaterial({ color: 0x4d5258, emissive: 0x241a12, emissiveIntensity: 0.50, roughness: 0.88, metalness: 0.18 });
+  const winAlcoveWallExterior = new THREE.MeshStandardMaterial({ color: 0x3c424a, emissive: 0x141d28, emissiveIntensity: 0.48, roughness: 0.92, metalness: 0.08 });
+  const winDoorPanelMat = new THREE.MeshStandardMaterial({ color: 0x2c333b, emissive: 0x0e141a, emissiveIntensity: 0.40, roughness: 0.72, metalness: 0.35 });
+  const winGlassDarkMat = new THREE.MeshStandardMaterial({ color: 0x24424e, roughness: 0.25, metalness: 0.45, emissive: 0x1a3e4c, emissiveIntensity: 0.85 });
+  const winLampResearchMat = new THREE.MeshStandardMaterial({ color: 0xc2f0fa, emissive: 0x7cd6e8, emissiveIntensity: 1.15, roughness: 0.3 });
+  const winLampMilitaryMat = new THREE.MeshStandardMaterial({ color: 0xf5d498, emissive: 0xe0a244, emissiveIntensity: 1.05, roughness: 0.35 });
+  const winLampIndustrialMat = new THREE.MeshStandardMaterial({ color: 0xf5b274, emissive: 0xe08232, emissiveIntensity: 1.05, roughness: 0.35 });
+  const winLampExteriorMat = new THREE.MeshStandardMaterial({ color: 0xc4daf0, emissive: 0x7ca2c8, emissiveIntensity: 0.95, roughness: 0.4 });
+  const winPitCoamingMat = new THREE.MeshStandardMaterial({ color: 0xd99b26, emissive: 0x3a2406, emissiveIntensity: 0.35, roughness: 0.58, metalness: 0.32 });
+
+  // Phase 6.2 Addendum (Part 12): Layout-appropriate zombie window entrance configurations.
+  // Selected per window based on surrounding architecture & perimeter clearance (never random).
+  const WINDOW_ENTRANCE_CONFIG: Record<string, { type: 'around_corner' | 'ground_emerge'; turnSign?: 1 | -1 }> = {
+    // Around-the-corner L-shaped side corridor approaches (11 perimeter windows with open exterior space)
+    win_archives_east: { type: 'around_corner', turnSign: 1 },
+    win_containment_east: { type: 'around_corner', turnSign: -1 },
+    win_containment_north: { type: 'around_corner', turnSign: 1 },
+    win_tunnels_north: { type: 'around_corner', turnSign: -1 },
+    win_annex_west: { type: 'around_corner', turnSign: 1 },
+    win_annex_south: { type: 'around_corner', turnSign: -1 },
+    win_warehouse_east_n: { type: 'around_corner', turnSign: 1 },
+    win_warehouse_south: { type: 'around_corner', turnSign: -1 },
+    win_aux_west: { type: 'around_corner', turnSign: 1 },
+    win_aux_east: { type: 'around_corner', turnSign: -1 },
+    win_aux_south: { type: 'around_corner', turnSign: 1 },
+    // Ground-level emergence from sunken drainage trenches & sub-floor maintenance riser pits (9 windows)
+    win_ext_west: { type: 'ground_emerge' },
+    win_ext_east: { type: 'ground_emerge' },
+    win_tunnels_west: { type: 'ground_emerge' },
+    win_service_west: { type: 'ground_emerge' },
+    win_reactor_north: { type: 'ground_emerge' },
+    win_warehouse_east_s: { type: 'ground_emerge' },
+    win_power_west: { type: 'ground_emerge' },
+    win_loading_west: { type: 'ground_emerge' },
+    win_testing_north: { type: 'ground_emerge' },
+  };
+
   // Helper to add a barricaded zombie spawn window along a perimeter or bulkhead wall
   const addWindowBarricade = (
     id: string,
@@ -881,30 +980,183 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     const winW = 2.0;
     const winH = 2.15;
     const isInteriorShaft = INTERIOR_WINDOW_IDS.has(id);
+    const isExteriorWin = zone === 'exterior';
+    const winDept: DepartmentId = getDepartmentForZone(zone);
+    const entCfg = WINDOW_ENTRANCE_CONFIG[id];
+    const entranceType: 'direct' | 'around_corner' | 'ground_emerge' =
+      entCfg && !(entCfg.type === 'around_corner' && isInteriorShaft) ? entCfg.type : 'direct';
+    const turnSign: 1 | -1 = entCfg?.turnSign ?? 1;
 
+    // Outward vector pointing from the window into the space beyond, plus tangent vector along the wall
+    const outX = -inwardX;
+    const outZ = -inwardZ;
+    const sideX = isEW ? 1 : 0;
+    const sideZ = isEW ? 0 : 1;
+
+    const wallThick = 0.16;
+    const alcoveStart = 0.25;
+    const alcoveDepth = isInteriorShaft ? 2.2 : 3.2;
+    const alcoveWidth = isInteriorShaft ? winW + 0.5 : winW + 0.8;
+    const alcoveH = isInteriorShaft ? WALL_H : 3.05;
+    const halfW = alcoveWidth * 0.5;
+    const midDepth = alcoveStart + alcoveDepth * 0.5;
+
+    const alcoveFloorMat = isExteriorWin
+      ? winAlcoveFloorExterior
+      : winDept === 'research'
+        ? winAlcoveFloorResearch
+        : winDept === 'military'
+          ? winAlcoveFloorMilitary
+          : winAlcoveFloorIndustrial;
+    const alcoveWallMat = isExteriorWin
+      ? winAlcoveWallExterior
+      : winDept === 'research'
+        ? winAlcoveWallResearch
+        : winDept === 'military'
+          ? winAlcoveWallMilitary
+          : winAlcoveWallIndustrial;
+    const alcoveLampMat = isExteriorWin
+      ? winLampExteriorMat
+      : winDept === 'research'
+        ? winLampResearchMat
+        : winDept === 'military'
+          ? winLampMilitaryMat
+          : winLampIndustrialMat;
+
+    // Helper to convert alcove-local (along, lat) to world (wx, wz)
+    const alcoveWorld = (along: number, lat: number): { x: number; z: number } => ({
+      x: x + outX * along + sideX * lat,
+      z: z + outZ * along + sideZ * lat,
+    });
+
+    // Helper to place a box in alcove-local coordinates (along = distance outward from window, lat = sideways along wall)
+    const addAlcovePart = (
+      along: number,
+      yCenter: number,
+      lat: number,
+      sizeAlong: number,
+      sizeY: number,
+      sizeLat: number,
+      mat: THREE.Material,
+      pushSolid = false
+    ) => {
+      const sx = isEW ? sizeLat : sizeAlong;
+      const sz = isEW ? sizeAlong : sizeLat;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sizeY, sz), mat);
+      mesh.position.set(x + outX * along + sideX * lat, yCenter, z + outZ * along + sideZ * lat);
+      mesh.receiveShadow = true;
+      if (pushSolid) {
+        mesh.castShadow = true;
+        staticSolidMeshes.push(mesh);
+      }
+      scene.add(mesh);
+      return mesh;
+    };
+
+    // 1. Hollow architectural recess (open on the window-facing side so players see real depth!)
+    const outerSideMat = isInteriorShaft
+      ? (() => {
+          const cx = x + outX * midDepth;
+          const cz = z + outZ * midDepth;
+          const shaftDept: DepartmentId = isInsideAnyInteriorRoom(cx, cz)
+            ? getDepartmentForZone(getZoneAtCoord(cx, cz))
+            : 'industrial';
+          return isInsideAnyInteriorRoom(cx, cz) ? deptMats.getShaftMaterial(shaftDept) : shaftOuterMat;
+        })()
+      : alcoveWallMat;
+
+    // Back wall of alcove (solid from adjacent room if interior shaft)
+    addAlcovePart(alcoveStart + alcoveDepth - wallThick * 0.5, alcoveH * 0.5, 0, wallThick, alcoveH, alcoveWidth, isInteriorShaft ? outerSideMat : alcoveWallMat, isInteriorShaft);
     if (isInteriorShaft) {
-      // Enclosed concrete/steel maintenance bulkhead shaft facing the adjacent room, with solid collision
-      const shaftDepth = 2.2;
-      const shaftWidth = winW + 0.5;
-      const cx = x - inwardX * (0.25 + shaftDepth * 0.5);
-      const cz = z - inwardZ * (0.25 + shaftDepth * 0.5);
-      const sx = isEW ? shaftWidth : shaftDepth;
-      const sz = isEW ? shaftDepth : shaftWidth;
+      addAlcovePart(alcoveStart + alcoveDepth - wallThick - 0.03, 1.48, 0, 0.05, 2.92, alcoveWidth - wallThick * 2 - 0.04, alcoveWallMat, false);
+    }
 
+    // Left & Right enclosing walls (for around_corner, open the rear portion of the turning side wall into an L-corridor)
+    if (entranceType === 'around_corner') {
+      const corridorStart = 1.65;
+      const frontPierLen = corridorStart - alcoveStart;
+      const frontPierMid = alcoveStart + frontPierLen * 0.5;
+      // Solid non-turning side wall
+      addAlcovePart(midDepth, alcoveH * 0.5, -turnSign * (halfW - wallThick * 0.5), alcoveDepth, alcoveH, wallThick, alcoveWallMat, false);
+      // Front corner pier on the turning side (hides the L-corridor spawn point from direct player sightline)
+      addAlcovePart(frontPierMid, alcoveH * 0.5, turnSign * (halfW - wallThick * 0.5), frontPierLen, alcoveH, wallThick, alcoveWallMat, false);
+      // Corner pilaster trim framing the turn
+      addAlcovePart(corridorStart - 0.06, alcoveH * 0.5, turnSign * (halfW - 0.08), 0.14, alcoveH, 0.14, trimMat, false);
+
+      // Enclosed L-shaped side wing extending sideways beyond the corner
+      const wingLen = 2.55;
+      const wingDepth = alcoveStart + alcoveDepth - corridorStart;
+      const wingMidAlong = corridorStart + wingDepth * 0.5;
+      const wingMidLat = turnSign * (halfW + wingLen * 0.5);
+      // Wing back wall
+      addAlcovePart(alcoveStart + alcoveDepth - wallThick * 0.5, alcoveH * 0.5, wingMidLat, wallThick, alcoveH, wingLen, alcoveWallMat, false);
+      // Wing front wall (blocks sightline from window into hidden spawn wing)
+      addAlcovePart(corridorStart + wallThick * 0.5, alcoveH * 0.5, wingMidLat, wallThick, alcoveH, wingLen, alcoveWallMat, false);
+      // Wing far end wall
+      addAlcovePart(wingMidAlong, alcoveH * 0.5, turnSign * (halfW + wingLen - wallThick * 0.5), wingDepth, alcoveH, wallThick, alcoveWallMat, false);
+      // Wing floor & ceiling slabs
+      addAlcovePart(wingMidAlong, 0.015, wingMidLat, wingDepth - wallThick, 0.03, wingLen, alcoveFloorMat, false);
+      if (!isExteriorWin) {
+        addAlcovePart(wingMidAlong, alcoveH - 0.08, wingMidLat, wingDepth, 0.16, wingLen, winAlcoveCeilingMat, false);
+      }
+      // Subtle distant corridor lamp strip inside the hidden wing so light spills naturally around the corner
+      addAlcovePart(wingMidAlong, 2.68, turnSign * (halfW + 0.85), 0.24, 0.05, 0.95, alcoveLampMat, false);
+    } else {
+      addAlcovePart(midDepth, alcoveH * 0.5, -(halfW - wallThick * 0.5), alcoveDepth, alcoveH, wallThick, isInteriorShaft ? outerSideMat : alcoveWallMat, isInteriorShaft);
+      addAlcovePart(midDepth, alcoveH * 0.5, +(halfW - wallThick * 0.5), alcoveDepth, alcoveH, wallThick, isInteriorShaft ? outerSideMat : alcoveWallMat, isInteriorShaft);
+      if (isInteriorShaft) {
+        addAlcovePart(midDepth, 1.48, -(halfW - wallThick - 0.025), alcoveDepth - wallThick - 0.06, 2.92, 0.04, alcoveWallMat, false);
+        addAlcovePart(midDepth, 1.48, +(halfW - wallThick - 0.025), alcoveDepth - wallThick - 0.06, 2.92, 0.04, alcoveWallMat, false);
+      }
+    }
+
+    // Floor slab inside alcove (for ground_emerge, split floor to form a recessed maintenance pit / drainage trench!)
+    const pitStart = isInteriorShaft ? 1.12 : 1.38;
+    const pitEnd = alcoveStart + alcoveDepth - wallThick;
+    const pitDepth = Math.max(0.75, pitEnd - pitStart);
+    const pitMid = pitStart + pitDepth * 0.5;
+    const pitDrop = 1.32;
+    if (entranceType === 'ground_emerge') {
+      const frontFloorLen = pitStart - alcoveStart;
+      const frontFloorMid = alcoveStart + frontFloorLen * 0.5;
+      const innerSpan = alcoveWidth - wallThick * 1.6;
+      // Front ledge slab up to the pit edge
+      addAlcovePart(frontFloorMid, 0.015, 0, frontFloorLen, 0.03, innerSpan, alcoveFloorMat, false);
+      // Hazard-striped steel coaming lip along pit ledge
+      addAlcovePart(pitStart - 0.05, 0.035, 0, 0.10, 0.05, innerSpan, winPitCoamingMat, false);
+      // Recessed pit bottom & vertical shaft walls below floor level
+      addAlcovePart(pitMid, -pitDrop, 0, pitDepth + 0.16, 0.08, innerSpan + 0.16, alcoveFloorMat, false);
+      addAlcovePart(pitStart - 0.06, -pitDrop * 0.5, 0, 0.12, pitDrop, innerSpan, alcoveWallMat, false);
+      addAlcovePart(pitEnd + 0.04, -pitDrop * 0.5, 0, 0.12, pitDrop, innerSpan, alcoveWallMat, false);
+      addAlcovePart(pitMid, -pitDrop * 0.5, -(innerSpan * 0.5 + 0.04), pitDepth, pitDrop, 0.10, alcoveWallMat, false);
+      addAlcovePart(pitMid, -pitDrop * 0.5, +(innerSpan * 0.5 + 0.04), pitDepth, pitDrop, 0.10, alcoveWallMat, false);
+      // Industrial steel access ladder on the front pit wall (physically grounds ground-level emergence)
+      for (const railLat of [-0.26, 0.26]) {
+        addAlcovePart(pitStart + 0.05, -pitDrop * 0.5, railLat, 0.04, pitDrop - 0.06, 0.04, trimMat, false);
+      }
+      for (let r = 0; r < 5; r++) {
+        const ry = -pitDrop + 0.20 + r * 0.24;
+        addAlcovePart(pitStart + 0.06, ry, 0, 0.03, 0.03, 0.52, propSteelMat, false);
+      }
+    } else {
+      addAlcovePart(midDepth, 0.015, 0, alcoveDepth, 0.03, alcoveWidth - wallThick * 1.6, alcoveFloorMat, false);
+    }
+
+    // Ceiling slab (skip solid cap on open-air exterior courtyard breach windows so night sky reads naturally)
+    if (!isExteriorWin) {
+      const ceilThick = isInteriorShaft ? Math.max(0.22, WALL_H - 2.88) : 0.16;
+      addAlcovePart(midDepth, alcoveH - ceilThick * 0.5, 0, alcoveDepth, ceilThick, alcoveWidth, winAlcoveCeilingMat, isInteriorShaft);
+    }
+
+    // 2. Interior-shaft exterior trim & exact collision AABB (preserves adjacent-room clearance 100%)
+    if (isInteriorShaft) {
+      const cx = x + outX * midDepth;
+      const cz = z + outZ * midDepth;
+      const sx = isEW ? alcoveWidth : alcoveDepth;
+      const sz = isEW ? alcoveDepth : alcoveWidth;
       const shaftDept: DepartmentId = isInsideAnyInteriorRoom(cx, cz)
         ? getDepartmentForZone(getZoneAtCoord(cx, cz))
         : 'industrial';
-      const housingMat = isInsideAnyInteriorRoom(cx, cz)
-        ? deptMats.getShaftMaterial(shaftDept)
-        : shaftOuterMat;
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(sx, WALL_H, sz), housingMat);
-      housing.position.set(cx, WALL_H * 0.5, cz);
-      housing.castShadow = true;
-      housing.receiveShadow = true;
-      scene.add(housing);
-      staticSolidMeshes.push(housing);
-
-      // Department-appropriate collar & base skirt around bulkhead shaft
       const collarMat =
         shaftDept === 'research'
           ? deptMats.researchStainlessMat
@@ -927,14 +1179,54 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
         kind: 'shaft',
         tag: `shaft_${id}`,
       });
+    }
+
+    // 3. Department-specific interior depth architecture & restrained practical lighting inside the alcove
+    const backWallInner = alcoveStart + alcoveDepth - wallThick - 0.06;
+    const innerHalfW = halfW - wallThick - 0.08;
+    const trimAccent =
+      winDept === 'research'
+        ? deptMats.researchStainlessMat
+        : winDept === 'military'
+          ? deptMats.militarySteelMat
+          : deptMats.industrialBeamMat;
+    // Keep side props off the open corner doorway when entranceType === 'around_corner'
+    const safePropSide = entranceType === 'around_corner' ? -turnSign : 1;
+
+    if (isExteriorWin) {
+      // Exterior security breach: perimeter fence rail, concrete barrier & dim bollard light
+      addAlcovePart(backWallInner - 0.10, 0.55, 0, 0.22, 1.10, innerHalfW * 1.9, trimMat, false);
+      addAlcovePart(backWallInner - 0.10, 1.75, 0, 0.06, 0.08, innerHalfW * 1.9, deptMats.militarySteelMat, false);
+      addAlcovePart(backWallInner - 0.10, 2.25, 0, 0.06, 0.08, innerHalfW * 1.9, deptMats.militarySteelMat, false);
+      addAlcovePart(alcoveStart + 1.05, 0.95, -innerHalfW + 0.12, 0.16, 1.15, 0.16, trimMat, false);
+      addAlcovePart(alcoveStart + 1.05, 1.56, -innerHalfW + 0.12, 0.12, 0.10, 0.12, alcoveLampMat, false);
+    } else if (winDept === 'research') {
+      // Research lab alcove: back bulkhead lab door + observation glass + side equipment bench + sterile overhead strip
+      addAlcovePart(backWallInner - 0.04, 1.08, 0, 0.08, 2.12, 1.16, winDoorPanelMat, false);
+      addAlcovePart(backWallInner - 0.06, 1.52, 0, 0.05, 0.52, 0.72, winGlassDarkMat, false);
+      addAlcovePart(backWallInner - 0.04, 2.18, 0, 0.10, 0.10, 1.28, trimAccent, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.56, 0.44, safePropSide * (innerHalfW - 0.18), 1.15, 0.88, 0.30, trimAccent, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.50, 2.74, 0, 0.34, 0.06, 1.24, trimAccent, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.50, 2.70, 0, 0.22, 0.04, 1.12, alcoveLampMat, false);
+    } else if (winDept === 'military') {
+      // Military/security corridor alcove: reinforced steel door + side locker/crate + warm bulkhead sconce
+      addAlcovePart(backWallInner - 0.04, 1.08, 0, 0.09, 2.12, 1.18, winDoorPanelMat, false);
+      addAlcovePart(backWallInner - 0.05, 1.12, 0, 0.06, 0.14, 1.16, deptMats.militaryOliveMat, false);
+      addAlcovePart(backWallInner - 0.04, 2.18, 0, 0.12, 0.12, 1.30, trimAccent, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.58, 0.96, -safePropSide * (innerHalfW - 0.18), 0.85, 1.92, 0.30, deptMats.militaryOliveMat, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.48, 2.72, 0, 0.30, 0.08, 0.95, trimAccent, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.48, 2.67, 0, 0.18, 0.05, 0.82, alcoveLampMat, false);
     } else {
-      // Exterior perimeter recessed alcove behind window
-      const alcove = new THREE.Mesh(
-        new THREE.BoxGeometry(isEW ? winW + 0.4 : 2.6, 2.8, isEW ? 2.6 : winW + 0.4),
-        new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.95 })
-      );
-      alcove.position.set(x - inwardX * 1.5, 1.4, z - inwardZ * 1.5);
-      scene.add(alcove);
+      // Industrial / Containment / Reactor / Warehouse alcove: steel rib arch, side conduit pipes, back maintenance hatch
+      addAlcovePart(backWallInner - 0.04, 1.05, 0, 0.10, 2.06, 1.20, winDoorPanelMat, false);
+      addAlcovePart(backWallInner - 0.06, 1.05, 0, 0.06, 0.12, 1.14, redAccentMat, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.44, 1.38, -safePropSide * (innerHalfW - 0.10), 0.12, 2.70, 0.12, trimAccent, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.64, 1.38, -safePropSide * (innerHalfW - 0.10), 0.10, 2.70, 0.10, trimMat, false);
+      if (entranceType !== 'around_corner') {
+        addAlcovePart(alcoveStart + alcoveDepth * 0.54, 1.38, innerHalfW - 0.10, 0.12, 2.70, 0.12, trimAccent, false);
+      }
+      addAlcovePart(alcoveStart + alcoveDepth * 0.48, 2.72, 0, 0.32, 0.08, 1.05, trimAccent, false);
+      addAlcovePart(alcoveStart + alcoveDepth * 0.48, 2.67, 0, 0.20, 0.05, 0.92, alcoveLampMat, false);
     }
 
     // Steel window frame
@@ -963,13 +1255,32 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       plankMeshes.push(plank);
     }
 
-    // Subtle red eerie emissive backlight strip inside window alcove (zero dynamic PointLight cost)
-    const winGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(isEW ? winW * 0.72 : 0.08, 0.14, isEW ? 0.08 : winW * 0.72),
-      redAccentMat
-    );
-    winGlow.position.set(x - inwardX * 0.85, 1.92, z - inwardZ * 0.85);
-    scene.add(winGlow);
+    // Compute layout-matched spawn point & approach waypoints
+    const sillPt = alcoveWorld(0.78, 0);
+    let spawnPt = alcoveWorld(isInteriorShaft ? 1.72 : 2.55, 0);
+    let spawnY = 0;
+    const approachWaypoints: Array<{ x: number; y: number; z: number }> = [];
+
+    if (entranceType === 'around_corner') {
+      // Spawn completely out of sight inside the side corridor wing, then round the corner to the window
+      spawnPt = alcoveWorld(2.55, turnSign * (halfW + 1.45));
+      const cornerPivot = alcoveWorld(2.40, turnSign * 0.28);
+      approachWaypoints.push(
+        { x: cornerPivot.x, y: 0, z: cornerPivot.z },
+        { x: sillPt.x, y: 0, z: sillPt.z }
+      );
+    } else if (entranceType === 'ground_emerge') {
+      // Spawn down inside the recessed utility pit / drainage trench, climb up onto the ledge, then step to window
+      spawnPt = alcoveWorld(isInteriorShaft ? 1.56 : 2.08, 0);
+      spawnY = -1.22;
+      const ledgePt = alcoveWorld(isInteriorShaft ? 1.02 : 1.24, 0);
+      approachWaypoints.push(
+        { x: ledgePt.x, y: 0, z: ledgePt.z },
+        { x: sillPt.x, y: 0, z: sillPt.z }
+      );
+    } else {
+      approachWaypoints.push({ x: sillPt.x, y: 0, z: sillPt.z });
+    }
 
     windows.push({
       id,
@@ -978,8 +1289,11 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       z,
       inwardX,
       inwardZ,
-      spawnX: x - inwardX * (isInteriorShaft ? 1.55 : 2.1),
-      spawnZ: z - inwardZ * (isInteriorShaft ? 1.55 : 2.1),
+      spawnX: spawnPt.x,
+      spawnY,
+      spawnZ: spawnPt.z,
+      entranceType,
+      approachWaypoints,
       planks: 4,
       maxPlanks: 4,
       plankMeshes,
@@ -1127,7 +1441,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     minZ: number,
     maxZ: number,
     y: number,
-    railEdges: Array<'N' | 'S' | 'E' | 'W'> = []
+    railEdges: Array<'N' | 'S' | 'E' | 'W'> = [],
+    baseFloorY = 0
   ) => {
     const sx = maxX - minX;
     const sz = maxZ - minZ;
@@ -1140,15 +1455,15 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     scene.add(deck);
     staticSolidMeshes.push(deck);
 
-    // Solid steel support columns grounding the platform cleanly to the floor (y=0)
-    const legH = Math.max(0.2, y - 0.22);
+    // Solid steel support columns grounding the platform cleanly to baseFloorY
+    const legH = Math.max(0.2, y - baseFloorY - 0.22);
     const legGeo = new THREE.BoxGeometry(0.22, legH, 0.22);
     const xs = sx > 8 ? [minX + 0.25, cx, maxX - 0.25] : [minX + 0.25, maxX - 0.25];
     const zs = sz > 8 ? [minZ + 0.25, cz, maxZ - 0.25] : [minZ + 0.25, maxZ - 0.25];
     for (const lx of xs) {
       for (const lz of zs) {
         const leg = new THREE.Mesh(legGeo, trimMat);
-        leg.position.set(lx, legH * 0.5, lz);
+        leg.position.set(lx, baseFloorY + legH * 0.5, lz);
         leg.castShadow = true;
         leg.receiveShadow = true;
         scene.add(leg);
@@ -1301,8 +1616,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       }
     }
 
-    // Individual steel treads with safety hazard nosing strips
+    // Individual steel treads with safety hazard nosing strips (supports negative subterranean elevations)
     const stepLen = len / steps;
+    const baseMinY = Math.min(y0, y1);
     for (let i = 0; i < steps; i++) {
       const t = (i + 0.5) / steps;
       const stepY = y0 + dy * t;
@@ -1313,7 +1629,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       const treadD = rampAxis === 'z' ? stepLen + 0.04 : sz - 0.14;
 
       const tread = new THREE.Mesh(new THREE.BoxGeometry(treadW, riserH, treadD), propSteelMat);
-      tread.position.set(treadX, Math.max(riserH * 0.5, stepY - riserH * 0.5), treadZ);
+      tread.position.set(treadX, Math.max(baseMinY + riserH * 0.5, stepY - riserH * 0.5), treadZ);
       tread.castShadow = true;
       tread.receiveShadow = true;
       scene.add(tread);
@@ -1390,9 +1706,32 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addCatwalkGuardrail('rail_archives_n_w', 32.0, -18.12, 35.55, -18.12, 1.50);
   addCatwalkGuardrail('rail_archives_w_s', 32.08, -15.35, 32.08, -13.6, 1.50);
 
-  // --- ZONE 9: CONTAINMENT WING (x: 10..34, z: -47..-31) ---
+  // --- ZONE 9: CONTAINMENT WING (x: 10..34, z: -47..-31, Y = 0.0m) ---
+  // Restored clean north wall: solid perimeter flanking the Sub-Level Zero descent bulkhead (x: 15.8..20.4)
+  // and win_containment_north (x: 20.4..26.8). Containment Cells A & B are now genuinely subterranean at Y = -8.0m!
   addWindowWall('win_containment_east', 'containment', 34, -47, 34, -31, -39.0, -1, 0);
-  addWindowWall('win_containment_north', 'containment', 10, -47, 34, -47, 22.0, 0, 1);
+  addWall(10, -47, 15.8, -47);
+  addDoorWall('door_sublevel_entrance', 'SUB-LEVEL ZERO', 2000, true, ['containment', 'sublevel_zero'], 15.8, -47, 20.4, -47, 18.2);
+  addWindowWall('win_containment_north', 'containment', 20.4, -47, 26.8, -47, 22.0, 0, 1);
+  addWall(26.8, -47, 34, -47);
+
+  // Shared clear low-glare observation glass material for Sub-Level Zero cells & viewports
+  const cellAGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xa8e4f4,
+    emissive: 0x0a222c,
+    emissiveIntensity: 0.12,
+    roughness: 0.28,
+    metalness: 0.06,
+    transparent: true,
+    opacity: 0.13,
+    depthWrite: false,
+  });
+  cellAGlassMat.userData.isOpticMaterial = true;
+
+  // Attach Vance (Subject 04, subterranean Cell A at Y = -8.0m) & Julian (Subject 07, subterranean Cell B at Y = -8.0m)
+  scene.add(vanceController.group);
+  scene.add(julianController.group);
+
   // West wall connects to Reactor Complex (2000 pts, power req)
   addDoorWall('door_containment_reactor', 'REACTOR COMPLEX', 2000, true, ['containment', 'reactor'], 10, -47, 10, -37, -42.0);
   // Upper Observation Gallery overlooking Containment Wing & Central Testing Chamber viewport (y=1.60m) with wide dual stairwells
@@ -1768,6 +2107,22 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   prototypeBeam.visible = false;
   lockerRoot.add(prototypeBeam);
 
+  // Subtle holographic tier ring at the locker bay opening (reused, zero runtime allocations)
+  const rarityRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.56, 0.018, 8, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xffaa33,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  rarityRing.rotation.x = Math.PI / 2;
+  rarityRing.position.set(0, 0.92, 0);
+  rarityRing.visible = false;
+  lockerRoot.add(rarityRing);
+
   const lockerLight = new THREE.PointLight(0x28d6ff, 4.5, 8.5, 1.6);
   lockerLight.position.set(0, 1.4, 0.4);
   lockerRoot.add(lockerLight);
@@ -1797,12 +2152,15 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     timer: 0,
     rolledWeaponId: null,
     rolledIsPrototype: false,
+    activeUserId: null,
     usesAtLocation: 0,
+    totalRelocations: 0,
     locationIndex: 0,
     root: lockerRoot,
     lid: lidNode,
     previewGroup,
     prototypeBeam,
+    rarityRing,
     light: lockerLight,
     collider: lockerCollider,
   };
@@ -1828,6 +2186,21 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   ocPreviewGroup.position.set(0, 1.28, 0.16);
   ocRoot.add(ocPreviewGroup);
 
+  // Rotating electromagnetic containment ring inside Overclock Station forge bay
+  const ocForgeRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.46, 0.020, 8, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  ocForgeRing.position.set(0, 1.32, 0.18);
+  ocForgeRing.visible = false;
+  ocRoot.add(ocForgeRing);
+
   const ocLight = new THREE.PointLight(0x22d6ff, 0.4, 11.0, 1.6);
   ocLight.position.set(0, 1.8, 1.1);
   ocRoot.add(ocLight);
@@ -1851,8 +2224,10 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     state: 'idle',
     timer: 0,
     storedWeapon: null,
+    transformedMeshShown: false,
     root: ocRoot,
     previewGroup: ocPreviewGroup,
+    forgeRing: ocForgeRing,
     light: ocLight,
     collider: ocCollider,
   };
@@ -1899,14 +2274,34 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
 
   // Grounded industrial equipment crate / pedestal stand for resting dossiers, coils, and buildable parts
   const addSupportCrate = (id: string, x: number, z: number, baseY: number, height = 0.78, sx = 0.76, sz = 0.64, solid = true) => {
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(sx, height, sz), propSteelMat);
-    crate.position.set(x, baseY + height * 0.5, z);
+    const cg = new THREE.Group();
+    cg.position.set(x, baseY, z);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(sx - 0.04, height - 0.06, sz - 0.04), propSteelMat);
+    crate.position.y = height * 0.5;
     crate.castShadow = true;
     crate.receiveShadow = true;
-    scene.add(crate);
-    const topTrim = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.04, 0.05, sz + 0.04), trimMat);
-    topTrim.position.set(x, baseY + height - 0.025, z);
-    scene.add(topTrim);
+    cg.add(crate);
+    // Reinforced corner bumper posts & top/bottom rim framing
+    for (const cx of [-(sx * 0.5 - 0.03), sx * 0.5 - 0.03]) {
+      for (const cz of [-(sz * 0.5 - 0.03), sz * 0.5 - 0.03]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, height, 0.06), trimMat);
+        post.position.set(cx, height * 0.5, cz);
+        cg.add(post);
+      }
+    }
+    const topLid = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.02, 0.055, sz + 0.02), trimMat);
+    topLid.position.y = height - 0.0275;
+    topLid.receiveShadow = true;
+    const baseRim = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.02, 0.05, sz + 0.02), trimMat);
+    baseRim.position.y = 0.025;
+    // Front/back latch clasps
+    for (const lz of [-sz * 0.5, sz * 0.5]) {
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.03), hazardNosingMat);
+      latch.position.set(0, height - 0.11, lz);
+      cg.add(latch);
+    }
+    cg.add(topLid, baseRim);
+    scene.add(cg);
     supportSurfaces.push({
       id,
       minX: x - sx * 0.5,
@@ -2160,6 +2555,31 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       termLight.intensity = mode === 'complete' ? 2.8 : 2.2;
     };
 
+    const setBlackboxScreen = (header: string, statusLine: string, accentHex: number) => {
+      const hexStr = `#${accentHex.toString(16).padStart(6, '0')}`;
+      sCtx.fillStyle = '#071314';
+      sCtx.fillRect(0, 0, 320, 192);
+      sCtx.strokeStyle = hexStr;
+      sCtx.lineWidth = 3;
+      sCtx.strokeRect(6, 6, 308, 180);
+      sCtx.fillStyle = hexStr;
+      sCtx.font = 'bold 16px monospace';
+      sCtx.fillText(header, 16, 42, 288);
+      sCtx.fillStyle = '#d4eee8';
+      sCtx.font = 'bold 13px monospace';
+      sCtx.fillText(statusLine, 16, 86, 288);
+      sCtx.fillStyle = '#7ba89e';
+      sCtx.font = '12px monospace';
+      sCtx.fillText('SECONDARY CARRIER // BAND 09', 16, 132, 288);
+      sCtx.fillText('FACILITY 09 BLACKBOX RELAY', 16, 158, 288);
+      screenTexture.needsUpdate = true;
+      screenMat.emissive.setHex(accentHex);
+      ledMat.color.setHex(accentHex);
+      ledMat.emissive.setHex(accentHex);
+      termLight.color.setHex(accentHex);
+      termLight.intensity = 2.6;
+    };
+
     const terminal: ProjectEchoTerminalDef = {
       id: 'echo_research_terminal',
       label: 'RESEARCH TERMINAL',
@@ -2174,6 +2594,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       ledMat,
       light: termLight,
       updateScreen,
+      setBlackboxScreen,
     };
 
     // 2. Three Environmental Investigation Clues (Research Wing, Military Barracks, Power Station)
@@ -2201,37 +2622,95 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       g.position.set(cfg.x, cfg.y, cfg.z);
       g.rotation.y = cfg.rotY;
 
-      // Dossier binder / clipboard base
-      const binder = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.026, 0.28),
-        new THREE.MeshStandardMaterial({ color: cfg.folderColor, roughness: 0.75, metalness: 0.15 })
-      );
-      binder.position.y = 0.013;
+      // High-res printed dossier sheet texture tailored to this clue's header & category
+      const docCanvas = document.createElement('canvas');
+      docCanvas.width = 384;
+      docCanvas.height = 480;
+      const dCtx = docCanvas.getContext('2d')!;
+      dCtx.fillStyle = '#e2dac2';
+      dCtx.fillRect(0, 0, 384, 480);
+      dCtx.strokeStyle = 'rgba(65,52,38,0.28)';
+      dCtx.lineWidth = 8;
+      dCtx.strokeRect(4, 4, 376, 472);
+      dCtx.fillStyle = '#181e24';
+      dCtx.fillRect(20, 20, 344, 44);
+      dCtx.fillStyle = `#${cfg.accentColor.toString(16).padStart(6, '0')}`;
+      dCtx.fillRect(20, 60, 344, 6);
+      dCtx.fillStyle = '#eef4f8';
+      dCtx.font = 'bold 17px monospace';
+      dCtx.fillText(cfg.category, 30, 48, 324);
+      dCtx.fillStyle = '#242a30';
+      dCtx.font = 'bold 13px monospace';
+      dCtx.fillText(cfg.label, 24, 92, 336);
+      dCtx.font = '12px monospace';
+      for (let li = 0; li < 9; li++) {
+        const ly = 122 + li * 24;
+        if (li === 3 || li === 7) {
+          dCtx.fillStyle = '#161a1e';
+          dCtx.fillRect(24, ly - 10, 210 + (li % 2) * 55, 12);
+          dCtx.fillStyle = '#242a30';
+        } else {
+          dCtx.fillRect(24, ly - 6, 260 + ((li * 37) % 68), 3);
+        }
+      }
+      dCtx.strokeStyle = '#a42620';
+      dCtx.lineWidth = 2.5;
+      dCtx.strokeRect(210, 392, 146, 36);
+      dCtx.fillStyle = '#a42620';
+      dCtx.font = 'bold 16px monospace';
+      dCtx.fillText('CLASSIFIED', 228, 416);
+      const docTex = new THREE.CanvasTexture(docCanvas);
+      docTex.colorSpace = THREE.SRGBColorSpace;
+
+      const jacketMat = new THREE.MeshStandardMaterial({ color: cfg.folderColor, roughness: 0.78, metalness: 0.12 });
+      // Heavy folder jacket base + raised index tab on upper-left edge
+      const binder = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.018, 0.30), jacketMat);
+      binder.position.y = 0.009;
+      binder.castShadow = true;
+      binder.receiveShadow = true;
       g.add(binder);
 
-      // Printed report sheet resting on top
-      const sheet = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 0.012, 0.22),
-        new THREE.MeshStandardMaterial({
-          color: 0xded6be,
-          emissive: 0x262218,
-          emissiveIntensity: 0.35,
-          roughness: 0.85,
-        })
+      const folderTab = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.045), jacketMat);
+      folderTab.position.set(-0.11, 0.010, -0.165);
+      g.add(folderTab);
+
+      // Lower offset sheet + top printed report sheet with real thickness
+      const underSheet = new THREE.Mesh(
+        new THREE.BoxGeometry(0.29, 0.008, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0xd2cab2, roughness: 0.88, metalness: 0.0 })
       );
-      sheet.position.set(0.01, 0.032, 0.0);
-      sheet.rotation.y = 0.08;
+      underSheet.position.set(-0.015, 0.022, 0.006);
+      underSheet.rotation.y = -0.06;
+      g.add(underSheet);
+
+      const topSheetMat = new THREE.MeshStandardMaterial({
+        map: docTex,
+        emissive: 0x262218,
+        emissiveIntensity: 0.28,
+        roughness: 0.84,
+        metalness: 0.0,
+      });
+      const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.008, 0.23), topSheetMat);
+      sheet.position.set(0.012, 0.030, -0.004);
+      sheet.rotation.y = 0.07;
       g.add(sheet);
 
-      // Subtle compact status beacon pin so players notice the record when nearby (no floating marker)
+      // Brushed metal clipboard clasp + compact status beacon LED pin
+      const steelClasp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.014, 0.038),
+        new THREE.MeshStandardMaterial({ color: 0x7b8590, roughness: 0.34, metalness: 0.82 })
+      );
+      steelClasp.position.set(0.0, 0.040, -0.105);
+      g.add(steelClasp);
+
       const indicatorMat = new THREE.MeshStandardMaterial({
         color: cfg.accentColor,
         emissive: cfg.accentColor,
         emissiveIntensity: 1.6,
         roughness: 0.3,
       });
-      const clip = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.022, 0.035), indicatorMat);
-      clip.position.set(0, 0.042, -0.105);
+      const clip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.016, 10), indicatorMat);
+      clip.position.set(0.045, 0.048, -0.105);
       g.add(clip);
 
       scene.add(g);
@@ -2609,8 +3088,35 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   });
 
   // ============================================================
-  // BUILDABLE PARTS (9 PARTS ACROSS FACILITY) & 3 WORKBENCHES
+  // BUILDABLE PARTS (9 BESPOKE MANUFACTURED COMPONENTS) & 3 WORKBENCHES
   // ============================================================
+  const partSteelMat = new THREE.MeshStandardMaterial({ color: 0x454f5a, roughness: 0.34, metalness: 0.78 });
+  const partDarkSteelMat = new THREE.MeshStandardMaterial({ color: 0x262c33, roughness: 0.48, metalness: 0.72 });
+  const partOliveMat = new THREE.MeshStandardMaterial({ color: 0x3f4a3c, roughness: 0.64, metalness: 0.38 });
+  const partCopperMat = new THREE.MeshStandardMaterial({ color: 0xb86d3b, roughness: 0.32, metalness: 0.86 });
+  const partBrassMat = new THREE.MeshStandardMaterial({ color: 0xb89a50, roughness: 0.34, metalness: 0.82 });
+  const partRubberMat = new THREE.MeshStandardMaterial({ color: 0x1b1e22, roughness: 0.88, metalness: 0.08 });
+  const partCeramicMat = new THREE.MeshStandardMaterial({ color: 0xc8c4b8, roughness: 0.42, metalness: 0.08 });
+  const partPcbMat = new THREE.MeshStandardMaterial({ color: 0x1c5238, roughness: 0.46, metalness: 0.25 });
+  const partGlassCyanMat = new THREE.MeshStandardMaterial({
+    color: 0x62e2ff,
+    emissive: 0x145268,
+    emissiveIntensity: 0.65,
+    roughness: 0.14,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.68,
+  });
+  const partGlassQuartzMat = new THREE.MeshStandardMaterial({
+    color: 0xd0a8ff,
+    emissive: 0x3b1866,
+    emissiveIntensity: 0.55,
+    roughness: 0.12,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.58,
+  });
+
   const addBuildablePart = (
     id: string,
     buildableId: BuildableId,
@@ -2631,16 +3137,175 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
     const g = new THREE.Group();
     g.position.set(x, finalY, z);
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.24, 0.28),
-      new THREE.MeshStandardMaterial({ color: 0x3b444e, roughness: 0.35, metalness: 0.72 })
-    );
-    const glow = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.14, 0),
-      new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 2.2 })
-    );
-    glow.position.y = 0.16;
-    g.add(body, glow);
+
+    const accentLedMat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: 1.85,
+      roughness: 0.25,
+      metalness: 0.2,
+    });
+
+    if (id === 'part_shield_1') {
+      // Reinforced Armor Plate: angled steel ballistic plate + bolted ribs + viewport cutout frame
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.06), partSteelMat);
+      plate.rotation.x = -0.32;
+      plate.position.y = 0.05;
+      const ribL = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.32, 0.085), partDarkSteelMat);
+      ribL.position.set(-0.15, 0.05, 0.01);
+      ribL.rotation.x = -0.32;
+      const ribR = ribL.clone();
+      ribR.position.x = 0.15;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.05, 0.07), hazardNosingMat);
+      stripe.position.set(0, -0.05, 0.03);
+      stripe.rotation.x = -0.32;
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.025, 0.03), accentLedMat);
+      led.position.set(0, 0.15, 0.02);
+      g.add(plate, ribL, ribR, stripe, led);
+    } else if (id === 'part_shield_2') {
+      // Viewport Glass Core: titanium bezel housing laminated cyan ballistic glass + corner bolts
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.24, 0.10), partDarkSteelMat);
+      frame.position.y = 0.04;
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.115), partGlassCyanMat);
+      glass.position.y = 0.04;
+      const rimGlow = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.018, 0.12), accentLedMat);
+      rimGlow.position.set(0, 0.125, 0);
+      g.add(frame, glass, rimGlow);
+      for (const bx of [-0.17, 0.17]) {
+        for (const by of [-0.05, 0.13]) {
+          const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.125, 6), partBrassMat);
+          bolt.rotation.x = Math.PI / 2;
+          bolt.position.set(bx, by, 0);
+          g.add(bolt);
+        }
+      }
+    } else if (id === 'part_shield_3') {
+      // Hydraulic Grip Frame: twin brushed-steel hydraulic pistons + rubberized dual-handle grip
+      const manifold = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.10, 0.18), partDarkSteelMat);
+      manifold.position.y = -0.02;
+      for (const px of [-0.11, 0.11]) {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.24, 10), partSteelMat);
+        cyl.position.set(px, 0.10, 0);
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.12, 8), partBrassMat);
+        rod.position.set(px, 0.22, 0);
+        g.add(cyl, rod);
+      }
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.28, 10), partRubberMat);
+      grip.rotation.z = Math.PI / 2;
+      grip.position.set(0, 0.24, 0);
+      const statusBar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.024, 0.04), accentLedMat);
+      statusBar.position.set(0, 0.01, 0.095);
+      g.add(manifold, grip, statusBar);
+    } else if (id === 'part_defense_1') {
+      // Arc Capacitor Coil: copper-wound induction cylinder + ceramic insulator rings + brass terminals
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.07, 12), partDarkSteelMat);
+      base.position.y = -0.05;
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.26, 12), partCopperMat);
+      core.position.y = 0.09;
+      for (const ry of [0.02, 0.10, 0.18]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.018, 8, 14), partCeramicMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = ry;
+        g.add(ring);
+      }
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.04, 12), partSteelMat);
+      cap.position.y = 0.24;
+      for (const tx of [-0.06, 0.06]) {
+        const term = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.08, 8), partBrassMat);
+        term.position.set(tx, 0.28, 0);
+        g.add(term);
+      }
+      const arcCore = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.05, 10), accentLedMat);
+      arcCore.position.y = 0.275;
+      g.add(base, core, cap, arcCore);
+    } else if (id === 'part_defense_2') {
+      // Targeting Sensor Array: olive tactical optics housing + twin recessed lenses + laser hood
+      const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.13, 0.08, 10), partDarkSteelMat);
+      mount.position.y = -0.04;
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.24), partOliveMat);
+      housing.position.y = 0.08;
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.28), partDarkSteelMat);
+      hood.position.set(0, 0.18, 0.02);
+      const lensMain = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12), partGlassCyanMat);
+      lensMain.rotation.x = Math.PI / 2;
+      lensMain.position.set(-0.06, 0.08, 0.12);
+      const lensLaser = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.05, 10), accentLedMat);
+      lensLaser.rotation.x = Math.PI / 2;
+      lensLaser.position.set(0.08, 0.08, 0.12);
+      g.add(mount, housing, hood, lensMain, lensLaser);
+    } else if (id === 'part_defense_3') {
+      // Stabilizer Tripod Base: central machined hub + 3 angled steel tripod legs + rubber feet
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.14, 12), partSteelMat);
+      hub.position.y = 0.10;
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 10), accentLedMat);
+      collar.position.y = 0.19;
+      g.add(hub, collar);
+      for (let i = 0; i < 3; i++) {
+        const ang = (i * Math.PI * 2) / 3;
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.26, 0.045), partDarkSteelMat);
+        leg.position.set(Math.cos(ang) * 0.14, 0.02, Math.sin(ang) * 0.14);
+        leg.rotation.z = -Math.cos(ang) * 0.52;
+        leg.rotation.x = Math.sin(ang) * 0.52;
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.03, 8), partRubberMat);
+        foot.position.set(Math.cos(ang) * 0.21, -0.07, Math.sin(ang) * 0.21);
+        g.add(leg, foot);
+      }
+    } else if (id === 'part_exp_1') {
+      // Resonance Emitter Core: ribbed containment cylinder + quartz chamber + plasma filament + brass caps
+      const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.14, 0.07, 12), partBrassMat);
+      botCap.position.y = -0.04;
+      const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 12), partBrassMat);
+      topCap.position.y = 0.25;
+      const quartz = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.24, 14), partGlassQuartzMat);
+      quartz.position.y = 0.105;
+      const filament = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.20, 10), accentLedMat);
+      filament.position.y = 0.105;
+      g.add(botCap, topCap, quartz, filament);
+      for (let i = 0; i < 4; i++) {
+        const ang = (i * Math.PI) / 2;
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.28, 6), partDarkSteelMat);
+        strut.position.set(Math.cos(ang) * 0.12, 0.105, Math.sin(ang) * 0.12);
+        g.add(strut);
+      }
+    } else if (id === 'part_exp_2') {
+      // Archive Frequency Matrix: slotted aluminum rack module + green PCB daughter cards + diagnostic LED bar
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.20, 0.26), partSteelMat);
+      chassis.position.y = 0.06;
+      const face = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.15, 0.02), partDarkSteelMat);
+      face.position.set(0, 0.06, 0.13);
+      for (let c = 0; c < 3; c++) {
+        const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.14, 0.22), partPcbMat);
+        pcb.position.set(-0.09 + c * 0.09, 0.18, 0);
+        const edge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.025, 0.22), partBrassMat);
+        edge.position.set(-0.09 + c * 0.09, 0.255, 0);
+        g.add(pcb, edge);
+      }
+      const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.026, 0.026), accentLedMat);
+      ledBar.position.set(0, 0.09, 0.142);
+      g.add(chassis, face, ledBar);
+    } else {
+      // Containment Field Cell (part_exp_3 & fallback): pressurized energy canister + roll-cage + pressure gauge
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.30, 14), partDarkSteelMat);
+      tank.position.y = 0.09;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.126, 0.126, 0.10, 14), accentLedMat);
+      band.position.y = 0.09;
+      const topRim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.016, 6, 14), partSteelMat);
+      topRim.rotation.x = Math.PI / 2;
+      topRim.position.y = 0.24;
+      const botRim = topRim.clone();
+      botRim.position.y = -0.05;
+      const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.03, 10), partCeramicMat);
+      gauge.rotation.x = Math.PI / 2;
+      gauge.position.set(0, 0.19, 0.125);
+      g.add(tank, band, topRim, botRim, gauge);
+    }
+
+    g.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
     scene.add(g);
     const light = new THREE.PointLight(colorHex, 2.2, 4.8, 1.8);
     light.position.set(x, finalY + 0.3, z);
@@ -2663,30 +3328,134 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addBuildablePart('part_exp_2', 'experimental_equipment', 'Archive Frequency Matrix', 'archives', 36.5, 0.94, -26.5, 0xc05cff, 0, true);
   addBuildablePart('part_exp_3', 'experimental_equipment', 'Containment Field Cell', 'containment', 28.5, 0.94, -42.0, 0xc05cff, 0, true);
 
-  // Buildable Workbenches (3 workbenches across facility, clear of all window shafts & doors)
-  const addWorkbench = (id: string, label: string, zone: ZoneId, x: number, z: number, facing: number) => {
+  // Technical blueprint mat canvas texture shared across all 3 fabrication workbenches
+  const makeBlueprintMatTexture = (label: string): THREE.CanvasTexture => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const bx = c.getContext('2d')!;
+    bx.fillStyle = '#0e2842';
+    bx.fillRect(0, 0, 512, 256);
+    bx.strokeStyle = 'rgba(110, 210, 255, 0.22)';
+    bx.lineWidth = 1;
+    for (let gx = 16; gx < 512; gx += 24) {
+      bx.beginPath();
+      bx.moveTo(gx, 10);
+      bx.lineTo(gx, 246);
+      bx.stroke();
+    }
+    for (let gy = 16; gy < 256; gy += 24) {
+      bx.beginPath();
+      bx.moveTo(10, gy);
+      bx.lineTo(502, gy);
+      bx.stroke();
+    }
+    bx.strokeStyle = '#7ce2ff';
+    bx.lineWidth = 2.5;
+    bx.strokeRect(12, 12, 488, 232);
+    // Schematic assembly diagrams (shield + arc coil + emitter)
+    bx.strokeRect(34, 46, 118, 150);
+    bx.strokeRect(52, 72, 82, 44);
+    bx.beginPath();
+    bx.arc(256, 124, 54, 0, Math.PI * 2);
+    bx.stroke();
+    bx.beginPath();
+    bx.arc(256, 124, 24, 0, Math.PI * 2);
+    bx.stroke();
+    bx.strokeRect(356, 56, 116, 134);
+    bx.beginPath();
+    bx.moveTo(356, 124);
+    bx.lineTo(472, 124);
+    bx.stroke();
+    bx.fillStyle = '#c8f2ff';
+    bx.font = 'bold 16px monospace';
+    bx.fillText(`${label} // FABRICATION SCHEMATIC`, 24, 34);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+
+  // Buildable Workbenches (3 surface workbenches + 1 Sub-Level Zero XR-9 Prototype Workbench)
+  const addWorkbench = (
+    id: string,
+    label: string,
+    zone: ZoneId,
+    x: number,
+    z: number,
+    facing: number,
+    baseY = 0,
+    isXr9Workbench = false
+  ) => {
     const root = new THREE.Group();
-    root.position.set(x, 0, z);
+    root.position.set(x, baseY, z);
     root.rotation.y = facing;
-    const table = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.95, 0.85), propSteelMat);
-    table.position.y = 0.475;
-    table.castShadow = true;
-    table.receiveShadow = true;
-    root.add(table);
+
+    // Industrial steel frame: 4 sturdy corner legs + lower tool shelf + heavy wood/steel worktop
+    for (const lx of [-0.88, 0.88]) {
+      for (const lz of [-0.36, 0.36]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.90, 0.08), trimMat);
+        leg.position.set(lx, 0.45, lz);
+        leg.castShadow = true;
+        root.add(leg);
+      }
+    }
+    const lowerShelf = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.05, 0.74), propSteelMat);
+    lowerShelf.position.y = 0.24;
+    lowerShelf.receiveShadow = true;
+    const worktop = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.08, 0.88), propSteelMat);
+    worktop.position.y = 0.92;
+    worktop.castShadow = true;
+    worktop.receiveShadow = true;
+    const backLip = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.14, 0.05), trimMat);
+    backLip.position.set(0, 1.02, -0.42);
+    // Tabletop bench vise clamp & spare toolbox on lower shelf
+    const viseBase = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.10, 0.20), partDarkSteelMat);
+    viseBase.position.set(-0.78, 1.01, 0.26);
+    const viseJaw = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.05), redAccentMat);
+    viseJaw.position.set(-0.78, 1.06, 0.34);
+    const shelfBox = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.24, 0.32), redAccentMat);
+    shelfBox.position.set(0.42, 0.39, 0.0);
+    root.add(lowerShelf, worktop, backLip, viseBase, viseJaw, shelfBox);
+
+    if (isXr9Workbench) {
+      // Sub-Level Zero Chimera-0 diagnostic coil cradle & copper resonance cell charger props
+      const cradleBase = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.24), partDarkSteelMat);
+      cradleBase.position.set(0.62, 1.02, -0.18);
+      const copperCoilProp = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.06, 0.18, 10),
+        new THREE.MeshStandardMaterial({ color: 0xb86d44, roughness: 0.34, metalness: 0.84 })
+      );
+      copperCoilProp.rotation.z = Math.PI / 2;
+      copperCoilProp.position.set(0.62, 1.13, -0.18);
+      root.add(cradleBase, copperCoilProp);
+    }
+
     const blueprint = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.5, 0.65),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(label, 'CRAFT BUILDABLES', '#38d6f0') })
+      new THREE.PlaneGeometry(1.38, 0.66),
+      new THREE.MeshStandardMaterial({
+        map: makeBlueprintMatTexture(isXr9Workbench ? 'XR-9 // CHIMERA-0' : label),
+        roughness: 0.76,
+        metalness: 0.05,
+        emissive: 0x0b2236,
+        emissiveIntensity: 0.45,
+      })
     );
     blueprint.rotation.x = -Math.PI / 2;
-    blueprint.position.set(0, 0.96, 0);
+    blueprint.position.set(0.08, 0.964, 0.0);
     root.add(blueprint);
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(1.75, 0.48),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(label, 'WORKBENCH', '#38d6f0') })
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture(
+          label,
+          isXr9Workbench ? 'XR-9 PROTOTYPE ASSEMBLY' : 'WORKBENCH',
+          isXr9Workbench ? '#62e2f2' : '#38d6f0'
+        ),
+      })
     );
     sign.position.set(0, 1.85, 0);
     root.add(sign);
-    const light = new THREE.PointLight(0x38d6f0, 3.0, 6.5, 1.7);
+    const light = new THREE.PointLight(isXr9Workbench ? 0x62e2f2 : 0x38d6f0, 3.0, 6.5, 1.7);
     light.position.set(0, 1.7, 0.35);
     root.add(light);
     scene.add(root);
@@ -2699,16 +3468,20 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       maxX: x + hx,
       minZ: z - hz,
       maxZ: z + hz,
+      minY: baseY,
+      maxY: baseY + 1.2,
       kind: 'machine',
       tag: id,
     };
     colliders.push(col);
-    workbenches.push({ id, label, zone, x, z, facing, root, light, collider: col });
+    workbenches.push({ id, label, zone, x, y: baseY, z, facing, isXr9Workbench, root, light, collider: col });
   };
 
   addWorkbench('wb_ops', 'OPS WORKBENCH', 'ops', 13.2, 5.8, Math.PI);
   addWorkbench('wb_containment', 'CONTAINMENT WORKBENCH', 'containment', 25.5, -32.0, 0);
   addWorkbench('wb_reactor', 'REACTOR WORKBENCH', 'reactor', 8.6, -45.5, -Math.PI / 2);
+  // Sub-Level Zero Prototype Workbench (Research Operations south wall at Y = -8.0m, clear of archway & desk)
+  addWorkbench('wb_sublevel_zero', 'SUB-LEVEL WORKBENCH', 'sublevel_zero', 33.6, -79.85, Math.PI, -8.0, true);
 
   // ============================================================
   // STAGE 3: ROOM-BY-ROOM ENVIRONMENTAL STORYTELLING PROPS
@@ -2759,34 +3532,48 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     g.add(desk);
 
     const monitorL = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.32, 0.06), trimMat);
-    monitorL.position.set(-0.28, 1.08, -0.14);
-    monitorL.rotation.y = 0.14;
+    monitorL.position.set(-0.28, 1.09, -0.14);
+    monitorL.rotation.y = 0.12;
     const scrL = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.25), screenMat);
     scrL.position.set(0, 0, 0.035);
     monitorL.add(scrL);
 
     const monitorR = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.32, 0.06), trimMat);
-    monitorR.position.set(0.28, 1.08, -0.14);
-    monitorR.rotation.y = -0.14;
+    monitorR.position.set(0.28, 1.09, -0.14);
+    monitorR.rotation.y = -0.12;
     const scrR = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.25), screenMat);
     scrR.position.set(0, 0, 0.035);
     monitorR.add(scrR);
 
-    g.add(monitorL, monitorR);
+    // Grounded monitor stands & pedestals resting flush on desk surface (y = 0.88)
+    for (const sx of [-0.28, 0.28]) {
+      const neck = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.10, 0.05), trimMat);
+      neck.position.set(sx, 0.93, -0.14);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.025, 0.14), trimMat);
+      base.position.set(sx, 0.892, -0.13);
+      g.add(neck, base);
+    }
+
+    // Centered mechanical keyboard resting naturally in front of monitors
+    const kb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.14), trimMat);
+    kb.position.set(0, 0.895, 0.14);
+    kb.rotation.x = 0.08;
+
+    g.add(monitorL, monitorR, kb);
     scene.add(g);
+    const isSide = Math.abs(Math.sin(facing)) > 0.5;
+    const hx = isSide ? 0.34 : 0.70;
+    const hz = isSide ? 0.70 : 0.34;
     supportSurfaces.push({
       id,
-      minX: x - 0.7,
-      maxX: x + 0.7,
-      minZ: z - 0.4,
-      maxZ: z + 0.4,
+      minX: x - hx,
+      maxX: x + hx,
+      minZ: z - hz,
+      maxZ: z + hz,
       topY: baseY + 0.88,
     });
     if (solid) {
       staticSolidMeshes.push(g);
-      const isSide = Math.abs(Math.sin(facing)) > 0.5;
-      const hx = isSide ? 0.34 : 0.70;
-      const hz = isSide ? 0.70 : 0.34;
       colliders.push({
         minX: x - hx,
         maxX: x + hx,
@@ -2868,7 +3655,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   // ENVIRONMENTAL STORYTELLING PROP BUILDERS (ZERO POINT LIGHTS)
   // Decorative props never show interact prompts and stay grounded.
   // ============================================================
-  const addFloorMarking = (x: number, z: number, sx: number, sz: number, colorHex: number, opacity = 0.42) => {
+  const addFloorMarking = (x: number, z: number, sx: number, sz: number, colorHex: number, opacity = 0.42, baseY = 0) => {
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
@@ -2879,7 +3666,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     const makeBar = (bx: number, bz: number, w: number, d: number) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
       m.rotation.x = -Math.PI / 2;
-      m.position.set(bx, 0.018, bz);
+      m.position.set(bx, baseY + 0.018, bz);
       scene.add(m);
     };
     makeBar(x, z - sz * 0.5, sx, border);
@@ -2922,26 +3709,33 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       g.add(jar);
     }
     const scopeBase = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.22), trimMat);
-    scopeBase.position.set(0.38, 0.94, 0.04);
+    scopeBase.position.set(0.56, 0.94, -0.10);
     const scopeArm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.32, 8), propSteelMat);
-    scopeArm.position.set(0.38, 1.12, 0.0);
+    scopeArm.position.set(0.56, 1.12, -0.14);
     scopeArm.rotation.x = 0.22;
     g.add(scopeBase, scopeArm);
 
     const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.30, 0.06), trimMat);
-    monitor.position.set(0.02, 1.09, -0.22);
+    monitor.position.set(0.02, 1.10, -0.22);
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.23), screenBlueMat);
     scr.position.z = 0.034;
     monitor.add(scr);
-    g.add(monitor);
+    const monNeck = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.05), trimMat);
+    monNeck.position.set(0.02, 0.945, -0.22);
+    const monBase = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.024, 0.14), trimMat);
+    monBase.position.set(0.02, 0.912, -0.21);
+    const labKb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.028, 0.14), trimMat);
+    labKb.position.set(0.02, 0.914, 0.08);
+    labKb.rotation.x = 0.08;
+    g.add(monitor, monNeck, monBase, labKb);
 
     scene.add(g);
-    supportSurfaces.push({ id, minX: x - 0.88, maxX: x + 0.88, minZ: z - 0.45, maxZ: z + 0.45, topY: 0.9 });
+    const isSide = Math.abs(Math.sin(facing)) > 0.5;
+    const hx = isSide ? 0.44 : 0.92;
+    const hz = isSide ? 0.92 : 0.44;
+    supportSurfaces.push({ id, minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, topY: 0.9 });
     if (solid) {
       staticSolidMeshes.push(g);
-      const isSide = Math.abs(Math.sin(facing)) > 0.5;
-      const hx = isSide ? 0.44 : 0.92;
-      const hz = isSide ? 0.92 : 0.44;
       colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 1.25, kind: 'prop', tag: id });
     }
   };
@@ -2960,7 +3754,10 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     for (const lx of [-0.78, 0.78]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.76, 0.72), trimMat);
       leg.position.set(lx, 0.38, 0);
-      g.add(leg);
+      // Grounded horizontal bench support crossbars connecting legs to attached benches
+      const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 1.48), trimMat);
+      crossBar.position.set(lx, 0.39, 0);
+      g.add(leg, crossBar);
     }
     // Attached mess benches
     for (const bz of [-0.62, 0.62]) {
@@ -2984,9 +3781,18 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
   };
 
-  const addShelvingRack = (id: string, x: number, z: number, facing: number, width = 2.4, height = 2.25, solid = true) => {
+  const addShelvingRack = (
+    id: string,
+    x: number,
+    z: number,
+    facing: number,
+    width = 2.4,
+    height = 2.25,
+    solid = true,
+    baseY = 0
+  ) => {
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, baseY, z);
     g.rotation.y = facing;
 
     for (const px of [-width * 0.48, width * 0.48]) {
@@ -3023,7 +3829,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       const isSide = Math.abs(Math.sin(facing)) > 0.5;
       const hx = isSide ? 0.38 : width * 0.52;
       const hz = isSide ? width * 0.52 : 0.38;
-      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: height, kind: 'prop', tag: id });
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: baseY, maxY: baseY + height, kind: 'prop', tag: id });
     }
   };
 
@@ -3052,9 +3858,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
   };
 
-  const addElectricalCabinet = (id: string, x: number, z: number, facing: number, solid = true) => {
+  const addElectricalCabinet = (id: string, x: number, z: number, facing: number, solid = true, baseY = 0) => {
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, baseY, z);
     g.rotation.y = facing;
 
     const cab = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.05, 0.56), trimMat);
@@ -3083,7 +3889,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
       const isSide = Math.abs(Math.sin(facing)) > 0.5;
       const hx = isSide ? 0.34 : 0.62;
       const hz = isSide ? 0.62 : 0.34;
-      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 2.05, kind: 'prop', tag: id });
+      colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: baseY, maxY: baseY + 2.05, kind: 'prop', tag: id });
     }
   };
 
@@ -3165,20 +3971,27 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, minY: 0, maxY: 0.85, kind: 'prop', tag: id });
   };
 
-  // 1. Starting Lab: monitor rigs, specimen vials on existing benches + bio-monitor cabinet + decontamination floor marking
-  const labMon1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.08), trimMat);
-  labMon1.position.set(-4.6, 1.18, -4.1);
-  const labScr1 = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.28), screenBlueMat);
-  labScr1.position.z = 0.045;
-  labMon1.add(labScr1);
-  scene.add(labMon1);
+  // 1. Starting Lab: monitor rigs, keyboards & specimen equipment aligned along long working edges of lab benches
+  // West bench (-4.6, -3.8, 2.2 x 0.96 x 1.0): keyboard in front of the aligned CRT oscilloscope bank
+  const labKbWest = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.03, 0.15), trimMat);
+  labKbWest.position.set(-4.6, 0.975, -3.52);
+  labKbWest.rotation.x = 0.08;
+  scene.add(labKbWest);
+  // East bench (3.8, 6.15, 2.2 x 0.96 x 0.95): grounded monitor with stand + keyboard facing -Z into room
   const labMon2 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 0.08), trimMat);
-  labMon2.position.set(3.15, 1.18, 6.38);
+  labMon2.position.set(3.15, 1.21, 6.38);
   const labScr2 = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.26), screenGreenMat);
   labScr2.rotation.y = Math.PI;
   labScr2.position.z = -0.045;
   labMon2.add(labScr2);
-  scene.add(labMon2);
+  const labMon2Neck = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.05), trimMat);
+  labMon2Neck.position.set(3.15, 1.01, 6.38);
+  const labMon2Base = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.025, 0.15), trimMat);
+  labMon2Base.position.set(3.15, 0.972, 6.36);
+  const labKbEast = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.028, 0.14), trimMat);
+  labKbEast.position.set(3.15, 0.974, 6.04);
+  labKbEast.rotation.x = -0.08;
+  scene.add(labMon2, labMon2Neck, labMon2Base, labKbEast);
   addElectricalCabinet('lab_biomonitor_ne', 5.85, -6.35, 0, true);
   addFloorMarking(0, -1.2, 4.4, 3.2, 0x38c8ff, 0.32);
   addConduitPipe(-6.6, 3.85, -6.5, 6.6, 3.85, -6.5, 0.08);
@@ -3188,7 +4001,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addLockerBank('locker_barracks_nw', -8.2, 0, -20.35, 0, 1.4, 2.05, true);
   addLockerBank('locker_barracks_ne', 8.2, 0, -20.35, 0, 1.4, 2.05, true);
   addMessTable('barracks_mess_se', 7.8, -8.35, Math.PI, true);
-  addLockerBank('locker_barracks_sw', -3.6, 0, -7.55, 0, 1.4, 2.05, true);
+  addLockerBank('locker_barracks_sw', -3.6, 0, -7.55, Math.PI, 1.4, 2.05, true);
   addFloorMarking(0, -13.5, 5.2, 9.5, 0x6cb8ff, 0.26);
   addWallSign(3.2, 2.65, -7.28, Math.PI, 'MILITARY BARRACKS', 'QUARTERS & MESS HALL', '#6cb8ff');
 
@@ -3209,7 +4022,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addLockerBank('locker_ops_sw', 12.6, 0, -12.35, 0, 1.6, 2.05, true);
   addElectricalCabinet('ops_comms_sw', 10.2, 6.2, Math.PI, true);
   addFloorMarking(16.5, -7.2, 4.2, 3.0, 0x6cb8ff, 0.32);
-  addWallSign(23.72, 2.85, 3.4, -Math.PI / 2, 'MILITARY OPS', 'TACTICAL COMMAND DECK', '#6cb8ff');
+  addWallSign(23.72, 3.52, 3.4, -Math.PI / 2, 'MILITARY OPS', 'TACTICAL COMMAND DECK', '#6cb8ff');
 
   // 5. Underground Power Station: high-voltage conduits, transformer, switchgear & coolant drums
   addConduitPipe(-17.0, 2.2, -20.5, -17.0, 4.1, -20.5, 0.14);
@@ -3244,12 +4057,14 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addContainmentTube(31.8, -44.8, 'containment_pod_ne1');
   addContainmentTube(31.8, -33.6, 'containment_pod_se1');
   addMedicalGurney('containment_gurney_n', 23.5, -43.5, 0, true);
-  addLabEquipmentDesk('containment_desk_se', 17.6, -46.15, 0, true);
+  addLabEquipmentDesk('containment_desk_se', 25.0, -46.15, 0, true);
   addBarrelCluster('containment_drums_e', 32.2, -41.8, 0x3b8c6e, true);
   addFloorMarking(23.5, -40.0, 7.0, 5.2, 0x6beeff, 0.30);
   addWorkstation('containment_obs_console_1', 11.4, 1.60, -36.8, Math.PI / 2, screenBlueMat, true);
-  addWorkstation('containment_obs_console_2', 13.8, 1.60, -35.2, 0, screenAmberMat, true);
+  addWorkstation('containment_obs_console_2', 13.8, 1.60, -35.2, Math.PI, screenAmberMat, true);
   addWallSign(22.0, 2.85, -46.72, 0, 'CONTAINMENT WING', 'LEVEL 4 QUARANTINE', '#a8ecff');
+  addWallSign(29.1, 3.45, -46.72, 0, 'SUB-LEVEL ZERO', 'CONTAINMENT CELL A — SUBJECT 04', '#8be8ff');
+  addWallSign(13.5, 3.45, -46.72, 0, 'SUB-LEVEL ZERO', 'CONTAINMENT CELL B — SUBJECT 07', '#8be8ff');
 
   // 9. Maintenance Tunnels: coolant pipelines, utility shelving, junction cabinet & drum cluster
   addConduitPipe(-35.4, 3.65, -31.6, -10.6, 3.65, -31.6, 0.13);
@@ -3259,20 +4074,20 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addShelvingRack('tunnel_shelf_se', -14.0, -46.2, 0, 2.4, 2.15, true);
   addElectricalCabinet('tunnel_breaker_n', -28.5, -46.2, 0, true);
   addBarrelCluster('tunnel_drums_sw', -34.4, -44.8, 0xb86820, true);
-  addWallSign(-23.0, 2.75, -31.28, 0, 'MAINT. TUNNELS', 'COOLANT CONDUIT ACCESS', '#ffaa38');
+  addWallSign(-23.0, 2.75, -31.28, Math.PI, 'MAINT. TUNNELS', 'COOLANT CONDUIT ACCESS', '#ffaa38');
 
   // 10. Central Testing Chamber: telemetry consoles, reactor exclusion markings & overhead conduits
   addWorkstation('testing_telemetry_nw', -8.4, 0, -34.2, Math.PI / 2, screenBlueMat, true);
   addWorkstation('testing_telemetry_se', 8.4, 0, -30.5, -Math.PI / 2, screenGreenMat, true);
   addFloorMarking(0, -28.0, 5.2, 5.2, 0x38e2ff, 0.42);
   addConduitPipe(-9.5, 3.85, -28.0, 9.5, 3.85, -28.0, 0.10);
-  addWallSign(0, 3.15, -21.28, 0, 'TESTING CHAMBER', 'OVERCLOCK PROTOTYPE BAY', '#8be8ff');
+  addWallSign(0, 3.15, -21.28, Math.PI, 'TESTING CHAMBER', 'OVERCLOCK PROTOTYPE BAY', '#8be8ff');
 
   // 11. Reactor Complex: control consoles, coolant switchgear cabinets & radiation exclusion floor ring
   addWorkstation('reactor_ctrl_west', -8.3, 1.50, -51.4, 0, screenAmberMat, true);
   addWorkstation('reactor_ctrl_east', 8.3, 1.50, -51.4, 0, screenAmberMat, true);
-  addElectricalCabinet('reactor_cab_sw', -8.4, -37.8, 0, true);
-  addElectricalCabinet('reactor_cab_se', 8.4, -37.8, 0, true);
+  addElectricalCabinet('reactor_cab_sw', -8.4, -37.8, Math.PI, true);
+  addElectricalCabinet('reactor_cab_se', 8.4, -37.8, Math.PI, true);
   addFloorMarking(0, -43.5, 5.4, 5.4, 0xff8822, 0.45);
   addConduitPipe(-1.2, 3.6, -43.5, -9.6, 3.6, -43.5, 0.14);
   addConduitPipe(1.2, 3.6, -43.5, 9.6, 3.6, -43.5, 0.14);
@@ -3432,32 +4247,32 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     scene.add(canopy, stem, shade, cone);
   };
 
-  // Starting Laboratory: CRT oscilloscope unit on west bench, analog panel, overhead & floor cables, green pool
-  addCrtMonitorBank(-4.6, 0.96, -3.8, Math.PI / 2, [crtMatGreen, crtMatStatic], 0x38e878);
+  // Starting Laboratory: CRT oscilloscope unit aligned along long working edge of lab_bench_west (facing +Z, flush at y=0.96)
+  addCrtMonitorBank(-4.6, 1.00, -4.02, 0, [crtMatGreen, crtMatStatic], 0x38e878);
   addAnalogRackPanel(4.2, -6.72, 0, gaugeTexGreen, 0x38d878, 1.95);
   addCableBundle(-6.5, 3.8, -3.8, 5.8, 3.8, -6.3, 0.45, 3);
   addFloorCableRun([[-4.6, -3.3], [-5.4, -2.5], [-6.6, -2.1]]);
   addMoodPoolCone(-4.6, -3.8, 0x3ce882, 0.030);
 
-  // Military Barracks: central north switchboard rack, draped ceiling cables, subtle moody light cones
+  // Military Barracks: central north switchboard rack, CRT bank resting flush on 2.05m rack, draped ceiling cables
   addAnalogRackPanel(0.0, -20.68, 0, gaugeTexAmber, 0xff9e32, 2.05);
-  addCrtMonitorBank(0.0, 2.18, -20.64, 0, [crtMatAmber, crtMatGreen]);
+  addCrtMonitorBank(0.0, 2.09, -20.64, 0, [crtMatAmber, crtMatGreen]);
   addCableBundle(-9.2, 3.85, -14.0, 9.2, 3.85, -14.0, 0.48, 3);
   addCableBundle(-9.2, 3.85, -19.0, 0.0, 3.85, -20.5, 0.36, 2);
   addMoodPoolCone(0.0, -13.5, 0xffca78, 0.026);
 
-  // Underground Power Station: amber analog dial racks, draped generator cables, warm industrial pools
+  // Underground Power Station: amber analog dial racks, CRT bank resting flush on 2.05m switchgear cabinet, generator cables
   addAnalogRackPanel(-10.35, -14.8, -Math.PI / 2, gaugeTexAmber, 0xff9e32, 2.15);
   addAnalogRackPanel(-13.2, -13.35, Math.PI, gaugeTexAmber, 0xff9e32, 2.05);
-  addCrtMonitorBank(-10.42, 2.22, -22.2, -Math.PI / 2, [crtMatAmber, crtMatAmber], 0xff9e32);
+  addCrtMonitorBank(-10.62, 2.09, -22.2, -Math.PI / 2, [crtMatAmber, crtMatAmber], 0xff9e32);
   addCableBundle(-23.2, 3.75, -20.5, -17.0, 3.75, -20.5, 0.52, 4, 0.032);
   addCableBundle(-17.0, 3.75, -25.0, -10.8, 3.75, -22.2, 0.55, 3, 0.030);
   addFloorCableRun([[-17.0, -20.5], [-15.2, -21.8], [-12.6, -23.0]]);
   addMoodPoolCone(-17.0, -20.5, 0xffa638, 0.034);
   addMoodPoolCone(-17.0, -25.0, 0xff9628, 0.030);
 
-  // Research Wing: glowing waveform CRT monitor bank on NW wall, analog gauge panel, cables to terminal
-  addCrtMonitorBank(10.45, 1.38, -29.4, Math.PI / 2, [crtMatGreen, crtMatCyan, crtMatAmber], 0x48e6ff);
+  // Research Wing: glowing waveform CRT monitor bank resting flush on 1.30m analog gauge panel, cables to terminal
+  addCrtMonitorBank(10.38, 1.34, -29.4, Math.PI / 2, [crtMatGreen, crtMatCyan, crtMatAmber], 0x48e6ff);
   addAnalogRackPanel(10.35, -29.4, Math.PI / 2, gaugeTexCyan, 0x48e6ff, 1.30);
   addCableBundle(19.6, 3.8, -26.4, 15.2, 3.75, -24.5, 0.42, 3);
   addCableBundle(15.2, 3.75, -20.0, 10.6, 3.8, -29.2, 0.45, 3);
@@ -3505,16 +4320,19 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     postPowerColor: number,
     flickerStrength: number,
     distance = 17.5,
-    yPos = WALL_H - 0.08
+    yPos = WALL_H - 0.08,
+    customCeilY?: number
   ) => {
     const zone = getZoneAtCoord(x, z);
     const dept = getDepartmentForZone(zone);
     const ceilY =
-      zone === 'warehouse'
-        ? 6.2
-        : zone === 'security_annex' || zone === 'aux_research'
-          ? 5.2
-          : WALL_H;
+      customCeilY !== undefined
+        ? customCeilY
+        : zone === 'warehouse'
+          ? 6.2
+          : zone === 'security_annex' || zone === 'aux_research'
+            ? 5.2
+            : WALL_H;
 
     const fixtureMat = new THREE.MeshStandardMaterial({
       color: prePowerColor,
@@ -3606,23 +4424,23 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   // Physically ceiling-mounted red emergency beacon (dim crimson while power OFF -> restrained zone accent when power ON)
-  const addEmergencyBeacon = (x: number, z: number, postColor: number) => {
+  const addEmergencyBeacon = (x: number, z: number, postColor: number, ceilY = WALL_H) => {
     const mat = new THREE.MeshStandardMaterial({
       color: 0xff2a1a,
       emissive: 0xff2211,
       emissiveIntensity: 2.2,
     });
     const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 8), trimMat);
-    flange.position.set(x, WALL_H - 0.035, z);
+    flange.position.set(x, ceilY - 0.035, z);
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.34, 6), trimMat);
-    stem.position.set(x, WALL_H - 0.21, z);
+    stem.position.set(x, ceilY - 0.21, z);
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 8), trimMat);
-    collar.position.set(x, WALL_H - 0.35, z);
+    collar.position.set(x, ceilY - 0.35, z);
     const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.18, 8), mat);
-    housing.position.set(x, WALL_H - 0.45, z);
+    housing.position.set(x, ceilY - 0.45, z);
     scene.add(flange, stem, collar, housing);
     const pt = new THREE.PointLight(0xd92818, 5.5, 11.0, 1.6);
-    pt.position.set(x, WALL_H - 0.62, z);
+    pt.position.set(x, ceilY - 0.62, z);
     scene.add(pt);
     lights.push({
       light: pt,
@@ -3697,7 +4515,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   for (let i = 0; i < dustCount; i++) {
     dustPos[i * 3] = -42 + Math.random() * 86;
     dustPos[i * 3 + 1] = 0.3 + Math.random() * 5.2;
-    dustPos[i * 3 + 2] = -53 + Math.random() * 114;
+    dustPos[i * 3 + 2] = -81 + Math.random() * 142;
   }
   const dustGeo = new THREE.BufferGeometry();
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
@@ -3748,6 +4566,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   const getZoneAt = (x: number, z: number): ZoneId => {
+    if (z < -53.2 || (z < -47.0 && x >= 15.6 && x <= 20.6)) {
+      return 'sublevel_zero';
+    }
     if (z >= 45) return 'aux_research';
     if (z >= 7) {
       if (x < -24) return 'security_annex';
@@ -3784,7 +4605,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   const getSurfaceHeightAt = (x: number, z: number): number => {
-    let bestY = 0;
+    let bestY = -Infinity;
     for (let i = 0; i < walkableSurfaces.length; i++) {
       const s = walkableSurfaces[i];
       if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
@@ -3799,7 +4620,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
         if (y > bestY) bestY = y;
       }
     }
-    return bestY;
+    return bestY === -Infinity ? 0 : bestY;
   };
 
   const getSupportHeightAt = (x: number, z: number): number => {
@@ -3934,6 +4755,46 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   });
 
   // ============================================================
+  // PHASE 6.7.1: SUB-LEVEL ZERO ENVIRONMENT CONSTRUCTION
+  // Entrance, Containment Wing north windows, Observation Corridor,
+  // Research Operations Room, Sub-Level Central Testing Chamber & Sealed Sanctum
+  // ============================================================
+  buildSubLevelZero({
+    scene,
+    colliders,
+    supportSurfaces,
+    walkableSurfaces,
+    staticSolidMeshes,
+    lights,
+    houndSpawns,
+    deptMats,
+    trimMat,
+    propSteelMat,
+    woodMat,
+    redAccentMat,
+    hazardNosingMat,
+    screenBlueMat,
+    screenAmberMat,
+    screenGreenMat,
+    conduitMat,
+    cellGlassMat: cellAGlassMat,
+    makeSignTexture,
+    addWall,
+    addWalkablePlatform,
+    addWalkableStairs,
+    addPropBox,
+    addWorkstation,
+    addLockerBank,
+    addConduitPipe,
+    addWallSign,
+    addCeilingLight,
+    addEmergencyBeacon,
+    addFloorMarking,
+    addShelvingRack,
+    addElectricalCabinet,
+  });
+
+  // ============================================================
   // PHASE 2: DEPARTMENT MATERIAL & ARCHITECTURAL DIFFERENTIATION
   // Room-specific floors, ceilings, I-beams, ducts, cable trays & wall trim
   // ============================================================
@@ -3999,6 +4860,19 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     }
   }
 
+  // Phase 6.5.2: PROJECT ECHO: BLACKBOX (Medium Easter Egg) 3D props
+  const blackbox = buildBlackboxProps({
+    scene,
+    colliders,
+    staticSolidMeshes,
+    propSteelMat,
+    trimMat,
+    addSupportCrate,
+  });
+
+  // Phase 6.7.4: Bio-Kinetic Harvester System (Research Wing, Reactor Complex, Central Testing Chamber)
+  const harvesters = buildBioKineticHarvesters(scene, colliders, staticSolidMeshes);
+
   return {
     colliders,
     supportSurfaces,
@@ -4015,6 +4889,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     questSwitches,
     prototypePedestals,
     projectEcho,
+    blackbox,
     walkableSurfaces,
     traps,
     buildableParts,
@@ -4032,6 +4907,10 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     houndTemplate: houndGlb,
     agileTemplate: agileGlb,
     armoredTemplate: armoredGlb,
+    vance: vanceController,
+    julian: julianController,
+    xr9UpgradeNodes: buildXr9UpgradeInfrastructure(scene, { x: ocX, z: ocZ }),
+    harvesters,
     ordnanceLocations,
     setPowerState,
     getZoneAt,

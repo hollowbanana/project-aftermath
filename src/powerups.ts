@@ -261,6 +261,12 @@ function buildPowerUpModel(type: PowerUpType): THREE.Group {
   return g;
 }
 
+export interface PowerUpDropContext {
+  damagedWindowsCount?: number;
+  missingPlanksTotal?: number;
+  ordnanceRelocated?: boolean;
+}
+
 export class PowerUpManager {
   private scene: THREE.Scene;
   public drops: DroppedPowerUp[] = [];
@@ -303,6 +309,40 @@ export class PowerUpManager {
     this.dropsThisRound = 0;
   }
 
+  public getDropStats(): {
+    dropsThisRound: number;
+    maxDropsPerRound: number;
+    killsSinceLastDrop: number;
+    dropCooldown: number;
+    activeFloorDrops: number;
+  } {
+    return {
+      dropsThisRound: this.dropsThisRound,
+      maxDropsPerRound: this.maxDropsPerRound,
+      killsSinceLastDrop: this.killsSinceLastDrop,
+      dropCooldown: Number(this.dropCooldown.toFixed(2)),
+      activeFloorDrops: this.drops.filter((d) => !d.collected).length,
+    };
+  }
+
+  /**
+   * Context-sensitive eligibility check for classic survival power-ups:
+   * - Carpenter only drops when facility barricades actually need repair (>= 2 damaged windows or >= 4 missing planks).
+   * - Fire Sale only drops once the Ordnance Locker has relocated at least once and is not already active.
+   */
+  public isEligible(type: PowerUpType, ctx?: PowerUpDropContext): boolean {
+    if (!ctx) return true;
+    if (type === 'carpenter') {
+      const damaged = ctx.damagedWindowsCount ?? 0;
+      const missing = ctx.missingPlanksTotal ?? 0;
+      return damaged >= 2 || missing >= 4;
+    }
+    if (type === 'fire_sale') {
+      return Boolean(ctx.ordnanceRelocated) && !this.isActive('fire_sale');
+    }
+    return true;
+  }
+
   private refillBag(): void {
     this.bag = [...ALL_POWERUP_TYPES];
     for (let i = this.bag.length - 1; i > 0; i--) {
@@ -313,11 +353,30 @@ export class PowerUpManager {
     }
   }
 
-  private drawNextType(): PowerUpType {
+  private drawNextType(ctx?: PowerUpDropContext): PowerUpType {
+    const pickFromBag = (avoidFloorDuplicates: boolean): PowerUpType | null => {
+      for (let i = this.bag.length - 1; i >= 0; i--) {
+        const candidate = this.bag[i];
+        if (!this.isEligible(candidate, ctx)) continue;
+        if (avoidFloorDuplicates && this.drops.some((d) => !d.collected && d.type === candidate)) {
+          continue;
+        }
+        this.bag.splice(i, 1);
+        return candidate;
+      }
+      return null;
+    };
+
     if (this.bag.length === 0) {
       this.refillBag();
     }
-    return this.bag.pop()!;
+    let picked = pickFromBag(true);
+    if (!picked) {
+      // Refill bag if remaining entries were all ineligible/duplicated on floor
+      this.refillBag();
+      picked = pickFromBag(true) ?? pickFromBag(false);
+    }
+    return picked ?? 'max_ammo';
   }
 
   public isActive(type: keyof ActivePowerUpTimers): boolean {
@@ -343,10 +402,10 @@ export class PowerUpManager {
 
   /**
    * Called when a standard zombie is eliminated inside the playable map (not by a Nuke).
-   * Uses a randomized probability with a per-round cap and cooldown so drops feel exciting
-   * and rewarding without being excessive or guaranteed on every kill.
+   * Uses a randomized probability with a per-round cap, cooldown, and map-state eligibility
+   * so drops feel exciting and contextually useful without being excessive.
    */
-  public tryRollDropAt(x: number, z: number): DroppedPowerUp | null {
+  public tryRollDropAt(x: number, z: number, ctx?: PowerUpDropContext): DroppedPowerUp | null {
     this.killsSinceLastDrop += 1;
 
     if (this.dropsThisRound >= this.maxDropsPerRound) return null;
@@ -362,7 +421,7 @@ export class PowerUpManager {
     this.killsSinceLastDrop = 0;
     this.dropCooldown = 7.5;
 
-    const type = this.drawNextType();
+    const type = this.drawNextType(ctx);
     return this.spawnDrop(type, x, z);
   }
 
