@@ -37,9 +37,11 @@ export type GenesisStage =
   | 1 // Activated — Vance & Julian Containment Debrief story sequence
   | 2 // Dr. Aris Thorne cooperative stabilization request (Harvesters BKH-01/02/03 + >=1 team XR-9 upgrade)
   | 3 // Ready for Stabilization Routing at Sub-Level Zero Terminal
-  | 4 // Energy Diversion & Dr. Aris Thorne's Betrayal (Vance exposed to unstable X-09; no boss transform)
+  | 4 // Energy Diversion & Dr. Aris Thorne's Betrayal (Vance exposed to unstable X-09)
   | 5 // Containment Breach Imminent — Julian's reaction + Player-controlled preparation window
-  | 6; // Encounter Transition Staged (Central Testing Chamber ready; handoff for Phase 6.7.7)
+  | 6 // Encounter Transition Staged / The Overloaded Encounter Active (Phase 6.7.7)
+  | 7 // The Overloaded Stabilized — Observation Sanctum Unlocked (handoff for Phase 6.7.8)
+  | 8; // Dr. Aris Thorne — ASCENDANT Defeated — Main Easter Egg Completion-Ready (handoff for final choice phase)
 
 export type GenesisSpeaker = 'SYSTEM' | 'VANCE' | 'JULIAN' | 'THORNE';
 
@@ -98,7 +100,11 @@ export interface GenesisRuntimeSnapshot {
   vanceExposedToX09: boolean;
   encounterTransitionActive: boolean;
   encounterReadyConfirmed: boolean;
-  bossSpawned: boolean; // Always false in Phase 6.7.6
+  bossSpawned: boolean;
+  overloadedDefeated: boolean;
+  sanctumUnlocked: boolean;
+  ascendantDefeated: boolean;
+  mainEasterEggCompletionReady: boolean;
   prerequisites: GenesisPrerequisiteStatus;
   progress: GenesisObjectiveProgress;
   activeDialogue: GenesisDialogueBeat | null;
@@ -394,6 +400,11 @@ export class ProtocolGenesisManager {
   private vanceExposedToX09 = false;
   private encounterTransitionActive = false;
   private encounterReadyConfirmed = false;
+  private bossSpawned = false;
+  private overloadedDefeated = false;
+  private sanctumUnlocked = false;
+  private ascendantDefeated = false;
+  private mainEasterEggCompletionReady = false;
 
   private connectedPlayers = new Set<string>(['local']);
   private triggeredEventIds = new Set<string>();
@@ -436,8 +447,38 @@ export class ProtocolGenesisManager {
     return this.activeDialogue;
   }
 
+  public markOverloadedStarted(): void {
+    this.bossSpawned = true;
+    this.revision += 1;
+  }
+
+  public markOverloadedDefeated(): void {
+    this.bossSpawned = false;
+    this.overloadedDefeated = true;
+    this.sanctumUnlocked = true;
+    if (this.stage < 7) {
+      this.setStage(7);
+    } else {
+      this.revision += 1;
+    }
+  }
+
+  public markAscendantStarted(): void {
+    this.bossSpawned = true;
+    this.revision += 1;
+  }
+
+  public markAscendantDefeated(): void {
+    this.bossSpawned = false;
+    this.overloadedDefeated = true;
+    this.sanctumUnlocked = true;
+    this.ascendantDefeated = true;
+    this.mainEasterEggCompletionReady = true;
+    this.setStage(8);
+  }
+
   public getLightingState(): GenesisLightingState {
-    const alarmActive = this.stage >= 4;
+    const alarmActive = this.stage >= 4 && this.stage < 7;
     const diversionActive = this.stage === 4;
     const alarmPulse = alarmActive ? 0.5 + 0.5 * Math.sin(this.alarmPhase * 3.2) : 0;
     return {
@@ -861,10 +902,10 @@ export class ProtocolGenesisManager {
       this.enqueueUniqueBeats(ENCOUNTER_TRANSITION_BEATS);
     }
 
-    // Smooth containment alert lighting & periodic restrained alarm audio
-    const targetAlert = this.stage >= 4 ? 1.0 : 0.0;
+    // Smooth containment alert lighting & periodic restrained alarm audio (restores cleanly at Stage 7)
+    const targetAlert = this.stage >= 4 && this.stage < 7 ? 1.0 : 0.0;
     this.alertIntensity += (targetAlert - this.alertIntensity) * Math.min(1, step * 2.2);
-    if (this.stage >= 4) {
+    if (this.stage >= 4 && this.stage < 7) {
       this.alarmPhase += step;
       if (this.stage === 4 || this.stage === 5) {
         this.alarmAudioTimer -= step;
@@ -1033,7 +1074,11 @@ export class ProtocolGenesisManager {
       vanceExposedToX09: this.vanceExposedToX09,
       encounterTransitionActive: this.encounterTransitionActive,
       encounterReadyConfirmed: this.encounterReadyConfirmed,
-      bossSpawned: false, // Strictly false in Phase 6.7.6
+      bossSpawned: this.bossSpawned,
+      overloadedDefeated: this.overloadedDefeated,
+      sanctumUnlocked: this.sanctumUnlocked,
+      ascendantDefeated: this.ascendantDefeated,
+      mainEasterEggCompletionReady: this.mainEasterEggCompletionReady,
       prerequisites,
       progress,
       activeDialogue: this.activeDialogue,
@@ -1084,9 +1129,25 @@ export class ProtocolGenesisManager {
         };
       case 6:
         return {
-          code: 'STAGED',
-          title: 'VANCE ENCOUNTER STAGED',
-          objective: 'Transition complete — Central Testing Chamber staged (Phase 6.7.6 scope complete).',
+          code: this.bossSpawned ? 'BOSS ACTIVE' : 'STAGED',
+          title: this.bossSpawned ? 'VANCE — THE OVERLOADED' : 'VANCE ENCOUNTER STAGED',
+          objective: this.bossSpawned
+            ? 'Stabilize Vance in the Central Testing Chamber — target exposed Containment Nodes.'
+            : 'Central Testing Chamber staged — engage Vance in the Central Testing Chamber.',
+        };
+      case 7:
+        return {
+          code: this.bossSpawned ? 'FINAL BOSS' : 'SANCTUM OPEN',
+          title: this.bossSpawned ? 'DR. ARIS THORNE — ASCENDANT' : 'OBSERVATION SANCTUM UNLOCKED',
+          objective: this.bossSpawned
+            ? 'Defeat Dr. Aris Thorne — ASCENDANT inside the Observation Sanctum.'
+            : 'Vance stabilized. Enter Dr. Thorne’s Observation Sanctum and engage the Sanctum Console.',
+        };
+      case 8:
+        return {
+          code: 'COMPLETION READY',
+          title: 'PROTOCOL: GENESIS — CONTAINMENT STABILIZED',
+          objective: 'Dr. Aris Thorne neutralized. Main Easter Egg completion-ready state recorded.',
         };
     }
   }
@@ -1119,7 +1180,12 @@ export class ProtocolGenesisManager {
     this.vanceExposedToX09 = targetStage >= 4;
     this.encounterTransitionActive = targetStage >= 5;
     this.encounterReadyConfirmed = targetStage >= 6;
-    this.alertIntensity = targetStage >= 4 ? 1.0 : 0.0;
+    this.overloadedDefeated = targetStage >= 7;
+    this.sanctumUnlocked = targetStage >= 7;
+    this.ascendantDefeated = targetStage >= 8;
+    this.mainEasterEggCompletionReady = targetStage >= 8;
+    this.bossSpawned = false;
+    this.alertIntensity = targetStage >= 4 && targetStage < 7 ? 1.0 : 0.0;
 
     this.setStage(targetStage);
 
@@ -1162,6 +1228,11 @@ export class ProtocolGenesisManager {
     this.vanceExposedToX09 = false;
     this.encounterTransitionActive = false;
     this.encounterReadyConfirmed = false;
+    this.bossSpawned = false;
+    this.overloadedDefeated = false;
+    this.sanctumUnlocked = false;
+    this.ascendantDefeated = false;
+    this.mainEasterEggCompletionReady = false;
     this.triggeredEventIds.clear();
     this.dialogueQueue = [];
     this.activeDialogue = null;

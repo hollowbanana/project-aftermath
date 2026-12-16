@@ -265,7 +265,30 @@ function makeSubLevelMonitorTexture(title: string, status: string, accentHex: st
  *  E. Central Testing Chamber        (x: -6.0..24.0, z: -103.0..-79.0, Y = -8.0m, 6.2m vaulted ceiling)
  *  F. Observation Sanctum            (x: 24.0..38.0, z: -103.0..-93.0, Y = -8.0m grounded, SEALED)
  */
-export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): void {
+export interface SubLevelZeroRuntimeHandles {
+  sanctumDoorId: string;
+  sanctumDoorLeaf: THREE.Mesh;
+  sanctumLockLedMat: THREE.MeshStandardMaterial;
+  pylonCoreMat: THREE.MeshStandardMaterial;
+  upperGlowRing: THREE.Mesh;
+  setSanctumUnlocked: (unlocked: boolean) => void;
+  setContainmentEnergyVisual: (
+    mode: 'nominal' | 'overload' | 'instability' | 'restored',
+    intensity: number,
+    elapsed: number
+  ) => void;
+  setSanctumPylonVisual: (
+    mode: 'nominal' | 'ascendant_charge' | 'tethered' | 'stabilized',
+    intensity: number,
+    elapsed: number
+  ) => void;
+  setPurgeRelayVisual: (
+    relayId: 'nw' | 'se',
+    state: 'standby' | 'armed' | 'activated'
+  ) => void;
+}
+
+export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRuntimeHandles {
   const {
     scene,
     colliders,
@@ -1033,9 +1056,46 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): void {
   sanctumSouthJambE.position.set(29.10, SLZ_Y + 1.91, -93.0);
   scene.add(sanctumSouthGlass, sanctumSouthSill, sanctumSouthHead, sanctumSouthJambW, sanctumSouthJambE);
 
-  // Sealed biometric bulkhead wall & door to Dr. Thorne's Observation Sanctum (INACCESSIBLE!)
-  addSlzWall(29.2, -93.0, 42.0, -93.0, 0, WALL_H, true);
-  addSealedContainmentDoor(31.2, -92.68, 0, 'OBSERVATION SANCTUM', '#d94832', SLZ_Y);
+  // Sealed biometric bulkhead wall & dynamically unlockable door to Dr. Thorne's Observation Sanctum
+  // Sealed by default (doorId: 'slz_sanctum_door'); unlocks upon defeating Vance: The Overloaded (Phase 6.7.7)
+  addSlzWall(29.2, -93.0, 30.2, -93.0, 0, WALL_H, true);
+  addSlzWall(30.2, -93.0, 32.2, -93.0, 2.75, WALL_H, false);
+  addSlzWall(32.2, -93.0, 42.0, -93.0, 0, WALL_H, true);
+
+  const sanctumLockLedMat = new THREE.MeshStandardMaterial({
+    color: 0xd93224,
+    emissive: 0xc82214,
+    emissiveIntensity: 1.85,
+    roughness: 0.3,
+  });
+  const sanctumFrameL = new THREE.Mesh(new THREE.BoxGeometry(0.20, 2.75, 0.56), trimMat);
+  sanctumFrameL.position.set(30.2, SLZ_Y + 1.375, -93.0);
+  const sanctumFrameR = new THREE.Mesh(new THREE.BoxGeometry(0.20, 2.75, 0.56), trimMat);
+  sanctumFrameR.position.set(32.2, SLZ_Y + 1.375, -93.0);
+  const sanctumHeader = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.22, 0.60), agedSteelMat);
+  sanctumHeader.position.set(31.2, SLZ_Y + 2.75, -93.0);
+  const sanctumDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.94, 2.66, 0.22), agedSteelMat);
+  sanctumDoorLeaf.position.set(31.2, SLZ_Y + 1.33, -93.0);
+  const sanctumLockBar = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.14, 0.28), darkPanelMat);
+  sanctumLockBar.position.set(0, -0.08, 0);
+  sanctumDoorLeaf.add(sanctumLockBar);
+  const sanctumLockLed = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.32), sanctumLockLedMat);
+  sanctumLockLed.position.set(0.68, 0.28, 0);
+  sanctumDoorLeaf.add(sanctumLockLed);
+  scene.add(sanctumFrameL, sanctumFrameR, sanctumHeader, sanctumDoorLeaf);
+
+  const SANCTUM_DOOR_ID = 'slz_sanctum_door';
+  colliders.push({
+    minX: 30.15,
+    maxX: 32.25,
+    minZ: -93.30,
+    maxZ: -92.70,
+    minY: SLZ_Y,
+    maxY: SLZ_Y + 3.0,
+    kind: 'door',
+    doorId: SANCTUM_DOOR_ID,
+    tag: 'slz_sanctum_door_seal',
+  });
   addWallSign(31.2, SLZ_Y + 3.48, -92.67, 0, 'DR. THORNE — SANCTUM', 'RESTRICTED // PROTOCOL LOCKOUT', '#d94832');
 
   // Central Monitoring Terminal Island (x = 33.2, z = -85.8 — >4.5m navigable loop all around!)
@@ -1252,9 +1312,9 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): void {
 
   // ============================================================
   // AREA F: OBSERVATION SANCTUM — DR. THORNE'S RESTRICTED RESEARCH AREA
-  // (x: 24.0..38.0, z: -103.0..-93.0, grounded floor Y = -8.0m, ceiling Y = -3.8m, SEALED)
+  // (x: 24.0..38.0, z: -103.0..-93.0, grounded floor Y = -8.0m, ceiling Y = -3.8m, SEALED until Vance defeated)
   // ============================================================
-  addRoomFloorCeil('slz_obs_sanctum', 'research', 24.0, 38.0, -103.0, -93.0, SANCTUM_FLOOR_Y, SANCTUM_CEIL_Y, false);
+  addRoomFloorCeil('slz_obs_sanctum', 'research', 24.0, 38.0, -103.0, -93.0, SANCTUM_FLOOR_Y, SANCTUM_CEIL_Y, true);
 
   // Solid perimeter walls enclosing the sealed Sanctum (continuous with Research Ops 4.2m ceiling)
   addSlzWall(38.0, -103.0, 38.0, -93.0, 0, WALL_H, true); // East wall
@@ -1266,6 +1326,16 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): void {
   thorneDesk.castShadow = true;
   thorneDesk.receiveShadow = true;
   scene.add(thorneDesk);
+  colliders.push({
+    minX: 26.6 - 0.60,
+    maxX: 26.6 + 0.60,
+    minZ: -98.0 - 1.82,
+    maxZ: -98.0 + 1.82,
+    minY: SANCTUM_FLOOR_Y,
+    maxY: SANCTUM_FLOOR_Y + 1.4,
+    kind: 'prop',
+    tag: 'slz_sanctum_desk',
+  });
 
   for (const dz of [-99.1, -98.0, -96.9]) {
     const monBody = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.62), darkPanelMat);
@@ -1287,16 +1357,63 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): void {
     scene.add(monBody, monScreen);
   }
 
-  // Illuminated Bio-Specimen Analyzer Column in center of Sanctum
+  // Illuminated Bio-Specimen Analyzer / Sanctum Containment Pylon in center of Sanctum (31.8, -8.0, -98.0)
+  const sanctumPylonMat = new THREE.MeshStandardMaterial({
+    color: 0xffaa30,
+    emissive: 0xe68414,
+    emissiveIntensity: 1.55,
+    roughness: 0.28,
+    metalness: 0.14,
+  });
   const analyzerBase = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.88, 0.85, 12), trimMat);
   analyzerBase.position.set(31.8, SANCTUM_FLOOR_Y + 0.425, -98.0);
   const analyzerTube = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 1.95, 12), cellGlassMat);
   analyzerTube.position.set(31.8, SANCTUM_FLOOR_Y + 1.82, -98.0);
-  const analyzerCore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.75, 10), amberLampMat);
+  const analyzerCore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.75, 10), sanctumPylonMat);
   analyzerCore.position.set(31.8, SANCTUM_FLOOR_Y + 1.82, -98.0);
   const analyzerCap = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.72, 0.32, 12), trimMat);
   analyzerCap.position.set(31.8, SANCTUM_FLOOR_Y + 2.95, -98.0);
   scene.add(analyzerBase, analyzerTube, analyzerCore, analyzerCap);
+  colliders.push({
+    minX: 31.8 - 0.86,
+    maxX: 31.8 + 0.86,
+    minZ: -98.0 - 0.86,
+    maxZ: -98.0 + 0.86,
+    minY: SANCTUM_FLOOR_Y,
+    maxY: SANCTUM_FLOOR_Y + 3.2,
+    kind: 'prop',
+    tag: 'slz_sanctum_analyzer',
+  });
+
+  // Two compact wall-flush Emergency Purge Relays inside the Observation Sanctum (zero floor obstruction)
+  const makePurgeRelayUnit = (x: number, z: number, facing: number, label: string) => {
+    const g = new THREE.Group();
+    g.position.set(x, SANCTUM_FLOOR_Y + 1.38, z);
+    g.rotation.y = facing;
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.14), darkPanelMat);
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.48, 0.04), agedSteelMat);
+    bezel.position.set(0, 0, 0.07);
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0xe6a832,
+      emissive: 0xc87a14,
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
+    const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.10, 0.05), ledMat);
+    ledBar.position.set(0, 0.14, 0.09);
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.09), hazardNosingMat);
+    lever.position.set(0, -0.06, 0.11);
+    const plaque = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, 0.14),
+      new THREE.MeshBasicMaterial({ map: makeSignTexture(label, 'EMERGENCY PURGE', '#6beeff') })
+    );
+    plaque.position.set(0, 0.40, 0.08);
+    g.add(housing, bezel, ledBar, lever, plaque);
+    scene.add(g);
+    return { ledMat, lever };
+  };
+  const purgeRelayNW = makePurgeRelayUnit(25.4, -102.68, 0, 'PURGE RELAY A');
+  const purgeRelaySE = makePurgeRelayUnit(36.0, -93.32, Math.PI, 'PURGE RELAY B');
 
   // Dr. Thorne's North Wall Research Directive Board
   addDocumentBoard(
@@ -1333,8 +1450,8 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): void {
   );
 
   // East archive cabinets inside Sanctum
-  addPropBox(37.1, SANCTUM_FLOOR_Y + 1.1, -95.5, 0.8, 2.2, 2.2, woodMat, false);
-  addPropBox(37.1, SANCTUM_FLOOR_Y + 1.1, -100.5, 0.8, 2.2, 2.2, agedSteelMat, false);
+  addPropBox(37.1, SANCTUM_FLOOR_Y + 1.1, -95.5, 0.8, 2.2, 2.2, woodMat, true, 'slz_sanctum_cab_s');
+  addPropBox(37.1, SANCTUM_FLOOR_Y + 1.1, -100.5, 0.8, 2.2, 2.2, agedSteelMat, true, 'slz_sanctum_cab_n');
 
   // Dedicated cinematic Sanctum lighting (flush mounted to SANCTUM_CEIL_Y = -2.6m)
   addCeilingLight(28.5, -98.0, 11.5, 20.0, 0xe89838, 0xdff4ff, 0.06, 16.5, SANCTUM_CEIL_Y - 0.08, SANCTUM_CEIL_Y);
@@ -1349,4 +1466,107 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): void {
     { id: 'hs_slz_test_w', zone: 'sublevel_zero', x: 2.0, z: -91.0 },
     { id: 'hs_slz_test_e', zone: 'sublevel_zero', x: 17.0, z: -91.0 }
   );
+
+  const setSanctumUnlocked = (unlocked: boolean): void => {
+    sanctumDoorLeaf.position.x = unlocked ? 33.15 : 31.2;
+    sanctumDoorLeaf.visible = !unlocked;
+    if (unlocked) {
+      sanctumLockLedMat.color.setHex(0x4ef2c8);
+      sanctumLockLedMat.emissive.setHex(0x28c89c);
+      sanctumLockLedMat.emissiveIntensity = 1.6;
+    } else {
+      sanctumLockLedMat.color.setHex(0xd93224);
+      sanctumLockLedMat.emissive.setHex(0xc82214);
+      sanctumLockLedMat.emissiveIntensity = 1.85;
+    }
+  };
+
+  const setContainmentEnergyVisual = (
+    mode: 'nominal' | 'overload' | 'instability' | 'restored',
+    intensity: number,
+    elapsed: number
+  ): void => {
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * (mode === 'instability' ? 10.5 : 5.5));
+    if (mode === 'overload') {
+      cyanCoreMat.color.setHex(0xff8c24);
+      cyanCoreMat.emissive.setHex(0xe85814);
+      cyanCoreMat.emissiveIntensity = 1.65 + pulse * 0.95 * Math.max(0.25, intensity);
+      upperGlowRing.rotation.z = elapsed * 0.45;
+    } else if (mode === 'instability') {
+      cyanCoreMat.color.setHex(0x7cf4ff);
+      cyanCoreMat.emissive.setHex(0x38d8ff);
+      cyanCoreMat.emissiveIntensity = 2.1 + pulse * 1.15;
+      upperGlowRing.rotation.z = elapsed * 1.1;
+    } else if (mode === 'restored') {
+      cyanCoreMat.color.setHex(0x6ce4f4);
+      cyanCoreMat.emissive.setHex(0x2498b4);
+      cyanCoreMat.emissiveIntensity = 1.35;
+      upperGlowRing.rotation.z = 0;
+    } else {
+      cyanCoreMat.color.setHex(0x6ce4f4);
+      cyanCoreMat.emissive.setHex(0x2498b4);
+      cyanCoreMat.emissiveIntensity = 1.45;
+      upperGlowRing.rotation.z = 0;
+    }
+  };
+
+  const setSanctumPylonVisual = (
+    mode: 'nominal' | 'ascendant_charge' | 'tethered' | 'stabilized',
+    intensity: number,
+    elapsed: number
+  ): void => {
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * (mode === 'tethered' ? 9.0 : 4.5));
+    if (mode === 'ascendant_charge') {
+      sanctumPylonMat.color.setHex(0x66e8ff);
+      sanctumPylonMat.emissive.setHex(0x2aa8e8);
+      sanctumPylonMat.emissiveIntensity = 1.55 + pulse * 0.85 * Math.max(0.25, intensity);
+    } else if (mode === 'tethered') {
+      sanctumPylonMat.color.setHex(0xa8f8ff);
+      sanctumPylonMat.emissive.setHex(0x42e0ff);
+      sanctumPylonMat.emissiveIntensity = 2.25 + pulse * 1.25;
+    } else if (mode === 'stabilized') {
+      sanctumPylonMat.color.setHex(0x52eab8);
+      sanctumPylonMat.emissive.setHex(0x1f9c76);
+      sanctumPylonMat.emissiveIntensity = 1.25;
+    } else {
+      sanctumPylonMat.color.setHex(0xffaa30);
+      sanctumPylonMat.emissive.setHex(0xe68414);
+      sanctumPylonMat.emissiveIntensity = 1.55;
+    }
+  };
+
+  const setPurgeRelayVisual = (
+    relayId: 'nw' | 'se',
+    state: 'standby' | 'armed' | 'activated'
+  ): void => {
+    const unit = relayId === 'nw' ? purgeRelayNW : purgeRelaySE;
+    if (state === 'armed') {
+      unit.ledMat.color.setHex(0xff5a3c);
+      unit.ledMat.emissive.setHex(0xe03218);
+      unit.ledMat.emissiveIntensity = 2.1;
+      unit.lever.position.y = -0.02;
+    } else if (state === 'activated') {
+      unit.ledMat.color.setHex(0x4ef2c8);
+      unit.ledMat.emissive.setHex(0x22c898);
+      unit.ledMat.emissiveIntensity = 1.85;
+      unit.lever.position.y = -0.14;
+    } else {
+      unit.ledMat.color.setHex(0xe6a832);
+      unit.ledMat.emissive.setHex(0xc87a14);
+      unit.ledMat.emissiveIntensity = 0.85;
+      unit.lever.position.y = -0.06;
+    }
+  };
+
+  return {
+    sanctumDoorId: SANCTUM_DOOR_ID,
+    sanctumDoorLeaf,
+    sanctumLockLedMat,
+    pylonCoreMat: cyanCoreMat,
+    upperGlowRing,
+    setSanctumUnlocked,
+    setContainmentEnergyVisual,
+    setSanctumPylonVisual,
+    setPurgeRelayVisual,
+  };
 }

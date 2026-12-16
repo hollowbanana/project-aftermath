@@ -290,6 +290,33 @@ export interface DevBridge {
   teleportToGenesisTerminalDev(): void;
   teleportToGenesisEncounterConsoleDev(): void;
   runProtocolGenesisValidationDev(): import('./protocolGenesis').GenesisValidationReport;
+  getOverloadedStateDev(): import('./vanceOverloaded').OverloadedSyncSnapshot;
+  startOverloadedEncounterDev(playerCount?: number): void;
+  finishOverloadedTransformDev(): void;
+  forceOverloadedBehaviorDev(behavior: 'containment_surge' | 'overloaded_charge' | 'containment_instability'): void;
+  defeatOverloadedDev(): void;
+  resetOverloadedDev(): void;
+  runOverloadedValidationDev(): import('./vanceOverloaded').OverloadedValidationReport;
+  // PHASE 6.7.8: DR. ARIS THORNE — ASCENDANT (Dev Testing)
+  getAscendantStateDev(): import('./thorneAscendant').AscendantSyncSnapshot;
+  startAscendantEncounterDev(playerCount?: number): void;
+  finishAscendantTransformDev(): void;
+  forceAscendantPhaseDev(phaseIndex: 0 | 1 | 2): void;
+  destabilizeAscendantShieldDev(): void;
+  triggerAscendantFinalSequenceDev(): void;
+  activateAscendantRelayDev(relayId: 'nw' | 'se'): void;
+  defeatAscendantDev(): void;
+  resetAscendantDev(): void;
+  teleportToObservationSanctumDev(): void;
+  runAscendantValidationDev(): import('./thorneAscendant').AscendantValidationReport;
+  // PHASE 6.7.9: THE FINAL CHOICE (Dev Diagnostics & Testing)
+  getFinalChoiceStateDev(): import('./finalChoice').FinalChoiceSnapshot;
+  prepareFinalChoiceReadyDev(): void;
+  openFinalChoiceTerminalDev(mode?: 'solo' | 'coop'): void;
+  triggerFinalChoiceOutcomeDev(outcome: import('./finalChoice').FinalChoiceOutcome): void;
+  finishFinalChoiceCinematicDev(): void;
+  resetFinalChoiceDev(): void;
+  runFinalChoiceValidationDev(): import('./finalChoice').FinalChoiceValidationReport;
 
   // Developer Movement Modes (Flight & Noclip — Dev Mode Only)
   getDevMovementState(): { flightMode: boolean; noclipMode: boolean; flightSpeed: number; noclipSpeed: number };
@@ -1989,6 +2016,118 @@ export class DevModeController {
     `;
     wrap.appendChild(genesisCard);
 
+    const ovl = this.bridge.getOverloadedStateDev();
+    const ovlColor = ovl.sanctumUnlocked ? '#4ef2c8' : ovl.stage === 'active' ? '#ff8c24' : ovl.stage === 'transforming' ? '#ff6b57' : '#8899aa';
+    const overloadedCard = document.createElement('div');
+    overloadedCard.className = 'dev-card';
+    overloadedCard.innerHTML = `
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div class="dev-card-title" style="margin:0;">[PHASE 6.7.7] VANCE — THE OVERLOADED (${ovl.stage.toUpperCase()})</div>
+          <div class="dq-status" style="color:${ovlColor};">
+            HP: ${ovl.bossHealth.toLocaleString()} / ${ovl.bossMaxHealth.toLocaleString()} (${ovl.playerCount}P) • Phase: ${ovl.bossPhaseName ?? 'IDLE'} • Instability: ${ovl.instabilityActive ? 'EXPOSED (' + ovl.instabilityRemainingSec + 's)' : 'SHIELDED'}
+          </div>
+          <div class="dq-status" style="font-size:11px;opacity:0.85;">
+            Attack: ${ovl.activeAttackId ?? 'NONE'} (${ovl.attackState}) • Hazard Zones: ${ovl.activeHazardZones.length} • Sanctum Unlocked: ${ovl.sanctumUnlocked ? 'YES' : 'SEALED'} • Defeat Lockout: ${ovl.defeatedPermanently ? 'LOCKED' : 'NO'}
+          </div>
+        </div>
+        <div class="dev-row-wrap">
+          <button class="dev-btn sm accent" id="dev-ovl-start">START TRANSFORM</button>
+          <button class="dev-btn sm" id="dev-ovl-finish-tr">SKIP TRANSFORM</button>
+          <button class="dev-btn sm danger" id="dev-ovl-defeat">DEFEAT VANCE</button>
+          <button class="dev-btn sm danger" id="dev-ovl-reset">RESET BOSS</button>
+        </div>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:6px;gap:4px;">
+        <button class="dev-btn sm" id="dev-ovl-surge">FORCE SURGE</button>
+        <button class="dev-btn sm" id="dev-ovl-charge">FORCE CHARGE</button>
+        <button class="dev-btn sm" id="dev-ovl-instab">EXPOSE NODES</button>
+        <button class="dev-btn sm accent" id="dev-ovl-validate">RUN 6.7.7 QA SUITE</button>
+      </div>
+      <div id="dev-ovl-val-out" class="dq-status" style="font-size:11px;color:#4ef2c8;"></div>
+    `;
+    wrap.appendChild(overloadedCard);
+
+    const asc = this.bridge.getAscendantStateDev();
+    const ascColor = asc.mainEasterEggCompletionReady ? '#4ef2c8' : asc.stage === 'active' ? '#52e8ff' : asc.stage === 'transforming' ? '#ff9f43' : '#8899aa';
+    const ascendantCard = document.createElement('div');
+    ascendantCard.className = 'dev-card';
+    ascendantCard.innerHTML = `
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div class="dev-card-title" style="margin:0;">[PHASE 6.7.8] DR. ARIS THORNE — ASCENDANT (${asc.stage.toUpperCase()})</div>
+          <div class="dq-status" style="color:${ascColor};">
+            HP: ${asc.bossHealth.toLocaleString()} / ${asc.bossMaxHealth.toLocaleString()} (${asc.playerCount}P) • Phase ${asc.bossPhaseCode}: ${asc.bossPhaseName ?? 'IDLE'} • LOD: ${asc.activeLod.toUpperCase()}
+          </div>
+          <div class="dq-status" style="font-size:11px;opacity:0.85;">
+            Shield: ${asc.shieldActive ? Math.round(asc.shieldIntegrity) + '%' : 'BROKEN'} • Tethered: ${asc.tetheredToPylon ? 'YES' : 'NO'} • Relays: ${asc.relaysActivatedCount}/2 • Core Window: ${asc.coreWindowActive ? asc.coreWindowRemainingSec + 's' : 'CLOSED'} • Completion-Ready: ${asc.mainEasterEggCompletionReady ? 'YES' : 'NO'}
+          </div>
+        </div>
+        <div class="dev-row-wrap">
+          <button class="dev-btn sm" id="dev-asc-tp">TP SANCTUM</button>
+          <button class="dev-btn sm accent" id="dev-asc-start">START ASCENDANT</button>
+          <button class="dev-btn sm" id="dev-asc-skip-tr">SKIP TRANSFORM</button>
+          <button class="dev-btn sm danger" id="dev-asc-defeat">DEFEAT THORNE</button>
+          <button class="dev-btn sm danger" id="dev-asc-reset">RESET ASCENDANT</button>
+        </div>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:6px;gap:4px;">
+        <button class="dev-btn sm" id="dev-asc-p0">PHASE A</button>
+        <button class="dev-btn sm" id="dev-asc-p1">PHASE B</button>
+        <button class="dev-btn sm" id="dev-asc-p2">PHASE C</button>
+        <button class="dev-btn sm" id="dev-asc-shield">BREAK SHIELD</button>
+        <button class="dev-btn sm" id="dev-asc-final">25% TETHER</button>
+        <button class="dev-btn sm" id="dev-asc-rnw">RELAY A</button>
+        <button class="dev-btn sm" id="dev-asc-rse">RELAY B</button>
+        <button class="dev-btn sm accent" id="dev-asc-validate">RUN 6.7.8 QA SUITE</button>
+      </div>
+      <div id="dev-asc-val-out" class="dq-status" style="font-size:11px;color:#4ef2c8;"></div>
+    `;
+    wrap.appendChild(ascendantCard);
+
+    const fc = this.bridge.getFinalChoiceStateDev();
+    const fcColor =
+      fc.phase === 'completed_story' || fc.phase === 'resumed_survival'
+        ? '#4ef2c8'
+        : fc.phase === 'choosing' || fc.phase === 'cinematic'
+          ? '#6ce8ff'
+          : fc.prerequisitesMet
+            ? '#ffbe55'
+            : '#8899aa';
+    const fcReward = fc.lastLocalReward;
+    const fcRewardText = fcReward
+      ? `Last Reward: +${fcReward.totalBonusPoints} PTS${fcReward.grantedStims.length ? ` • +${fcReward.grantedStims.length} Stims (${fcReward.grantedStims.join(', ')})` : ''}${fcReward.grantMaxAmmo ? ' • MAX AMMO (+2,500 FULL-PERK BONUS)' : ''}`
+      : 'Last Reward: NONE';
+    const finalChoiceCard = document.createElement('div');
+    finalChoiceCard.className = 'dev-card';
+    finalChoiceCard.innerHTML = `
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div class="dev-card-title" style="margin:0;">[PHASE 6.7.9] THE FINAL CHOICE (${fc.phase.toUpperCase()})</div>
+          <div class="dq-status" style="color:${fcColor};">
+            Prereqs: ${fc.prerequisitesMet ? 'ALL MET' : 'LOCKED'} • Outcome: ${fc.selectedOutcome ? fc.selectedOutcome.toUpperCase() : 'UNDECIDED'} • SLZ Sealed: ${fc.subLevelZeroSealed ? 'YES' : 'NO'} • Julian Safe Room: ${fc.julianInSafeRoom ? 'YES' : 'NO'}
+          </div>
+          <div class="dq-status" style="font-size:11px;opacity:0.88;">
+            Badge: ${fc.completionRecord.completed ? fc.completionRecord.badgeLabel : 'NOT EARNED'} (Completions: ${fc.completionRecord.completionsCount}) • ${fcRewardText}
+          </div>
+        </div>
+        <div class="dev-row-wrap">
+          <button class="dev-btn sm" id="dev-fc-ready">SET COMPLETION-READY</button>
+          <button class="dev-btn sm accent" id="dev-fc-open-solo">OPEN SOLO CHOICE</button>
+          <button class="dev-btn sm" id="dev-fc-open-coop">OPEN 20s CO-OP VOTE</button>
+        </div>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:6px;gap:4px;">
+        <button class="dev-btn sm accent" id="dev-fc-story">TEST COMPLETE STORY</button>
+        <button class="dev-btn sm accent" id="dev-fc-survival">TEST CONTINUE SURVIVAL</button>
+        <button class="dev-btn sm" id="dev-fc-skip-cine">FINISH CINEMATIC</button>
+        <button class="dev-btn sm danger" id="dev-fc-reset">RESET MATCH CHOICE</button>
+        <button class="dev-btn sm accent" id="dev-fc-validate">RUN 6.7.9 QA SUITE</button>
+      </div>
+      <div id="dev-fc-val-out" class="dq-status" style="font-size:11px;color:#4ef2c8;"></div>
+    `;
+    wrap.appendChild(finalChoiceCard);
+
     this.bodyEl.appendChild(wrap);
 
     wrap.querySelector('#dev-echo-start')?.addEventListener('click', () => {
@@ -2127,6 +2266,142 @@ export class DevModeController {
           : `FAIL: ${rep.notes.join('; ')}`;
       }
       this.log(rep.passed ? 'info' : 'error', 'GENESIS', `Validation: ${rep.passed ? 'PASS' : 'FAIL'}`);
+    });
+    wrap.querySelector('#dev-ovl-start')?.addEventListener('click', () => {
+      this.bridge.startOverloadedEncounterDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-ovl-finish-tr')?.addEventListener('click', () => {
+      this.bridge.finishOverloadedTransformDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-ovl-surge')?.addEventListener('click', () => {
+      this.bridge.forceOverloadedBehaviorDev('containment_surge');
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-ovl-charge')?.addEventListener('click', () => {
+      this.bridge.forceOverloadedBehaviorDev('overloaded_charge');
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-ovl-instab')?.addEventListener('click', () => {
+      this.bridge.forceOverloadedBehaviorDev('containment_instability');
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-ovl-defeat')?.addEventListener('click', () => {
+      this.bridge.defeatOverloadedDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-ovl-reset')?.addEventListener('click', () => {
+      this.bridge.resetOverloadedDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-ovl-validate')?.addEventListener('click', () => {
+      const rep = this.bridge.runOverloadedValidationDev();
+      const out = wrap.querySelector('#dev-ovl-val-out');
+      if (out) {
+        const count = Object.keys(rep.checks).length;
+        out.textContent = rep.passed
+          ? `PASS (${count}/${count} Phase 6.7.7 Overloaded Checks Passed • 1P-4P HP: ${rep.metrics.healthByPlayerCount[1]}/${rep.metrics.healthByPlayerCount[2]}/${rep.metrics.healthByPlayerCount[3]}/${rep.metrics.healthByPlayerCount[4]})`
+          : `FAIL: ${rep.notes.join('; ')}`;
+      }
+      this.log(rep.passed ? 'info' : 'error', 'OVERLOADED', `Validation: ${rep.passed ? 'PASS' : 'FAIL'}`);
+    });
+    wrap.querySelector('#dev-asc-tp')?.addEventListener('click', () => {
+      this.bridge.teleportToObservationSanctumDev();
+    });
+    wrap.querySelector('#dev-asc-start')?.addEventListener('click', () => {
+      this.bridge.startAscendantEncounterDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-skip-tr')?.addEventListener('click', () => {
+      this.bridge.finishAscendantTransformDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-p0')?.addEventListener('click', () => {
+      this.bridge.forceAscendantPhaseDev(0);
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-p1')?.addEventListener('click', () => {
+      this.bridge.forceAscendantPhaseDev(1);
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-p2')?.addEventListener('click', () => {
+      this.bridge.forceAscendantPhaseDev(2);
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-shield')?.addEventListener('click', () => {
+      this.bridge.destabilizeAscendantShieldDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-final')?.addEventListener('click', () => {
+      this.bridge.triggerAscendantFinalSequenceDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-rnw')?.addEventListener('click', () => {
+      this.bridge.activateAscendantRelayDev('nw');
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-rse')?.addEventListener('click', () => {
+      this.bridge.activateAscendantRelayDev('se');
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-defeat')?.addEventListener('click', () => {
+      this.bridge.defeatAscendantDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-reset')?.addEventListener('click', () => {
+      this.bridge.resetAscendantDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-asc-validate')?.addEventListener('click', () => {
+      const rep = this.bridge.runAscendantValidationDev();
+      const out = wrap.querySelector('#dev-asc-val-out');
+      if (out) {
+        const count = Object.keys(rep.checks).length;
+        out.textContent = rep.passed
+          ? `PASS (${count}/${count} Phase 6.7.8 Ascendant Checks Passed • 1P-4P HP: ${rep.metrics.healthByPlayerCount[1]}/${rep.metrics.healthByPlayerCount[2]}/${rep.metrics.healthByPlayerCount[3]}/${rep.metrics.healthByPlayerCount[4]})`
+          : `FAIL: ${rep.notes.join('; ')}`;
+      }
+      this.log(rep.passed ? 'info' : 'error', 'ASCENDANT', `Validation: ${rep.passed ? 'PASS' : 'FAIL'}`);
+    });
+    wrap.querySelector('#dev-fc-ready')?.addEventListener('click', () => {
+      this.bridge.prepareFinalChoiceReadyDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-fc-open-solo')?.addEventListener('click', () => {
+      this.bridge.openFinalChoiceTerminalDev('solo');
+      this.bridge.closeDevPanel();
+    });
+    wrap.querySelector('#dev-fc-open-coop')?.addEventListener('click', () => {
+      this.bridge.openFinalChoiceTerminalDev('coop');
+      this.bridge.closeDevPanel();
+    });
+    wrap.querySelector('#dev-fc-story')?.addEventListener('click', () => {
+      this.bridge.triggerFinalChoiceOutcomeDev('complete_story');
+      this.bridge.closeDevPanel();
+    });
+    wrap.querySelector('#dev-fc-survival')?.addEventListener('click', () => {
+      this.bridge.triggerFinalChoiceOutcomeDev('continue_survival');
+      this.bridge.closeDevPanel();
+    });
+    wrap.querySelector('#dev-fc-skip-cine')?.addEventListener('click', () => {
+      this.bridge.finishFinalChoiceCinematicDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-fc-reset')?.addEventListener('click', () => {
+      this.bridge.resetFinalChoiceDev();
+      this.renderActiveTab();
+    });
+    wrap.querySelector('#dev-fc-validate')?.addEventListener('click', () => {
+      const rep = this.bridge.runFinalChoiceValidationDev();
+      const out = wrap.querySelector('#dev-fc-val-out');
+      if (out) {
+        const count = Object.keys(rep.checks).length;
+        out.textContent = rep.passed
+          ? `PASS (${count}/${count} Phase 6.7.9 Final Choice, Reward & Co-op Vote Checks Passed)`
+          : `FAIL: ${rep.notes.join('; ')}`;
+      }
+      this.log(rep.passed ? 'info' : 'error', 'FINAL CHOICE', `Validation: ${rep.passed ? 'PASS' : 'FAIL'}`);
     });
     wrap.querySelectorAll('[data-tp-x]').forEach((el) => {
       el.addEventListener('click', () => {

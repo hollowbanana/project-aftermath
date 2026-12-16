@@ -1218,12 +1218,72 @@ export interface GameHandle {
     interactEncounterConsole(playerId?: string): unknown;
     interactCellIntercom(cell: 'vance' | 'julian', playerId?: string): unknown;
     grantPrerequisites(): unknown;
-    jumpStage(stage: 0 | 1 | 2 | 3 | 4 | 5 | 6): unknown;
+    jumpStage(stage: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7): unknown;
     skipDialogue(): unknown;
     reset(): void;
     teleportToTerminal(): { x: number; y: number; z: number };
     teleportToEncounterConsole(): { x: number; y: number; z: number };
     validateSystem(): { passed: boolean; checks: Record<string, boolean>; notes: string[] };
+  };
+  overloaded?: {
+    getState(): unknown;
+    beginTransformation(playerCount?: number): boolean;
+    finishTransformationNow(): boolean;
+    forceBehavior(behavior: 'containment_surge' | 'overloaded_charge' | 'containment_instability'): boolean;
+    triggerInstability(durationSec?: number): boolean;
+    applyDamage(
+      rawDamage: number,
+      weakSpotId?: string | null,
+      weaponId?: string,
+      overclocked?: boolean,
+      eventId?: string
+    ): unknown;
+    defeatNow(): boolean;
+    reset(): void;
+    teleportToArena(): { x: number; y: number; z: number };
+    teleportToSanctumDoor(): { x: number; y: number; z: number };
+    isSanctumReachable(): boolean;
+    validateSystem(): { passed: boolean; checks: Record<string, boolean>; metrics: unknown; notes: string[] };
+  };
+  ascendant?: {
+    getState(): unknown;
+    beginEncounter(playerCount?: number): unknown;
+    finishTransformationNow(): boolean;
+    forcePhase(phaseIndex: 0 | 1 | 2): boolean;
+    triggerShieldDisruptor(): unknown;
+    triggerFinalSequence(): boolean;
+    activateRelay(relayId: 'nw' | 'se', playerId?: string): unknown;
+    setRelayUnavailable(relayId: 'nw' | 'se', unavailable: boolean): void;
+    triggerFallbackPurge(playerId?: string): unknown;
+    applyDamage(
+      rawDamage: number,
+      weakSpotId?: string | null,
+      weaponId?: string,
+      overclocked?: boolean,
+      eventId?: string
+    ): unknown;
+    simulateDisconnect(playerId: string): unknown;
+    simulateJoinInProgress(playerId: string): unknown;
+    defeatNow(): boolean;
+    reset(): void;
+    teleportToSanctum(): { x: number; y: number; z: number };
+    validateSystem(): { passed: boolean; checks: Record<string, boolean>; metrics: unknown; notes: string[] };
+  };
+  finalChoice?: {
+    getState(): unknown;
+    prepareCompletionReady(): unknown;
+    openTerminal(opts?: { mode?: 'solo' | 'coop'; playerIds?: string[]; hostPlayerId?: string }): unknown;
+    selectSolo(outcome: 'complete_story' | 'continue_survival'): boolean;
+    confirmSolo(): unknown;
+    cancelSolo(): boolean;
+    castCoopVote(playerId: string, outcome: 'complete_story' | 'continue_survival'): unknown;
+    simulateDisconnect(playerId: string): unknown;
+    simulateReconnect(playerId: string): unknown;
+    finalizeCoopVoteNow(): unknown;
+    finishCinematicNow(): unknown;
+    resetMatchState(): unknown;
+    getJulianState(): unknown;
+    validateSystem(): { passed: boolean; checks: Record<string, boolean>; perkSlotResults: unknown; coopVotingResults: unknown; notes: string[] };
   };
   grantDefibCharge?(count?: number): number;
   setDefibCharges?(count: number): number;

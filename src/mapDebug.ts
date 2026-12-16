@@ -96,7 +96,7 @@ export const SECTOR_CENTERS: Record<ZoneId, { x: number; z: number; label: strin
   warehouse: { x: 33.0, z: 12.0, label: 'Industrial Warehouse' },
   aux_research: { x: 0, z: 48.0, label: 'Auxiliary Research Bldg' },
   service_tunnel: { x: -30.5, z: -12.0, label: 'Service Tunnel' },
-  sublevel_zero: { x: 22.0, z: -55.0, label: 'Sub-Level Zero' },
+  sublevel_zero: { x: 22.0, z: -76.0, label: 'Sub-Level Zero' },
 };
 
 const SECTOR_BOUNDS: Record<ZoneId, { minX: number; maxX: number; minZ: number; maxZ: number }> = {

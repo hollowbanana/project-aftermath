@@ -95,6 +95,14 @@ export interface BossAttackConfig {
   knockback?: number;
   telegraphColor: number;
   soundKind: 'slam' | 'lunge' | 'projectile' | 'sweep';
+  /** Optional temporary hazardous ground area spawned when this attack resolves (e.g., Containment Surge) */
+  spawnHazardZone?: {
+    radius: number;
+    duration: number;
+    tickDamage: number;
+    tickInterval: number;
+    color: number;
+  };
 }
 
 export interface BossDefeatBehaviorConfig {
@@ -141,6 +149,12 @@ export interface BossEntityConfig {
   collisionHeight: number;
   chassisColor?: number;
   accentColor?: number;
+  /** Hide default procedural chassis meshes when driven by an approved character rig (e.g., Vance) */
+  hideDefaultChassis?: boolean;
+  /** Initial weak-spot exposure state (default true; false for periodic Containment Instability bosses) */
+  weakSpotsExposedByDefault?: boolean;
+  /** Scaled player count (1-4) for telemetry & difficulty tracking */
+  playerCount?: number;
   damageResistance: BossDamageResistanceConfig;
   vulnerableAreas: BossVulnerableAreaConfig[];
   attacks: BossAttackConfig[];
@@ -163,6 +177,9 @@ export interface BossDamageInput {
   hitPoint?: THREE.Vector3;
   overclocked?: boolean;
   instaKillActive?: boolean;
+  weaponId?: string;
+  damageEventId?: string;
+  playerId?: string;
 }
 
 export interface BossDamageResult {
@@ -174,6 +191,7 @@ export interface BossDamageResult {
   killed: boolean;
   remainingHealth: number;
   pos: THREE.Vector3;
+  duplicateRejected?: boolean;
 }
 
 export interface BossRuntimeContext {
@@ -224,6 +242,8 @@ export class BossHudController {
   private damageFlashTimer = 0;
   private phaseFlashTimer = 0;
   private resultBannerTimer = 0;
+  private customAlertText: string | null = null;
+  private customSubSuffix: string | null = null;
 
   constructor() {
     this.elRoot = document.getElementById('boss-hud');
@@ -238,6 +258,11 @@ export class BossHudController {
     this.elResultTitle = document.getElementById('boss-result-title');
     this.elResultSub = document.getElementById('boss-result-sub');
     this.hide(true);
+  }
+
+  public setCustomHudStatus(alertText: string | null, subSuffix: string | null = null): void {
+    this.customAlertText = alertText;
+    this.customSubSuffix = subSuffix;
   }
 
   public isVisible(): boolean {
@@ -261,6 +286,8 @@ export class BossHudController {
     this.visible = false;
     this.damageFlashTimer = 0;
     this.phaseFlashTimer = 0;
+    this.customAlertText = null;
+    this.customSubSuffix = null;
     if (this.elRoot) {
       this.elRoot.classList.remove('visible', 'damage-flash', 'phase-flash');
     }
@@ -366,13 +393,20 @@ export class BossHudController {
     if (this.elSub) {
       const resistPct = Math.round(boss.getEffectiveBaseResistance() * 100);
       const dummyTag = boss.trainingDummy ? ' • TRAINING TARGET' : '';
-      this.elSub.textContent = `${boss.config.subtitle}${dummyTag} • ARMOR ${resistPct}%`;
+      const extra = this.customSubSuffix ? ` • ${this.customSubSuffix}` : '';
+      this.elSub.textContent = `${boss.config.subtitle}${dummyTag} • ARMOR ${resistPct}%${extra}`;
     }
     if (this.elAlert && this.phaseFlashTimer <= 0) {
       const atkState = boss.attackCtrl.getState();
       const activeAtk = boss.attackCtrl.getActiveAttack();
-      if (atkState === 'telegraph' && activeAtk) {
+      if (this.customAlertText) {
+        this.elAlert.textContent = this.customAlertText;
+        this.elAlert.classList.add('visible');
+      } else if (atkState === 'telegraph' && activeAtk) {
         this.elAlert.textContent = `WARNING: ${activeAtk.name}`;
+        this.elAlert.classList.add('visible');
+      } else if (boss.config.weakSpotsExposedByDefault === false && boss.areVulnerableNodesExposed()) {
+        this.elAlert.textContent = 'CONTAINMENT INSTABILITY — TARGET EXPOSED NODES';
         this.elAlert.classList.add('visible');
       } else if (boss.phaseMgr.isTransitioning()) {
         this.elAlert.textContent = 'PHASE TRANSITION IN PROGRESS';
@@ -511,6 +545,22 @@ interface BossProjectile {
   color: number;
 }
 
+export interface BossHazardZone {
+  group: THREE.Group;
+  ringMesh: THREE.Mesh;
+  fillMesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickDamage: number;
+  tickInterval: number;
+  tickTimer: number;
+  color: number;
+}
+
 export type BossAttackPhase = 'idle' | 'telegraph' | 'executing' | 'recovery';
 
 export class BossAttackController {
@@ -526,6 +576,7 @@ export class BossAttackController {
   private telegraphFillMesh: THREE.Mesh | null = null;
   private telegraphRingMesh: THREE.Mesh | null = null;
   private projectiles: BossProjectile[] = [];
+  private hazardZones: BossHazardZone[] = [];
   private raycaster = new THREE.Raycaster();
   private lowEffects = false;
 
@@ -552,6 +603,19 @@ export class BossAttackController {
 
   public getActiveAttack(): BossAttackConfig | null {
     return this.activeAttack;
+  }
+
+  public getActiveHazardZoneCount(): number {
+    return this.hazardZones.length;
+  }
+
+  public getHazardZonesSnapshot(): Array<{ x: number; z: number; radius: number; remainingSec: number }> {
+    return this.hazardZones.map((hz) => ({
+      x: Number(hz.x.toFixed(2)),
+      z: Number(hz.z.toFixed(2)),
+      radius: Number(hz.radius.toFixed(2)),
+      remainingSec: Number(Math.max(0, hz.life).toFixed(2)),
+    }));
   }
 
   public getCooldownSnapshot(): Record<string, number> {
@@ -595,8 +659,9 @@ export class BossAttackController {
       if (cd > 0) this.cooldowns.set(id, Math.max(0, cd - dt));
     }
 
-    // Update active boss projectiles (always tick even during recovery/idle)
+    // Update active boss projectiles & temporary hazard zones (always tick even during recovery/idle)
     this.updateProjectiles(dt, ctx);
+    this.updateHazardZones(dt, ctx);
 
     if (this.state === 'idle') {
       if (!allowNewAttacks || boss.trainingDummy) return;
@@ -797,6 +862,20 @@ export class BossAttackController {
         ctx.spawnImpactSparks(new THREE.Vector3(boss.x, boss.y + 0.25, boss.z), atk.telegraphColor, this.lowEffects ? 8 : 18);
         ctx.triggerCameraShake(0.28, 0.10);
 
+        if (atk.spawnHazardZone) {
+          this.spawnHazardZone(
+            boss.x,
+            ctx.getSurfaceHeightAt(boss.x, boss.z) + 0.06,
+            boss.z,
+            atk.spawnHazardZone.radius,
+            atk.spawnHazardZone.duration,
+            atk.spawnHazardZone.tickDamage,
+            atk.spawnHazardZone.tickInterval,
+            atk.spawnHazardZone.color,
+            ctx.scene
+          );
+        }
+
         const dist = Math.hypot(p.x - boss.x, p.z - boss.z);
         const floorY = ctx.getSurfaceHeightAt(p.x, p.z);
         const playerAirborne = p.y - floorY > 0.72; // Player can jump over the ground shockwave!
@@ -957,6 +1036,118 @@ export class BossAttackController {
     this.projectiles.splice(index, 1);
   }
 
+  private spawnHazardZone(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    duration: number,
+    tickDamage: number,
+    tickInterval: number,
+    color: number,
+    scene: THREE.Scene
+  ): void {
+    while (this.hazardZones.length >= 3) {
+      this.removeHazardZoneAt(0, scene);
+    }
+    const segs = this.lowEffects ? 16 : 28;
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const fillMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(Math.max(0.25, radius - 0.18), radius, segs),
+      ringMat
+    );
+    ringMesh.rotation.x = -Math.PI / 2;
+
+    const fillMesh = new THREE.Mesh(new THREE.CircleGeometry(radius, segs), fillMat);
+    fillMesh.rotation.x = -Math.PI / 2;
+
+    group.add(ringMesh, fillMesh);
+    scene.add(group);
+
+    this.hazardZones.push({
+      group,
+      ringMesh,
+      fillMesh,
+      x,
+      y,
+      z,
+      radius,
+      life: duration,
+      maxLife: duration,
+      tickDamage,
+      tickInterval,
+      tickTimer: 0.35,
+      color,
+    });
+  }
+
+  private updateHazardZones(dt: number, ctx: BossRuntimeContext): void {
+    if (this.hazardZones.length === 0) return;
+    const p = ctx.getPlayerPosition();
+    const playerDowned = ctx.isPlayerDowned();
+
+    for (let i = this.hazardZones.length - 1; i >= 0; i--) {
+      const hz = this.hazardZones[i];
+      hz.life -= dt;
+      if (hz.life <= 0) {
+        this.removeHazardZoneAt(i, ctx.scene);
+        continue;
+      }
+
+      const fade = Math.min(1, hz.life / Math.min(0.85, hz.maxLife));
+      const pulse = 0.5 + 0.5 * Math.sin(hz.life * 8.5);
+      (hz.ringMesh.material as THREE.MeshBasicMaterial).opacity = (0.55 + pulse * 0.30) * fade;
+      (hz.fillMesh.material as THREE.MeshBasicMaterial).opacity = (0.14 + pulse * 0.12) * fade;
+
+      if (!playerDowned) {
+        const dist = Math.hypot(p.x - hz.x, p.z - hz.z);
+        const vertDiff = Math.abs(p.y - (hz.y + 1.55));
+        if (dist <= hz.radius && vertDiff < 2.2) {
+          hz.tickTimer -= dt;
+          if (hz.tickTimer <= 0) {
+            hz.tickTimer = hz.tickInterval;
+            ctx.onPlayerDamaged(hz.tickDamage);
+          }
+        } else {
+          hz.tickTimer = Math.min(hz.tickTimer, 0.25);
+        }
+      }
+    }
+  }
+
+  private removeHazardZoneAt(index: number, scene: THREE.Scene): void {
+    const hz = this.hazardZones[index];
+    scene.remove(hz.group);
+    hz.ringMesh.geometry.dispose();
+    (hz.ringMesh.material as THREE.Material).dispose();
+    hz.fillMesh.geometry.dispose();
+    (hz.fillMesh.material as THREE.Material).dispose();
+    this.hazardZones.splice(index, 1);
+  }
+
+  public clearHazardZones(scene: THREE.Scene): void {
+    while (this.hazardZones.length > 0) {
+      this.removeHazardZoneAt(this.hazardZones.length - 1, scene);
+    }
+  }
+
   public clearProjectiles(scene: THREE.Scene): void {
     while (this.projectiles.length > 0) {
       this.removeProjectileAt(this.projectiles.length - 1, scene);
@@ -978,6 +1169,7 @@ export class BossAttackController {
   public dispose(scene: THREE.Scene): void {
     this.clearTelegraphVisuals();
     this.clearProjectiles(scene);
+    this.clearHazardZones(scene);
     scene.remove(this.telegraphGroup);
   }
 }
@@ -1191,7 +1383,7 @@ export class BossNavigationController {
 
     boss.x = nextX;
     boss.z = nextZ;
-    boss.y = Math.max(0, ctx.getSurfaceHeightAt(boss.x, boss.z));
+    boss.y = ctx.getSurfaceHeightAt(boss.x, boss.z);
 
     return Math.hypot(boss.x - startX, boss.z - startZ) > 0.005;
   }
@@ -1219,6 +1411,8 @@ export class BossEntity {
   public chillSlowRatio = 1.0;
   public staggerTimer = 0;
   public hitFlashTimer = 0;
+  public isMoving = false;
+  private vulnerableNodesExposed = true;
 
   public readonly phaseMgr: BossPhaseManager;
   public readonly attackCtrl: BossAttackController;
@@ -1246,6 +1440,7 @@ export class BossEntity {
     this.y = spawnY;
     this.z = spawnZ;
     this.trainingDummy = Boolean(config.trainingDummy);
+    this.vulnerableNodesExposed = config.weakSpotsExposedByDefault !== false;
 
     this.phaseMgr = new BossPhaseManager(config.phases);
     this.attackCtrl = new BossAttackController(config.attacks, scene);
@@ -1278,20 +1473,24 @@ export class BossEntity {
       metalness: 0.2,
     });
 
+    const showChassis = !config.hideDefaultChassis;
+
     // Articulated legs
     this.leftLegPivot = new THREE.Group();
     this.leftLegPivot.position.set(-0.34 * rScale, 0.96 * hScale, 0);
     const legGeo = new THREE.BoxGeometry(0.32 * rScale, 0.96 * hScale, 0.36 * rScale);
     const leftLeg = new THREE.Mesh(legGeo, darkJointMat);
     leftLeg.position.y = -0.48 * hScale;
-    leftLeg.castShadow = true;
+    leftLeg.castShadow = showChassis;
+    leftLeg.visible = showChassis;
     this.leftLegPivot.add(leftLeg);
 
     this.rightLegPivot = new THREE.Group();
     this.rightLegPivot.position.set(0.34 * rScale, 0.96 * hScale, 0);
     const rightLeg = new THREE.Mesh(legGeo, darkJointMat);
     rightLeg.position.y = -0.48 * hScale;
-    rightLeg.castShadow = true;
+    rightLeg.castShadow = showChassis;
+    rightLeg.visible = showChassis;
     this.rightLegPivot.add(rightLeg);
 
     // Articulated upper torso
@@ -1303,16 +1502,19 @@ export class BossEntity {
       this.chassisMat
     );
     chest.position.y = 0.56 * hScale;
-    chest.castShadow = true;
-    chest.receiveShadow = true;
+    chest.castShadow = showChassis;
+    chest.receiveShadow = showChassis;
+    chest.visible = showChassis;
     this.torsoGroup.add(chest);
 
     // Shoulder pauldrons
     const pauldronGeo = new THREE.BoxGeometry(0.46 * rScale, 0.34 * hScale, 0.68 * rScale);
     const pL = new THREE.Mesh(pauldronGeo, this.chassisMat);
     pL.position.set(-0.74 * rScale, 1.02 * hScale, 0);
+    pL.visible = showChassis;
     const pR = new THREE.Mesh(pauldronGeo, this.chassisMat);
     pR.position.set(0.74 * rScale, 1.02 * hScale, 0);
+    pR.visible = showChassis;
     this.torsoGroup.add(pL, pR);
 
     // Head housing
@@ -1321,7 +1523,8 @@ export class BossEntity {
       this.chassisMat
     );
     head.position.set(0, 1.32 * hScale, 0.04);
-    head.castShadow = true;
+    head.castShadow = showChassis;
+    head.visible = showChassis;
     this.torsoGroup.add(head);
 
     // Articulated arms
@@ -1330,20 +1533,22 @@ export class BossEntity {
     const armGeo = new THREE.BoxGeometry(0.28 * rScale, 0.98 * hScale, 0.30 * rScale);
     const lArm = new THREE.Mesh(armGeo, darkJointMat);
     lArm.position.y = -0.46 * hScale;
-    lArm.castShadow = true;
+    lArm.castShadow = showChassis;
+    lArm.visible = showChassis;
     this.leftArmPivot.add(lArm);
 
     this.rightArmPivot = new THREE.Group();
     this.rightArmPivot.position.set(0.78 * rScale, 0.96 * hScale, 0);
     const rArm = new THREE.Mesh(armGeo, darkJointMat);
     rArm.position.y = -0.46 * hScale;
-    rArm.castShadow = true;
+    rArm.castShadow = showChassis;
+    rArm.visible = showChassis;
     this.rightArmPivot.add(rArm);
 
     this.torsoGroup.add(this.leftArmPivot, this.rightArmPivot);
     this.root.add(this.leftLegPivot, this.rightLegPivot, this.torsoGroup);
 
-    // Primary invisible body hitbox (raycastable by all hitscan & projectile weapons)
+    // Primary invisible body hitbox (raycastable by all hitscan, XR-9 & projectile weapons)
     const bodyHitMat = new THREE.MeshBasicMaterial({ visible: false });
     const bodyHitbox = new THREE.Mesh(
       new THREE.BoxGeometry(config.collisionRadius * 1.95, config.collisionHeight * 0.96, config.collisionRadius * 1.5),
@@ -1353,14 +1558,14 @@ export class BossEntity {
     bodyHitbox.userData = {
       bossId: config.id,
       bossHitbox: true,
+      isBossHitbox: true,
       bossWeakSpotId: null,
       damageMultiplier: 1.0,
     };
     this.root.add(bodyHitbox);
     this.hitboxes.push(bodyHitbox);
 
-    // Dedicated glowing vulnerable area (weak-spot) meshes + hitboxes
-    // Added BEFORE bodyHitbox in raycast priority by placing them slightly proud of chassis
+    // Dedicated glowing vulnerable area (weak-spot / containment node) meshes + hitboxes
     for (const va of config.vulnerableAreas) {
       const geo =
         va.shape === 'sphere'
@@ -1375,20 +1580,22 @@ export class BossEntity {
       });
       const vaMesh = new THREE.Mesh(geo, vaMat);
       vaMesh.position.set(va.offset[0], va.offset[1], va.offset[2]);
+      vaMesh.visible = this.vulnerableNodesExposed;
       vaMesh.userData = {
         bossId: config.id,
         bossHitbox: true,
+        isBossHitbox: true,
         bossWeakSpotId: va.id,
         bossWeakSpotLabel: va.label,
         damageMultiplier: va.damageMultiplier,
       };
       this.torsoGroup.add(vaMesh);
-      this.hitboxes.unshift(vaMesh); // Weak-spots checked alongside body
+      this.hitboxes.unshift(vaMesh);
       this.weakSpotMeshes.set(va.id, vaMesh);
     }
 
-    // Subtle phase aura point light (disabled on Low/Potato graphics)
-    if (!lowLighting) {
+    // Subtle phase aura point light (disabled on Low/Potato graphics or custom character rigs)
+    if (!lowLighting && showChassis) {
       this.auraLight = new THREE.PointLight(initialPhase.auraColor, 5.5, 9.5, 1.8);
       this.auraLight.position.set(0, config.collisionHeight * 0.65, 0.35);
       this.root.add(this.auraLight);
@@ -1399,9 +1606,24 @@ export class BossEntity {
     scene.add(this.root);
   }
 
+  public areVulnerableNodesExposed(): boolean {
+    return this.vulnerableNodesExposed;
+  }
+
+  public setVulnerableNodesExposed(exposed: boolean): void {
+    this.vulnerableNodesExposed = exposed;
+    const phaseIdx = this.phaseMgr.getCurrentPhaseIndex();
+    for (const [id, mesh] of this.weakSpotMeshes.entries()) {
+      const va = this.config.vulnerableAreas.find((v) => v.id === id);
+      const phaseOk = !va?.activeInPhases || va.activeInPhases.includes(phaseIdx);
+      mesh.visible = exposed && phaseOk;
+    }
+  }
+
   public getRaycastTargets(): THREE.Object3D[] {
     if (!this.alive || this.defeating) return [];
-    return this.hitboxes;
+    if (this.vulnerableNodesExposed) return this.hitboxes;
+    return this.hitboxes.filter((m) => !m.userData.bossWeakSpotId);
   }
 
   public getEffectiveBaseResistance(): number {
@@ -1451,7 +1673,7 @@ export class BossEntity {
     let weakSpotHit = false;
     let weakSpotLabel: string | null = null;
 
-    if (input.weakSpotId) {
+    if (input.weakSpotId && this.vulnerableNodesExposed) {
       const va = this.config.vulnerableAreas.find((v) => v.id === input.weakSpotId);
       if (va && (!va.activeInPhases || va.activeInPhases.includes(phaseIdx))) {
         weakSpotHit = true;
@@ -1463,11 +1685,17 @@ export class BossEntity {
     const catMult = this.config.damageResistance.categoryMultipliers?.[input.category] ?? 1.0;
     const baseRes = this.getEffectiveBaseResistance();
     const armorMult = weakSpotHit ? 1.0 : (this.config.damageResistance.armorMultiplier ?? 1.0);
-    // Weak-spot hits partially bypass base damage resistance
-    const effectiveRes = weakSpotHit ? baseRes * 0.35 : baseRes;
+    // Weak-spot hits partially bypass base damage resistance; upgraded XR-9 & Overclocked weapons excel on exposed containment nodes
+    const effectiveRes = weakSpotHit ? baseRes * 0.25 : baseRes;
+    const isUpgradedXr9 =
+      input.weaponId === 'xr9_borealis' ||
+      input.weaponId === 'xr9_voltaic' ||
+      input.weaponId === 'xr9_helios' ||
+      input.weaponId === 'xr9_singularity';
+    const nodeBonus = weakSpotHit ? (isUpgradedXr9 ? 1.22 : input.overclocked ? 1.15 : 1.0) : 1.0;
     const instaBonus = input.instaKillActive && this.config.damageResistance.immuneToInstaKill === false ? 3.0 : 1.0;
 
-    const computed = input.rawDamage * weakSpotMult * catMult * armorMult * (1 - effectiveRes) * instaBonus;
+    const computed = input.rawDamage * weakSpotMult * nodeBonus * catMult * armorMult * (1 - effectiveRes) * instaBonus;
     const appliedDamage = Math.max(1, Math.round(computed));
     const resisted = !weakSpotHit && effectiveRes >= 0.25;
 
@@ -1507,7 +1735,7 @@ export class BossEntity {
     }
     for (const [id, mesh] of this.weakSpotMeshes.entries()) {
       const va = this.config.vulnerableAreas.find((v) => v.id === id);
-      const active = !va?.activeInPhases || va.activeInPhases.includes(phase.index);
+      const active = this.vulnerableNodesExposed && (!va?.activeInPhases || va.activeInPhases.includes(phase.index));
       mesh.visible = active;
       if (!va?.glowColor) {
         const mat = mesh.material as THREE.MeshStandardMaterial;
@@ -1533,10 +1761,15 @@ export class BossEntity {
 
     // Defeat collapse animation
     if (this.defeating) {
+      this.isMoving = false;
       this.defeatTimer -= dt;
       const frac = 1 - Math.max(0, this.defeatTimer / Math.max(0.1, this.config.defeatBehavior.collapseDuration));
-      this.root.rotation.x = -frac * (Math.PI * 0.45);
-      this.root.position.set(this.x, Math.max(0, this.y - frac * 0.45), this.z);
+      if (!this.config.hideDefaultChassis) {
+        this.root.rotation.x = -frac * (Math.PI * 0.45);
+        this.root.position.set(this.x, this.y - frac * 0.45, this.z);
+      } else {
+        this.root.position.set(this.x, this.y, this.z);
+      }
       if (this.defeatTimer <= 0) {
         this.alive = false;
       }
@@ -1566,6 +1799,7 @@ export class BossEntity {
       // Keep telegraph visuals anchored if AI paused mid-test
       this.attackCtrl.update(0, this, ctx, false);
     }
+    this.isMoving = isMoving;
 
     // Articulated rig animation
     this.root.position.set(this.x, this.y, this.z);
@@ -1650,6 +1884,8 @@ export class BossEncounterManager {
   private totalDamageDealt = 0;
   private weakSpotHits = 0;
   private grantedRewardIds = new Set<string>();
+  private defeatedBossIds = new Set<string>();
+  private processedDamageEventIds = new Set<string>();
   private aiPaused = false;
   private lastGraphicsSettings: GraphicsSettings | null = null;
   private outOfBoundsTimer = 0;
@@ -1667,12 +1903,20 @@ export class BossEncounterManager {
     return this.activeBoss !== null && this.status === 'active';
   }
 
+  public isBossDefeated(bossId: string): boolean {
+    return this.defeatedBossIds.has(bossId);
+  }
+
   public getActiveBoss(): BossEntity | null {
     return this.activeBoss;
   }
 
   public isHudVisible(): boolean {
     return this.hud.isVisible();
+  }
+
+  public setCustomHudStatus(alertText: string | null, subSuffix: string | null = null): void {
+    this.hud.setCustomHudStatus(alertText, subSuffix);
   }
 
   public setAiPaused(paused: boolean): void {
@@ -1696,9 +1940,14 @@ export class BossEncounterManager {
   }
 
   /**
-   * Starts a boss encounter. Prevents duplicate boss spawns if an encounter is already active.
+   * Starts a boss encounter. Prevents duplicate boss spawns if an encounter is already active,
+   * and prevents defeated story bosses from reactivating.
    */
   public startEncounter(config: BossEntityConfig, spawnX: number, spawnZ: number): boolean {
+    if (!config.isDevTestEntity && this.defeatedBossIds.has(config.id)) {
+      this.ctx.showToast(`${config.name} ALREADY NEUTRALIZED`);
+      return false;
+    }
     if (this.activeBoss && this.status === 'active') {
       this.ctx.showToast('BOSS ENCOUNTER ALREADY ACTIVE');
       return false;
@@ -1707,7 +1956,7 @@ export class BossEncounterManager {
     // Clean up any prior leftover defeated boss
     this.disposeActiveBoss();
 
-    const spawnY = Math.max(0, this.ctx.getSurfaceHeightAt(spawnX, spawnZ));
+    const spawnY = this.ctx.getSurfaceHeightAt(spawnX, spawnZ);
     const lowLighting =
       this.lastGraphicsSettings !== null &&
       (this.lastGraphicsSettings.lightingQuality === 'low' || this.lastGraphicsSettings.effectsQuality === 'off');
@@ -1719,6 +1968,7 @@ export class BossEncounterManager {
     this.totalDamageDealt = 0;
     this.weakSpotHits = 0;
     this.outOfBoundsTimer = 0;
+    this.processedDamageEventIds.clear();
 
     this.hud.show(boss);
     boss.config.sounds?.onSpawn?.();
@@ -1752,7 +2002,7 @@ export class BossEncounterManager {
   }
 
   /**
-   * Fully resets the encounter manager (clears boss, HUD, projectiles, and reward dedupe tracking).
+   * Fully resets the encounter manager (clears boss, HUD, projectiles, hazard zones, defeat lockout, and reward dedupe tracking).
    */
   public resetEncounter(clearRewardHistory = true): void {
     this.disposeActiveBoss();
@@ -1762,8 +2012,10 @@ export class BossEncounterManager {
     this.totalDamageDealt = 0;
     this.weakSpotHits = 0;
     this.outOfBoundsTimer = 0;
+    this.processedDamageEventIds.clear();
     if (clearRewardHistory) {
       this.grantedRewardIds.clear();
+      this.defeatedBossIds.clear();
     }
   }
 
@@ -1779,6 +2031,27 @@ export class BossEncounterManager {
         remainingHealth: 0,
         pos: new THREE.Vector3(),
       };
+    }
+
+    if (input.damageEventId) {
+      if (this.processedDamageEventIds.has(input.damageEventId)) {
+        return {
+          hit: false,
+          appliedDamage: 0,
+          weakSpotHit: false,
+          weakSpotLabel: null,
+          resisted: false,
+          killed: false,
+          remainingHealth: this.activeBoss.health,
+          pos: new THREE.Vector3(this.activeBoss.x, this.activeBoss.y, this.activeBoss.z),
+          duplicateRejected: true,
+        };
+      }
+      this.processedDamageEventIds.add(input.damageEventId);
+      if (this.processedDamageEventIds.size > 512) {
+        const first = this.processedDamageEventIds.values().next().value;
+        if (first !== undefined) this.processedDamageEventIds.delete(first);
+      }
     }
 
     const res = this.activeBoss.applyDamage(input);
@@ -1802,7 +2075,8 @@ export class BossEncounterManager {
     radius: number,
     maxDamage: number,
     category: BossDamageCategory = 'explosive',
-    instaKillActive = false
+    instaKillActive = false,
+    extra?: { weaponId?: string; overclocked?: boolean; damageEventId?: string; weakSpotId?: string | null }
   ): BossDamageResult | null {
     if (!this.activeBoss || this.status !== 'active') return null;
     const dx = this.activeBoss.x - x;
@@ -1816,6 +2090,10 @@ export class BossEncounterManager {
       rawDamage: Math.round(maxDamage * falloff),
       category,
       instaKillActive,
+      weaponId: extra?.weaponId,
+      overclocked: extra?.overclocked,
+      damageEventId: extra?.damageEventId,
+      weakSpotId: extra?.weakSpotId,
     });
   }
 
@@ -1872,10 +2150,17 @@ export class BossEncounterManager {
   }
 
   private onBossDefeated(boss: BossEntity): void {
+    if (!boss.config.isDevTestEntity) {
+      this.defeatedBossIds.add(boss.config.id);
+    }
     const def = boss.config.defeatBehavior;
     if (def.clearProjectilesOnDefeat) {
       boss.attackCtrl.clearProjectiles(this.ctx.scene);
     }
+    boss.attackCtrl.clearHazardZones(this.ctx.scene);
+    boss.attackCtrl.clearTelegraphVisuals();
+    boss.setVulnerableNodesExposed(false);
+
     boss.config.sounds?.onDefeat?.();
     this.ctx.sound.playBossDefeat();
     this.ctx.spawnShockwaveRing(boss.x, boss.z, 6.4, def.explosionColor);

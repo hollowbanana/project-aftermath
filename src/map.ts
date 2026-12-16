@@ -42,7 +42,7 @@ import {
 import { buildPhase3Interiors } from './interiorDesign';
 import { VanceCharacterController } from './vanceCharacter';
 import { JulianCharacterController } from './julianCharacter';
-import { buildSubLevelZero } from './subLevelZero';
+import { buildSubLevelZero, SubLevelZeroRuntimeHandles } from './subLevelZero';
 import {
   buildBioKineticHarvesters,
   HarvesterId,
@@ -105,6 +105,7 @@ export interface FacilityMap {
   armoredTemplate: THREE.Group | null;
   vance: VanceCharacterController | null;
   julian: JulianCharacterController | null;
+  subLevelZero: SubLevelZeroRuntimeHandles;
   xr9UpgradeNodes: Xr9UpgradeInfraNode[];
   harvesters: Record<HarvesterId, HarvesterPropObject>;
   ordnanceLocations: Array<{ x: number; z: number; facing: number; zone: ZoneId }>;
@@ -4086,7 +4087,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   // 11. Reactor Complex: control consoles, coolant switchgear cabinets & radiation exclusion floor ring
   addWorkstation('reactor_ctrl_west', -8.3, 1.50, -51.4, 0, screenAmberMat, true);
   addWorkstation('reactor_ctrl_east', 8.3, 1.50, -51.4, 0, screenAmberMat, true);
-  addElectricalCabinet('reactor_cab_sw', -8.4, -37.8, Math.PI, true);
+  addElectricalCabinet('reactor_cab_sw', -9.2, -45.2, Math.PI / 2, true);
   addElectricalCabinet('reactor_cab_se', 8.4, -37.8, Math.PI, true);
   addFloorMarking(0, -43.5, 5.4, 5.4, 0xff8822, 0.45);
   addConduitPipe(-1.2, 3.6, -43.5, -9.6, 3.6, -43.5, 0.14);
@@ -4759,7 +4760,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   // Entrance, Containment Wing north windows, Observation Corridor,
   // Research Operations Room, Sub-Level Central Testing Chamber & Sealed Sanctum
   // ============================================================
-  buildSubLevelZero({
+  const subLevelZeroHandles = buildSubLevelZero({
     scene,
     colliders,
     supportSurfaces,
@@ -4909,6 +4910,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     armoredTemplate: armoredGlb,
     vance: vanceController,
     julian: julianController,
+    subLevelZero: subLevelZeroHandles,
     xr9UpgradeNodes: buildXr9UpgradeInfrastructure(scene, { x: ocX, z: ocZ }),
     harvesters,
     ordnanceLocations,

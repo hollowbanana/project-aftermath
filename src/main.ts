@@ -100,6 +100,8 @@ import { ALL_BUILDABLE_IDS, BUILDABLE_RECIPES, BuildableManager } from './builda
 import {
   loadBlackboxLoreUnlockedAsync,
   loadBlackboxLoreUnlockedSync,
+  loadGenesisCompletionRecordAsync,
+  loadGenesisCompletionRecordSync,
   saveBestRound,
   saveBlackboxLoreUnlocked,
 } from './platform';
@@ -247,6 +249,35 @@ import {
   ProtocolGenesisManager,
   runProtocolGenesisValidation,
 } from './protocolGenesis';
+import {
+  OVERLOADED_ARENA_CENTER,
+  OVERLOADED_SPAWN_POS,
+  runOverloadedBossValidation,
+  SANCTUM_DOOR_ID,
+  VANCE_OVERLOADED_BOSS_ID,
+  VanceOverloadedController,
+} from './vanceOverloaded';
+import { ThorneCharacterController } from './thorneCharacter';
+import {
+  ASCENDANT_CONSOLE_POS,
+  ASCENDANT_RELAY_NW_POS,
+  ASCENDANT_RELAY_SE_POS,
+  ASCENDANT_SPAWN_POS,
+  runAscendantValidation,
+  THORNE_ASCENDANT_BOSS_ID,
+  ThorneAscendantController,
+  ThorneAscendantModelController,
+} from './thorneAscendant';
+import {
+  FinalChoiceCinematicBeat,
+  FinalChoiceController,
+  FinalChoiceOutcome,
+  FinalChoiceRewardPackage,
+  JULIAN_CELL_B_HOME_POS,
+  JULIAN_SAFE_ROOM_POS,
+  runFinalChoiceValidation,
+  SURVIVAL_RESUME_EVAC_POS,
+} from './finalChoice';
 
 interface Tracer {
   line: THREE.Line;
@@ -626,6 +657,38 @@ class ProjectAftermathGame {
   private elXr9PathRecharge = document.getElementById('xr9-path-recharge');
   // Phase 6.7.6: PROTOCOL: GENESIS Main Easter Egg Progression Integration
   private genesisMgr!: ProtocolGenesisManager;
+  private overloadedCtrl!: VanceOverloadedController;
+  private normalThorneCtrl: ThorneCharacterController | null = null;
+  private ascendantModelCtrl: ThorneAscendantModelController | null = null;
+  private ascendantCtrl!: ThorneAscendantController;
+  // Phase 6.7.9: THE FINAL CHOICE (COMPLETE THE STORY vs. CONTINUE SURVIVAL)
+  private finalChoiceCtrl!: FinalChoiceController;
+  private elFinalChoiceOverlay = document.getElementById('final-choice-overlay');
+  private elFcCoopBar = document.getElementById('fc-coop-bar');
+  private elFcCoopTally = document.getElementById('fc-coop-tally');
+  private elFcCoopTimer = document.getElementById('fc-coop-timer');
+  private elFcOptStory = document.getElementById('fc-opt-story') as HTMLButtonElement | null;
+  private elFcOptSurvival = document.getElementById('fc-opt-survival') as HTMLButtonElement | null;
+  private elFcVotesStory = document.getElementById('fc-votes-story');
+  private elFcVotesSurvival = document.getElementById('fc-votes-survival');
+  private elFcStatusLine = document.getElementById('fc-status-line');
+  private elFcBtnCancel = document.getElementById('fc-btn-cancel') as HTMLButtonElement | null;
+  private elFcBtnConfirm = document.getElementById('fc-btn-confirm') as HTMLButtonElement | null;
+  private elFinalCineOverlay = document.getElementById('final-cinematic-overlay');
+  private elFcCineTitle = document.getElementById('fc-cine-title');
+  private elFcCineSub = document.getElementById('fc-cine-sub');
+  private elFcCineMeta = document.getElementById('fc-cine-meta');
+  private elFcCineCode = document.getElementById('fc-cine-code');
+  private elFcCineBanner = document.getElementById('fc-cine-banner');
+  private elFcCineSpeaker = document.getElementById('fc-cine-speaker');
+  private elFcCineDialogue = document.getElementById('fc-cine-dialogue');
+  private elFcCineProgress = document.getElementById('fc-cine-progress');
+  private elGoGenesisBadge = document.getElementById('go-genesis-badge');
+  private elGoHeaderStatus = document.getElementById('go-header-status');
+  private elGoTitle = document.getElementById('go-title');
+  private elLoreGenesisEntry = document.getElementById('lore-genesis-entry');
+  private elLoreGenesisTitle = document.getElementById('lore-genesis-title');
+  private elLoreGenesisBody = document.getElementById('lore-genesis-body');
   private elGenesisHud = document.getElementById('genesis-hud');
   private elGenesisHudTitle = document.getElementById('genesis-hud-title');
   private elGenesisHudStage = document.getElementById('genesis-hud-stage');
@@ -1383,6 +1446,12 @@ class ProjectAftermathGame {
         this.powerUpMgr?.spawnDrop(type, x, z);
       },
       unlockDoorById: (doorId) => {
+        if (doorId === SANCTUM_DOOR_ID) {
+          this.openDoors.add(SANCTUM_DOOR_ID);
+          this.facility.subLevelZero?.setSanctumUnlocked(true);
+          this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
+          return;
+        }
         const door = this.facility.doors.find((d) => d.id === doorId);
         if (door && !door.open) {
           door.open = true;
@@ -1407,7 +1476,141 @@ class ProjectAftermathGame {
         }
         this.updateHUD();
       },
+      onQuestBossDefeated: (questProgressId, bossId) => {
+        if (bossId === VANCE_OVERLOADED_BOSS_ID || questProgressId === 'vance_overloaded_defeated') {
+          this.overloadedCtrl?.beginDefeatSequence();
+        } else if (bossId === THORNE_ASCENDANT_BOSS_ID || questProgressId === 'thorne_ascendant_defeated') {
+          this.ascendantCtrl?.beginDefeatSequence();
+        }
+      },
     });
+    this.overloadedCtrl = new VanceOverloadedController(
+      this.bossMgr,
+      () => this.facility?.vance ?? null,
+      () => this.facility?.subLevelZero ?? null,
+      {
+        onDialogueBeat: (beat) => {
+          this.renderGenesisDialogue(beat);
+          if (this.facility?.julian && beat.speaker === 'JULIAN') {
+            this.facility.julian.setDialogueState(true, beat.julianMood ?? 'urgent');
+            this.facility.julian.triggerDialogueGesture(beat.julianMood ?? 'urgent');
+          }
+          if (beat.audioCue) {
+            this.sound.playGenesisCue(beat.audioCue);
+          }
+        },
+        onDialogueClear: () => {
+          this.renderGenesisDialogue(null);
+          this.facility?.julian?.setDialogueState(false, 'composed');
+        },
+        onAudioCue: (cue) => {
+          this.sound.playOverloadedCue(cue);
+        },
+        onSanctumUnlocked: () => {
+          this.openDoors.add(SANCTUM_DOOR_ID);
+          this.facility?.subLevelZero?.setSanctumUnlocked(true);
+          this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
+          this.genesisMgr?.markOverloadedDefeated();
+          this.showToast('OBSERVATION SANCTUM UNLOCKED — PROCEED TO RESEARCH OPERATIONS BULKHEAD');
+          this.devController?.log('info', 'OVERLOADED', 'Vance stabilized — Observation Sanctum unlocked.');
+          this.updateHUD();
+        },
+        onEncounterStageChanged: (next, prev) => {
+          this.devController?.log('info', 'OVERLOADED', `Encounter stage ${prev} -> ${next}.`);
+          if (next === 'active') {
+            this.genesisMgr?.markOverloadedStarted();
+          }
+          this.updateHUD();
+        },
+        onToast: (msg) => this.showToast(msg),
+      }
+    );
+    // Phase 6.7.8: Approved normal Dr. Aris Thorne overlooking Testing Chamber inside Observation Sanctum
+    this.normalThorneCtrl = new ThorneCharacterController(
+      new THREE.Vector3(ASCENDANT_SPAWN_POS.x, ASCENDANT_SPAWN_POS.y, ASCENDANT_SPAWN_POS.z),
+      -Math.PI / 2
+    );
+    this.scene.add(this.normalThorneCtrl.group);
+    this.ascendantModelCtrl = new ThorneAscendantModelController(this.scene);
+    this.ascendantCtrl = new ThorneAscendantController(
+      this.bossMgr,
+      () => this.normalThorneCtrl,
+      () => this.ascendantModelCtrl,
+      () => this.facility?.subLevelZero ?? null,
+      {
+        onDialogueBeat: (beat) => {
+          this.renderGenesisDialogue(beat);
+          if (this.facility?.julian && beat.speaker === 'JULIAN') {
+            this.facility.julian.setDialogueState(true, beat.julianMood ?? 'urgent');
+            this.facility.julian.triggerDialogueGesture(beat.julianMood ?? 'urgent');
+          }
+          if (beat.audioCue) {
+            this.sound.playGenesisCue(beat.audioCue);
+          }
+        },
+        onDialogueClear: () => {
+          this.renderGenesisDialogue(null);
+          this.facility?.julian?.setDialogueState(false, 'composed');
+        },
+        onAudioCue: (cue) => {
+          this.sound.playAscendantCue(cue);
+        },
+        onEncounterStageChanged: (next, prev) => {
+          this.devController?.log('info', 'ASCENDANT', `Encounter stage ${prev} -> ${next}.`);
+          if (next === 'active') {
+            this.genesisMgr?.markAscendantStarted();
+          }
+          this.updateHUD();
+        },
+        onAscendantDefeated: () => {
+          this.genesisMgr?.markAscendantDefeated();
+          this.syncFinalChoicePrerequisites();
+          this.showToast('DR. ARIS THORNE NEUTRALIZED — SANCTUM OVERRIDE READY FOR FINAL CHOICE');
+          this.devController?.log('info', 'ASCENDANT', 'Dr. Aris Thorne defeated — Main Easter Egg completion-ready state persisted.');
+          this.updateHUD();
+        },
+        onToast: (msg) => this.showToast(msg),
+      }
+    );
+    // Phase 6.7.9: THE FINAL CHOICE (COMPLETE THE STORY vs. CONTINUE SURVIVAL)
+    this.finalChoiceCtrl = new FinalChoiceController({
+      onPhaseChanged: (next, prev) => {
+        this.devController?.log('info', 'FINAL CHOICE', `Phase ${prev} -> ${next}`);
+        this.syncFinalChoiceDom();
+        this.updateHUD();
+      },
+      onAudioCue: (cue) => {
+        this.sound.playFinalChoiceCue(cue);
+      },
+      onDialogueBeat: (beat) => {
+        this.renderGenesisDialogue(beat);
+        if (this.facility?.julian && beat.speaker === 'JULIAN') {
+          this.facility.julian.setDialogueState(true, beat.julianMood ?? 'determined');
+          this.facility.julian.triggerDialogueGesture(beat.julianMood ?? 'determined');
+        }
+        if (beat.audioCue) {
+          this.sound.playGenesisCue(beat.audioCue);
+        }
+      },
+      onOutcomeCommitted: (outcome) => {
+        this.handleFinalChoiceOutcomeCommitted(outcome);
+      },
+      onCinematicBeatChanged: (beat, index, total) => {
+        this.renderFinalChoiceCinematic(beat, index, total);
+      },
+      onCinematicFinished: (outcome) => {
+        this.handleFinalChoiceCinematicFinished(outcome);
+      },
+      onToast: (msg) => this.showToast(msg),
+    });
+    this.bindFinalChoiceUiEvents();
+    this.refreshGenesisLoreUi();
+    loadGenesisCompletionRecordAsync()
+      .then((rec) => {
+        this.finalChoiceCtrl.setCompletionRecord(rec);
+        this.refreshGenesisLoreUi();
+      })
+      .catch(() => {});
     this.rebuildDebugSpawnMarkers();
     this.rebuildViewmodel();
 
@@ -1491,6 +1694,8 @@ class ProjectAftermathGame {
     this.bossMgr?.applyGraphicsSettings(g);
     this.facility?.vance?.applyGraphicsSettings(g);
     this.facility?.julian?.applyGraphicsSettings(g);
+    this.normalThorneCtrl?.applyGraphicsSettings(g);
+    this.ascendantModelCtrl?.applyGraphicsSettings(g);
     this.harvesterMgr?.setGraphicsPreset(g.preset);
     this.elFpsHud.classList.toggle('visible', g.showFpsCounter);
     this.fpsHudUpdateTimer = 1;
@@ -2426,6 +2631,17 @@ class ProjectAftermathGame {
         return;
       }
 
+      if (this.finalChoiceCtrl?.isChoosing() || this.finalChoiceCtrl?.isCinematicActive()) {
+        if (code === 'Escape' && this.finalChoiceCtrl.isChoosing()) {
+          e.preventDefault();
+          if (this.finalChoiceCtrl.cancelSoloChoice()) {
+            this.syncFinalChoiceDom();
+            this.safeLockPointer();
+          }
+        }
+        return;
+      }
+
       if (this.xr9PathModalOpen) {
         if (code === 'Escape') {
           e.preventDefault();
@@ -2767,6 +2983,17 @@ class ProjectAftermathGame {
     this.xr9WorkbenchMgr.resetAll();
     this.xr9QuestMgr?.resetAll();
     this.genesisMgr?.reset();
+    this.overloadedCtrl?.reset();
+    this.ascendantCtrl?.reset();
+    this.finalChoiceCtrl?.resetForNewMatch();
+    this.elFinalChoiceOverlay?.classList.remove('visible');
+    this.elFinalCineOverlay?.classList.remove('visible');
+    this.facility?.julian?.relocateToPosition(
+      JULIAN_CELL_B_HOME_POS.x,
+      JULIAN_CELL_B_HOME_POS.y,
+      JULIAN_CELL_B_HOME_POS.z,
+      JULIAN_CELL_B_HOME_POS.yaw
+    );
     this.renderGenesisDialogue(null);
     this.closeXr9PathModal();
     this.loadout = [createWeaponInstance('m9_pistol')];
@@ -3007,13 +3234,15 @@ class ProjectAftermathGame {
     }
   }
 
-  private triggerGameOver(): void {
+  private triggerGameOver(storyCompleted = false): void {
     this.screen = 'gameover';
     this.mobileCtrl?.clearAllInputs();
     this.sound.stopBlackboxFinalTransmission();
     this.bossMgr?.onPlayerGameOver();
     this.devPanelOpen = false;
     this.elDevPanel.classList.remove('visible');
+    this.elFinalChoiceOverlay?.classList.remove('visible');
+    this.elFinalCineOverlay?.classList.remove('visible');
     this.scoreboardVisible = false;
     this.elScoreboard.classList.remove('visible');
     this.elDowned.classList.remove('visible');
@@ -3022,6 +3251,16 @@ class ProjectAftermathGame {
     if (this.controls.isLocked) {
       this.controls.unlock();
     }
+    if (this.elGoHeaderStatus) {
+      this.elGoHeaderStatus.textContent = storyCompleted
+        ? 'PROTOCOL: GENESIS // SUB-LEVEL ZERO SEALED'
+        : 'SIGNAL LOST // OPERATIVE DOWN';
+      this.elGoHeaderStatus.style.color = storyCompleted ? '#6ce8ff' : '#e6463a';
+    }
+    if (this.elGoTitle) {
+      this.elGoTitle.textContent = storyCompleted ? 'STORY COMPLETE' : 'GAME OVER';
+      this.elGoTitle.style.color = storyCompleted ? '#52eab8' : '#e6463a';
+    }
     const mins = Math.floor(this.timeSurvived / 60);
     const secs = Math.floor(this.timeSurvived % 60);
     document.getElementById('go-round')!.textContent = String(this.round);
@@ -3029,11 +3268,306 @@ class ProjectAftermathGame {
     document.getElementById('go-points')!.textContent = String(this.totalPointsEarned);
     document.getElementById('go-time')!.textContent =
       `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    if (this.elGoGenesisBadge) {
+      const rec = this.finalChoiceCtrl?.getCompletionRecord() ?? loadGenesisCompletionRecordSync();
+      this.elGoGenesisBadge.style.display = rec.completed ? 'block' : 'none';
+      this.elGoGenesisBadge.textContent = rec.badgeLabel;
+    }
     if (this.elGoBlackboxBadge) {
       this.elGoBlackboxBadge.style.display = this.blackboxState.completed ? 'block' : 'none';
     }
     if (!this.devModeUsedInSession) {
       saveBestRound(this.round).catch(() => {});
+    }
+  }
+
+  // =========================================================================
+  // PHASE 6.7.9: THE FINAL CHOICE — UI, REWARDS & CINEMATIC INTEGRATION
+  // =========================================================================
+  private syncFinalChoicePrerequisites(): boolean {
+    if (!this.finalChoiceCtrl) return false;
+    const ascSnap = this.ascendantCtrl?.getSyncSnapshot();
+    const genSnap = this.genesisMgr?.getSnapshot(this.getGenesisExternalState());
+    return this.finalChoiceCtrl.syncPrerequisites({
+      overloadedDefeated: Boolean(this.overloadedCtrl?.isDefeatedPermanently() || genSnap?.overloadedDefeated),
+      ascendantDefeated: Boolean(ascSnap?.defeatedPermanently || genSnap?.ascendantDefeated),
+      pylonStabilized: Boolean(ascSnap?.pylonStabilized),
+      mainEasterEggCompletionReady: Boolean(
+        ascSnap?.mainEasterEggCompletionReady || genSnap?.mainEasterEggCompletionReady
+      ),
+    });
+  }
+
+  private bindFinalChoiceUiEvents(): void {
+    this.elFcOptStory?.addEventListener('click', () => {
+      const snap = this.finalChoiceCtrl.getSnapshot();
+      if (snap.vote.mode === 'coop') {
+        this.finalChoiceCtrl.castCoopVote('local', 'complete_story');
+      } else {
+        this.finalChoiceCtrl.selectSoloOption('complete_story');
+      }
+      this.syncFinalChoiceDom();
+    });
+
+    this.elFcOptSurvival?.addEventListener('click', () => {
+      const snap = this.finalChoiceCtrl.getSnapshot();
+      if (snap.vote.mode === 'coop') {
+        this.finalChoiceCtrl.castCoopVote('local', 'continue_survival');
+      } else {
+        this.finalChoiceCtrl.selectSoloOption('continue_survival');
+      }
+      this.syncFinalChoiceDom();
+    });
+
+    this.elFcBtnCancel?.addEventListener('click', () => {
+      if (this.finalChoiceCtrl.cancelSoloChoice()) {
+        this.syncFinalChoiceDom();
+        this.safeLockPointer();
+      }
+    });
+
+    this.elFcBtnConfirm?.addEventListener('click', () => {
+      const res = this.finalChoiceCtrl.confirmSoloSelection(this.round);
+      if (!res.success) {
+        this.sound.playError();
+      }
+      this.syncFinalChoiceDom();
+    });
+  }
+
+  private openFinalChoiceTerminal(opts?: {
+    mode?: 'solo' | 'coop';
+    playerIds?: string[];
+    hostPlayerId?: string;
+  }): { success: boolean; reason: string; message: string } {
+    this.syncFinalChoicePrerequisites();
+    const res = this.finalChoiceCtrl.openChoiceTerminal({
+      mode: opts?.mode ?? this.gameMode,
+      playerIds: opts?.playerIds,
+      hostPlayerId: opts?.hostPlayerId,
+      currentRound: this.round,
+    });
+    if (res.success) {
+      this.mobileCtrl?.clearAllInputs();
+      if (this.controls.isLocked) {
+        this.controls.unlock();
+      }
+      this.syncFinalChoiceDom();
+    } else {
+      this.sound.playError();
+      this.showToast(res.message);
+    }
+    return res;
+  }
+
+  private syncFinalChoiceDom(): void {
+    if (!this.finalChoiceCtrl) return;
+    const snap = this.finalChoiceCtrl.getSnapshot();
+    const showChoice = snap.phase === 'choosing';
+    const showCine = snap.phase === 'cinematic' && snap.cinematic.active;
+    this.elFinalChoiceOverlay?.classList.toggle('visible', showChoice);
+
+    if (showChoice || showCine) {
+      this.elHud.classList.remove('visible');
+      this.renderGenesisDialogue(null);
+      document.getElementById('boss-hud')?.classList.remove('visible');
+      document.getElementById('boss-result-banner')?.classList.remove('show', 'victory', 'defeat');
+    } else if (this.screen === 'playing') {
+      this.elHud.classList.add('visible');
+    }
+
+    if (!showChoice) return;
+
+    const isCoop = snap.vote.mode === 'coop';
+    const localVote = isCoop ? snap.vote.votes['local'] ?? null : snap.vote.soloPendingSelection;
+
+    this.elFcCoopBar?.classList.toggle('visible', isCoop);
+    if (isCoop && this.elFcCoopTally && this.elFcCoopTimer) {
+      this.elFcCoopTally.textContent = `CO-OP VOTE • STORY: ${snap.vote.tally.complete_story} • SURVIVAL: ${snap.vote.tally.continue_survival} • ABSTAINED: ${snap.vote.tally.abstained} (TIE: HOST / DEFAULT SURVIVAL)`;
+      this.elFcCoopTimer.textContent = `${snap.vote.timerSec.toFixed(1)}s`;
+    }
+
+    this.elFcVotesStory?.classList.toggle('visible', isCoop);
+    this.elFcVotesSurvival?.classList.toggle('visible', isCoop);
+    if (this.elFcVotesStory) {
+      this.elFcVotesStory.textContent = `${snap.vote.tally.complete_story} VOTE${snap.vote.tally.complete_story === 1 ? '' : 'S'}`;
+    }
+    if (this.elFcVotesSurvival) {
+      this.elFcVotesSurvival.textContent = `${snap.vote.tally.continue_survival} VOTE${snap.vote.tally.continue_survival === 1 ? '' : 'S'}`;
+    }
+
+    this.elFcOptStory?.classList.toggle('selected-story', localVote === 'complete_story');
+    this.elFcOptSurvival?.classList.toggle('selected-survival', localVote === 'continue_survival');
+
+    if (this.elFcBtnCancel) {
+      this.elFcBtnCancel.style.display = isCoop ? 'none' : 'inline-block';
+    }
+    if (this.elFcBtnConfirm) {
+      this.elFcBtnConfirm.style.display = isCoop ? 'none' : 'inline-block';
+      this.elFcBtnConfirm.disabled = !localVote;
+      this.elFcBtnConfirm.textContent =
+        localVote === 'complete_story'
+          ? 'CONFIRM: COMPLETE STORY'
+          : localVote === 'continue_survival'
+            ? 'CONFIRM: CONTINUE SURVIVAL'
+            : 'CONFIRM SELECTION';
+    }
+    if (this.elFcStatusLine) {
+      if (isCoop) {
+        this.elFcStatusLine.textContent = localVote
+          ? `YOUR VOTE: ${localVote === 'complete_story' ? 'COMPLETE THE STORY' : 'CONTINUE SURVIVAL'} (CLICK EITHER OPTION TO CHANGE BEFORE TIMER EXPIRES)`
+          : 'CAST YOUR VOTE BEFORE THE 20-SECOND TIMER EXPIRES (NON-RESPONSE ABSTAINS).';
+      } else {
+        this.elFcStatusLine.textContent = localVote
+          ? `SELECTED: ${localVote === 'complete_story' ? 'COMPLETE THE STORY' : 'CONTINUE SURVIVAL'} — CLICK CONFIRM TO COMMIT.`
+          : 'SELECT AN OUTCOME AND CONFIRM TO COMMIT.';
+      }
+    }
+  }
+
+  private renderFinalChoiceCinematic(
+    beat: FinalChoiceCinematicBeat | null,
+    index: number,
+    total: number
+  ): void {
+    const show = Boolean(beat);
+    this.elFinalCineOverlay?.classList.toggle('visible', show);
+    if (!beat) return;
+
+    const snap = this.finalChoiceCtrl.getSnapshot();
+    if (this.elFcCineTitle) this.elFcCineTitle.textContent = beat.title;
+    if (this.elFcCineSub) this.elFcCineSub.textContent = beat.subtitle;
+    if (this.elFcCineMeta) this.elFcCineMeta.textContent = beat.meta || `STAGE ${index + 1} / ${total}`;
+    if (this.elFcCineSpeaker) this.elFcCineSpeaker.textContent = beat.speaker;
+    if (this.elFcCineDialogue) this.elFcCineDialogue.textContent = beat.dialogue;
+    if (this.elFcCineCode) {
+      this.elFcCineCode.textContent =
+        snap.selectedOutcome === 'complete_story'
+          ? 'PROTOCOL: GENESIS // FINAL CONTAINMENT'
+          : 'PROTOCOL: GENESIS // EMERGENCY OVERRIDE';
+    }
+    if (this.elFcCineBanner) {
+      const bannerMap: Record<FinalChoiceCinematicBeat['visualMode'], string> = {
+        pylon_calm: 'CONTAINMENT PYLON STABILIZED',
+        seal_bulkhead: 'SUB-LEVEL ZERO BULKHEADS SEALED',
+        julian_emerge: 'JULIAN EMERGES FROM SUB-LEVEL ZERO',
+        story_closure: 'PROTOCOL: GENESIS: COMPLETED',
+        override_pulse: 'FACILITY SURVIVAL SYSTEMS RESTORED',
+        safe_room_transfer: 'JULIAN SECURED IN SAFE ROOM',
+      };
+      this.elFcCineBanner.textContent = bannerMap[beat.visualMode];
+    }
+    if (this.elFcCineProgress) {
+      this.elFcCineProgress.style.width = `${Math.round(snap.cinematic.progress * 100)}%`;
+    }
+  }
+
+  private applyLocalFinalChoiceRewards(): FinalChoiceRewardPackage | null {
+    const pkg = this.finalChoiceCtrl.claimRewardForPlayer({
+      playerId: 'local',
+      ownedStims: this.ownedStims,
+      gameMode: this.gameMode,
+    });
+    if (!pkg || pkg.alreadyRewarded) return pkg;
+
+    // 1. Points bonus (+5,000 base; +2,500 additional if 4-perk Max Ammo fallback on Continue Survival)
+    if (pkg.totalBonusPoints > 0) {
+      this.addPoints(pkg.totalBonusPoints, false, 'bonus');
+    }
+
+    // 2. Continue Survival perk fill (up to 4 slots) OR Max Ammo fallback
+    if (pkg.outcome === 'continue_survival') {
+      for (const stimId of pkg.grantedStims) {
+        if (this.ownedStims.size >= 4) break;
+        if (this.ownedStims.has(stimId)) continue;
+        this.ownedStims.add(stimId);
+        if (stimId === 'vitality') {
+          this.maxHealth = 250;
+          this.health = 250;
+        } else if (stimId === 'emergency_defib' && this.gameMode === 'solo') {
+          this.soloRevivesLeft = Math.min(3, this.soloRevivesLeft + 1);
+        }
+      }
+
+      if (pkg.grantMaxAmmo) {
+        for (const w of this.loadout) {
+          const st = this.getStatsFor(w);
+          w.mag = st.magSize;
+          w.reserve = st.reserveMax;
+        }
+        this.grenades = this.maxGrenades;
+        this.reloading = false;
+      }
+    }
+
+    this.refreshGenesisLoreUi();
+    this.updateHUD();
+    return pkg;
+  }
+
+  private handleFinalChoiceOutcomeCommitted(outcome: FinalChoiceOutcome): void {
+    this.elFinalChoiceOverlay?.classList.remove('visible');
+    const pkg = this.applyLocalFinalChoiceRewards();
+
+    // Keep Pylon calm & stabilized
+    this.facility?.subLevelZero?.setSanctumPylonVisual('stabilized', 0, performance.now() * 0.001);
+    this.facility?.subLevelZero?.setContainmentEnergyVisual('restored', 0, performance.now() * 0.001);
+
+    if (outcome === 'continue_survival') {
+      // Relocate Julian to the designated Safe Room (Starting Lab) without modifying his model
+      this.facility?.julian?.relocateToPosition(
+        JULIAN_SAFE_ROOM_POS.x,
+        JULIAN_SAFE_ROOM_POS.y,
+        JULIAN_SAFE_ROOM_POS.z,
+        JULIAN_SAFE_ROOM_POS.yaw
+      );
+      if (pkg && !pkg.alreadyRewarded) {
+        const rewardNote = pkg.grantMaxAmmo
+          ? `+${pkg.totalBonusPoints.toLocaleString('en-US')} PTS + MAX AMMO (4-PERK BONUS)`
+          : `+${pkg.totalBonusPoints.toLocaleString('en-US')} PTS + ${pkg.grantedStims.length} BIO-STIM${pkg.grantedStims.length === 1 ? '' : 'S'}`;
+        this.showToast(`EMERGENCY OVERRIDE ACTIVE • ${rewardNote}`);
+      }
+    } else {
+      if (pkg && !pkg.alreadyRewarded) {
+        this.showToast(`PROTOCOL: GENESIS: COMPLETED • +${pkg.totalBonusPoints.toLocaleString('en-US')} BONUS PTS`);
+      }
+    }
+    this.refreshGenesisLoreUi();
+    this.updateHUD();
+  }
+
+  private handleFinalChoiceCinematicFinished(outcome: FinalChoiceOutcome): void {
+    this.elFinalCineOverlay?.classList.remove('visible');
+    if (outcome === 'complete_story') {
+      this.triggerGameOver(true);
+      return;
+    }
+
+    // CONTINUE SURVIVAL: cleanly return to active survival match at current round without resetting!
+    if (this.playerY < -2.0) {
+      this.playerX = SURVIVAL_RESUME_EVAC_POS.x;
+      this.playerZ = SURVIVAL_RESUME_EVAC_POS.z;
+      this.playerY = SURVIVAL_RESUME_EVAC_POS.y + 1.65;
+      this.playerVelY = 0;
+      this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+      this.camera.rotation.set(0, SURVIVAL_RESUME_EVAC_POS.yaw, 0, 'YXZ');
+      this.camera.updateMatrixWorld(true);
+    }
+    this.showToast(`SURVIVAL RESUMED — ROUND ${this.round} • JULIAN IN SAFE ROOM`);
+    this.updateHUD();
+    this.safeLockPointer();
+  }
+
+  private refreshGenesisLoreUi(): void {
+    const rec = this.finalChoiceCtrl?.getCompletionRecord() ?? loadGenesisCompletionRecordSync();
+    if (this.elLoreGenesisEntry) {
+      this.elLoreGenesisEntry.style.display = rec.completed && rec.loreUnlocked ? 'block' : 'none';
+    }
+    if (this.elLoreGenesisTitle) {
+      this.elLoreGenesisTitle.textContent = `${rec.badgeLabel} // ${rec.loreTitle}`;
+    }
+    if (this.elLoreGenesisBody) {
+      this.elLoreGenesisBody.textContent = rec.loreBody;
     }
   }
 
@@ -4608,14 +5142,21 @@ class ProjectAftermathGame {
             const penFalloff = Math.pow(stats.penetrationFalloff, penIndex);
             const thermalMult = isIncendiary ? 1.18 : 1.0;
             const rawDmg = stats.damage * rangeFalloff * penFalloff * thermalMult;
-            const bRes = this.bossMgr.applyDamage({
+            const dmgPayload = {
               rawDamage: Math.max(1, Math.round(rawDmg)),
               category: WEAPON_DEFS[inst.id].category as BossDamageCategory,
               weakSpotId,
               hitPoint: chosenHit.point,
               overclocked: inst.overclocked,
               instaKillActive: instaKill,
-            });
+              weaponId: inst.id,
+            };
+            const bRes =
+              this.overloadedCtrl?.getStage() === 'active'
+                ? this.overloadedCtrl.applyBossDamage(dmgPayload)
+                : this.ascendantCtrl?.getStage() === 'active'
+                  ? this.ascendantCtrl.applyBossDamage(dmgPayload)
+                  : this.bossMgr.applyDamage(dmgPayload);
             if (bRes.hit) {
               anyHit = true;
               totalDamage += bRes.appliedDamage;
@@ -6066,16 +6607,23 @@ class ProjectAftermathGame {
     let anyHit = false;
 
     const bossWeakSpotId = (hitObj?.userData?.bossWeakSpotId as string | null) ?? null;
-    const isBossHit = Boolean(hitObj && (hitObj.userData?.isBossHitbox || bossWeakSpotId));
+    const isBossHit = Boolean(hitObj && (hitObj.userData?.bossHitbox || hitObj.userData?.isBossHitbox || bossWeakSpotId));
 
     if (isBossHit && this.bossMgr) {
       const dmg = Math.max(1, Math.round(proj.damage * rangeFalloff));
-      const bRes = this.bossMgr.applyDamage({
+      const xr9Payload = {
         rawDamage: dmg,
         category: 'resonance' as BossDamageCategory,
         weakSpotId: bossWeakSpotId,
         hitPoint: impactPt,
-      });
+        weaponId: proj.weaponId,
+      };
+      const bRes =
+        this.overloadedCtrl?.getStage() === 'active'
+          ? this.overloadedCtrl.applyBossDamage(xr9Payload)
+          : this.ascendantCtrl?.getStage() === 'active'
+            ? this.ascendantCtrl.applyBossDamage(xr9Payload)
+            : this.bossMgr.applyDamage(xr9Payload);
       if (bRes.hit) {
         anyHit = true;
         totalDamage += bRes.appliedDamage;
@@ -8705,13 +9253,135 @@ class ProjectAftermathGame {
             canTrigger: stageInfo.canTrigger,
             onTrigger: () => {
               const res = this.genesisMgr.interactWithEncounterStagingConsole('local', Date.now());
-              if (!res.success) this.sound.playError();
+              if (res.success) {
+                this.overloadedCtrl?.beginTransformation();
+              } else {
+                this.sound.playError();
+              }
               this.updateHUD();
             },
           }),
           undefined,
           'slz_testing_obs_console'
         );
+      }
+    }
+
+    // 7b-ii. Phase 6.7.8: Observation Sanctum Final Encounter Console, Shield Disruptor & Emergency Purge Relays
+    if (this.ascendantCtrl) {
+      const ascSnap = this.ascendantCtrl.getSyncSnapshot();
+      const genSnap = this.genesisMgr?.getSnapshot(this.getGenesisExternalState());
+      const gate = {
+        overloadedDefeated: Boolean(this.overloadedCtrl?.isDefeatedPermanently() || genSnap?.overloadedDefeated),
+        sanctumUnlocked: Boolean(this.overloadedCtrl?.isSanctumUnlocked() || genSnap?.sanctumUnlocked || this.openDoors.has(SANCTUM_DOOR_ID)),
+      };
+
+      // Sanctum Override Console (mounted on Thorne's desk at (27.35, -8.0, -98.0))
+      if (gate.sanctumUnlocked) {
+        consider(
+          'ascendant_sanctum_console',
+          ASCENDANT_CONSOLE_POS.x,
+          ASCENDANT_CONSOLE_POS.z,
+          2.6,
+          () => {
+            if (ascSnap.stage === 'idle' && !ascSnap.defeatedPermanently) {
+              return {
+                promptHtml: gate.overloadedDefeated
+                  ? `<span class="key-cap">F</span> OVERRIDE SANCTUM CONTAINMENT LOCK <span class="cost-tag">[ENGAGE DR. ARIS THORNE]</span>`
+                  : `SANCTUM CONSOLE <span class="cost-tag cant-afford">[DEFEAT THE OVERLOADED FIRST]</span>`,
+                canTrigger: gate.overloadedDefeated,
+                onTrigger: () => {
+                  const res = this.ascendantCtrl.beginEncounter(gate);
+                  if (!res.success) {
+                    this.sound.playError();
+                    this.showToast(res.message);
+                  }
+                  this.updateHUD();
+                },
+              };
+            }
+            if (ascSnap.stage === 'active' && ascSnap.bossPhaseIndex === 0) {
+              const ready = ascSnap.shieldActive && ascSnap.shieldDisruptorCooldownSec <= 0;
+              return {
+                promptHtml: !ascSnap.shieldActive
+                  ? `SHIELD DISRUPTOR <span class="cost-tag">[SHIELD DESTABILIZED — ATTACK CORE]</span>`
+                  : ready
+                    ? `<span class="key-cap">F</span> ACTIVATE SHIELD DISRUPTOR <span class="cost-tag">[DESTABILIZE KINETIC SHIELD]</span>`
+                    : `SHIELD DISRUPTOR <span class="cost-tag cant-afford">[RECHARGING ${ascSnap.shieldDisruptorCooldownSec.toFixed(1)}s]</span>`,
+                canTrigger: ready,
+                onTrigger: () => {
+                  const res = this.ascendantCtrl.triggerShieldDisruptor();
+                  if (!res.success) this.sound.playError();
+                  this.updateHUD();
+                },
+              };
+            }
+            if (ascSnap.stage === 'active' && ascSnap.fallbackPurgeAvailable) {
+              return {
+                promptHtml: `<span class="key-cap">F</span> EMERGENCY FALLBACK PURGE <span class="cost-tag">[BYPASS BLOCKED RELAY]</span>`,
+                canTrigger: true,
+                onTrigger: () => {
+                  const res = this.ascendantCtrl.triggerFallbackPurge('local');
+                  if (!res.success) this.sound.playError();
+                  this.updateHUD();
+                },
+              };
+            }
+            if (ascSnap.mainEasterEggCompletionReady) {
+              const fcSnap = this.finalChoiceCtrl?.getSnapshot();
+              if (fcSnap && !fcSnap.outcomeCommitted && fcSnap.prerequisitesMet) {
+                return {
+                  promptHtml: `<span class="key-cap">F</span> SANCTUM FINAL OVERRIDE <span class="cost-tag">[THE FINAL CHOICE]</span>`,
+                  canTrigger: true,
+                  onTrigger: () => {
+                    this.openFinalChoiceTerminal();
+                  },
+                };
+              }
+              return {
+                promptHtml:
+                  fcSnap?.selectedOutcome === 'complete_story'
+                    ? `SANCTUM CONSOLE <span class="cost-tag">[SUB-LEVEL ZERO SEALED • COMPLETE]</span>`
+                    : fcSnap?.selectedOutcome === 'continue_survival'
+                      ? `SANCTUM CONSOLE <span class="cost-tag">[EMERGENCY OVERRIDE ACTIVE]</span>`
+                      : `SANCTUM CONSOLE <span class="cost-tag">[CONTAINMENT STABILIZED • COMPLETION READY]</span>`,
+                canTrigger: false,
+                onTrigger: () => {},
+              };
+            }
+            return {
+              promptHtml: `SANCTUM CONSOLE <span class="cost-tag">[ASCENDANT ENCOUNTER ACTIVE]</span>`,
+              canTrigger: false,
+              onTrigger: () => {},
+            };
+          },
+          undefined,
+          'slz_sanctum_desk'
+        );
+      }
+
+      // Two Wall-Flush Emergency Purge Relays (armed at <=25% HP)
+      if (ascSnap.stage === 'active' && ascSnap.finalSequenceActive) {
+        const relayDefs = [
+          { id: 'nw' as const, label: 'EMERGENCY PURGE RELAY A', pos: ASCENDANT_RELAY_NW_POS },
+          { id: 'se' as const, label: 'EMERGENCY PURGE RELAY B', pos: ASCENDANT_RELAY_SE_POS },
+        ];
+        for (const r of relayDefs) {
+          const rState = ascSnap.relays[r.id];
+          consider(r.pos.id, r.pos.x, r.pos.z, 2.5, () => ({
+            promptHtml: rState.activated
+              ? `${r.label} <span class="cost-tag">[PURGED]</span>`
+              : rState.unavailable
+                ? `${r.label} <span class="cost-tag cant-afford">[OBSTRUCTED — USE CONSOLE FALLBACK]</span>`
+                : `<span class="key-cap">F</span> ACTIVATE ${r.label} <span class="cost-tag">[${ascSnap.relaysActivatedCount}/2]</span>`,
+            canTrigger: rState.armed && !rState.activated && !rState.unavailable,
+            onTrigger: () => {
+              const res = this.ascendantCtrl.activatePurgeRelay(r.id, 'local');
+              if (!res.success) this.sound.playError();
+              this.updateHUD();
+            },
+          }));
+        }
       }
     }
 
@@ -10390,6 +11060,40 @@ class ProjectAftermathGame {
       );
     }
     this.bossMgr?.update(dt);
+    this.overloadedCtrl?.update(dt);
+    this.ascendantCtrl?.update(dt);
+    if (this.finalChoiceCtrl) {
+      if (this.finalChoiceCtrl.getPhase() === 'locked') {
+        this.syncFinalChoicePrerequisites();
+      }
+      this.finalChoiceCtrl.update(dt, this.round);
+      if (this.finalChoiceCtrl.isChoosing()) {
+        this.syncFinalChoiceDom();
+      } else if (this.finalChoiceCtrl.isCinematicActive()) {
+        const snap = this.finalChoiceCtrl.getSnapshot();
+        if (this.elFcCineProgress) {
+          this.elFcCineProgress.style.width = `${Math.round(snap.cinematic.progress * 100)}%`;
+        }
+      }
+    }
+    if (this.normalThorneCtrl && this.normalThorneCtrl.group.visible) {
+      this.normalThorneCtrl.update(dt, this.playerX, this.playerY, this.playerZ);
+    }
+    if (
+      this.ascendantCtrl &&
+      this.ascendantCtrl.getStage() === 'idle' &&
+      this.playerX >= 24.2 &&
+      this.playerX <= 37.8 &&
+      this.playerZ >= -102.8 &&
+      this.playerZ <= -93.2 &&
+      this.playerY <= -5.0
+    ) {
+      const genSnap = this.genesisMgr?.getSnapshot(this.getGenesisExternalState());
+      this.ascendantCtrl.notifyPlayerEnteredSanctum({
+        overloadedDefeated: Boolean(this.overloadedCtrl?.isDefeatedPermanently() || genSnap?.overloadedDefeated),
+        sanctumUnlocked: Boolean(this.overloadedCtrl?.isSanctumUnlocked() || genSnap?.sanctumUnlocked || this.openDoors.has(SANCTUM_DOOR_ID)),
+      });
+    }
     this.harvesterMgr?.update(dt);
     if (this.genesisMgr) {
       this.genesisMgr.update(dt, this.getGenesisExternalState());
@@ -14037,6 +14741,9 @@ class ProjectAftermathGame {
         },
         interactEncounterConsole: (playerId = 'local') => {
           const res = this.genesisMgr.interactWithEncounterStagingConsole(playerId, Date.now());
+          if (res.success) {
+            this.overloadedCtrl?.beginTransformation();
+          }
           this.updateHUD();
           return res;
         },
@@ -14063,17 +14770,250 @@ class ProjectAftermathGame {
         },
         skipDialogue: () => {
           this.genesisMgr.skipActiveDialogue(this.getGenesisExternalState());
+          this.overloadedCtrl?.skipActiveDialogue();
           this.updateHUD();
           return this.genesisMgr.getSnapshot(this.getGenesisExternalState());
         },
         reset: () => {
           this.genesisMgr.reset();
+          this.overloadedCtrl?.reset();
+          this.openDoors.delete(SANCTUM_DOOR_ID);
+          this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
           this.renderGenesisDialogue(null);
           this.updateHUD();
         },
         teleportToTerminal: () => this.teleportToGenesisTerminal(),
         teleportToEncounterConsole: () => this.teleportToGenesisEncounterConsole(),
         validateSystem: () => runProtocolGenesisValidation(this.settings.graphics.preset),
+      },
+      overloaded: {
+        getState: () => this.overloadedCtrl.getSyncSnapshot(),
+        beginTransformation: (playerCount?: number) => this.overloadedCtrl.beginTransformation(playerCount),
+        finishTransformationNow: () => this.overloadedCtrl.finishTransformationNow(),
+        forceBehavior: (behavior: 'containment_surge' | 'overloaded_charge' | 'containment_instability') =>
+          this.overloadedCtrl.forceBehavior(behavior),
+        triggerInstability: (durationSec?: number) => this.overloadedCtrl.triggerContainmentInstability(durationSec),
+        applyDamage: (rawDamage: number, weakSpotId?: string | null, weaponId?: string, overclocked?: boolean, eventId?: string) =>
+          this.overloadedCtrl.applyBossDamage({
+            rawDamage,
+            category: weaponId && weaponId.startsWith('xr9_') ? 'resonance' : 'ar',
+            weakSpotId: weakSpotId ?? null,
+            weaponId,
+            overclocked,
+            damageEventId: eventId,
+          }),
+        defeatNow: () => {
+          const b = this.bossMgr.getActiveBoss();
+          if (!b) return false;
+          const r = this.overloadedCtrl.applyBossDamage({
+            rawDamage: b.maxHealth * 10,
+            category: 'resonance',
+          });
+          return r.killed;
+        },
+        reset: () => {
+          this.bossMgr.resetEncounter(true);
+          this.overloadedCtrl.reset();
+          this.openDoors.delete(SANCTUM_DOOR_ID);
+          this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
+          this.updateHUD();
+        },
+        teleportToArena: () => {
+          this.unlockedZones.add('containment');
+          this.unlockedZones.add('sublevel_zero');
+          this.playerX = 13.6;
+          this.playerZ = -88.2;
+          this.playerY = -8.0 + 1.65;
+          this.playerVelY = 0;
+          const dx = OVERLOADED_SPAWN_POS.x - this.playerX;
+          const dz = OVERLOADED_SPAWN_POS.z - this.playerZ;
+          const yaw = Math.atan2(-dx, -dz);
+          this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+          this.camera.rotation.set(-0.05, yaw, 0, 'YXZ');
+          this.camera.updateMatrixWorld(true);
+          this.updateHUD();
+          return { x: this.playerX, y: this.playerY, z: this.playerZ };
+        },
+        teleportToSanctumDoor: () => {
+          this.unlockedZones.add('containment');
+          this.unlockedZones.add('sublevel_zero');
+          this.playerX = 31.2;
+          this.playerZ = -90.4;
+          this.playerY = -8.0 + 1.65;
+          this.playerVelY = 0;
+          this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+          this.camera.rotation.set(-0.04, 0, 0, 'YXZ');
+          this.camera.updateMatrixWorld(true);
+          this.updateHUD();
+          return { x: this.playerX, y: this.playerY, z: this.playerZ };
+        },
+        isSanctumReachable: () =>
+          this.navGrid.isPointReachableFrom(30.0, -98.0, 31.2, -90.4, 0.45),
+        validateSystem: () => runOverloadedBossValidation(this.settings.graphics.preset),
+      },
+      ascendant: {
+        getState: () => this.ascendantCtrl.getSyncSnapshot(),
+        beginEncounter: (playerCount?: number) => {
+          const genSnap = this.genesisMgr?.getSnapshot(this.getGenesisExternalState());
+          return this.ascendantCtrl.beginEncounter(
+            {
+              overloadedDefeated: Boolean(this.overloadedCtrl?.isDefeatedPermanently() || genSnap?.overloadedDefeated),
+              sanctumUnlocked: Boolean(
+                this.overloadedCtrl?.isSanctumUnlocked() || genSnap?.sanctumUnlocked || this.openDoors.has(SANCTUM_DOOR_ID)
+              ),
+            },
+            playerCount
+          );
+        },
+        finishTransformationNow: () => this.ascendantCtrl.finishTransformationNow(),
+        forcePhase: (phaseIndex: 0 | 1 | 2) => this.ascendantCtrl.forcePhase(phaseIndex),
+        triggerShieldDisruptor: () => this.ascendantCtrl.triggerShieldDisruptor(),
+        triggerFinalSequence: () => this.ascendantCtrl.activateFinalVulnerabilitySequence(),
+        activateRelay: (relayId: 'nw' | 'se', playerId = 'local') =>
+          this.ascendantCtrl.activatePurgeRelay(relayId, playerId),
+        setRelayUnavailable: (relayId: 'nw' | 'se', unavailable: boolean) =>
+          this.ascendantCtrl.setRelayUnavailable(relayId, unavailable),
+        triggerFallbackPurge: (playerId = 'local') => this.ascendantCtrl.triggerFallbackPurge(playerId),
+        applyDamage: (
+          rawDamage: number,
+          weakSpotId?: string | null,
+          weaponId?: string,
+          overclocked?: boolean,
+          eventId?: string
+        ) =>
+          this.ascendantCtrl.applyBossDamage({
+            rawDamage,
+            category: weaponId && weaponId.startsWith('xr9_') ? 'resonance' : 'ar',
+            weakSpotId: weakSpotId ?? null,
+            weaponId,
+            overclocked,
+            damageEventId: eventId,
+          }),
+        simulateDisconnect: (playerId: string) => this.ascendantCtrl.handlePlayerDisconnect(playerId),
+        simulateJoinInProgress: (playerId: string) => this.ascendantCtrl.handlePlayerJoinInProgress(playerId),
+        defeatNow: () => {
+          const b = this.bossMgr.getActiveBoss();
+          if (!b) return false;
+          if (!this.ascendantCtrl.getSyncSnapshot().finalSequenceActive) {
+            this.ascendantCtrl.activateFinalVulnerabilitySequence();
+          }
+          const r = this.ascendantCtrl.applyBossDamage({
+            rawDamage: b.maxHealth * 10,
+            category: 'resonance',
+            weakSpotId: 'thorne_x12_chest_core',
+          });
+          return r.killed;
+        },
+        reset: () => {
+          this.bossMgr.resetEncounter(true);
+          this.ascendantCtrl.reset();
+          this.updateHUD();
+        },
+        teleportToSanctum: () => {
+          this.unlockedZones.add('containment');
+          this.unlockedZones.add('sublevel_zero');
+          this.openDoors.add(SANCTUM_DOOR_ID);
+          this.facility?.subLevelZero?.setSanctumUnlocked(true);
+          this.playerX = 28.4;
+          this.playerZ = -98.0;
+          this.playerY = -8.0 + 1.65;
+          this.playerVelY = 0;
+          const dx = ASCENDANT_SPAWN_POS.x - this.playerX;
+          const dz = ASCENDANT_SPAWN_POS.z - this.playerZ;
+          const yaw = Math.atan2(-dx, -dz);
+          this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+          this.camera.rotation.set(-0.04, yaw, 0, 'YXZ');
+          this.camera.updateMatrixWorld(true);
+          this.updateHUD();
+          return { x: this.playerX, y: this.playerY, z: this.playerZ };
+        },
+        validateSystem: () => runAscendantValidation(),
+      },
+      finalChoice: {
+        getState: () => this.finalChoiceCtrl.getSnapshot(),
+        prepareCompletionReady: () => {
+          this.genesisMgr?.markOverloadedDefeated();
+          this.openDoors.add(SANCTUM_DOOR_ID);
+          this.facility?.subLevelZero?.setSanctumUnlocked(true);
+          this.ascendantCtrl.beginEncounter({ overloadedDefeated: true, sanctumUnlocked: true }, 1);
+          this.ascendantCtrl.finishTransformationNow();
+          const b = this.bossMgr.getActiveBoss();
+          if (b) {
+            if (!this.ascendantCtrl.getSyncSnapshot().finalSequenceActive) {
+              this.ascendantCtrl.activateFinalVulnerabilitySequence();
+            }
+            this.ascendantCtrl.applyBossDamage({
+              rawDamage: b.maxHealth * 10,
+              category: 'resonance',
+              weakSpotId: 'thorne_x12_chest_core',
+            });
+          }
+          // Advance defeat transition smoothly to completion-ready
+          for (let i = 0; i < 70; i++) {
+            this.ascendantCtrl.update(0.05);
+          }
+          this.syncFinalChoicePrerequisites();
+          this.updateHUD();
+          return this.finalChoiceCtrl.getSnapshot();
+        },
+        openTerminal: (opts?: { mode?: 'solo' | 'coop'; playerIds?: string[]; hostPlayerId?: string }) =>
+          this.openFinalChoiceTerminal(opts),
+        selectSolo: (outcome: FinalChoiceOutcome) => {
+          const ok = this.finalChoiceCtrl.selectSoloOption(outcome);
+          this.syncFinalChoiceDom();
+          return ok;
+        },
+        confirmSolo: () => {
+          const res = this.finalChoiceCtrl.confirmSoloSelection(this.round);
+          this.syncFinalChoiceDom();
+          return res;
+        },
+        cancelSolo: () => {
+          const ok = this.finalChoiceCtrl.cancelSoloChoice();
+          this.syncFinalChoiceDom();
+          return ok;
+        },
+        castCoopVote: (playerId: string, outcome: FinalChoiceOutcome) => {
+          const res = this.finalChoiceCtrl.castCoopVote(playerId, outcome);
+          this.syncFinalChoiceDom();
+          return res;
+        },
+        simulateDisconnect: (playerId: string) => {
+          this.finalChoiceCtrl.handlePlayerDisconnect(playerId);
+          this.syncFinalChoiceDom();
+          return this.finalChoiceCtrl.getSnapshot();
+        },
+        simulateReconnect: (playerId: string) => {
+          const res = this.finalChoiceCtrl.handlePlayerReconnect(playerId);
+          this.syncFinalChoiceDom();
+          return res;
+        },
+        finalizeCoopVoteNow: () => {
+          const out = this.finalChoiceCtrl.finalizeCoopVoteNow();
+          this.syncFinalChoiceDom();
+          return out;
+        },
+        finishCinematicNow: () => {
+          this.finalChoiceCtrl.finishCinematicNow();
+          this.updateHUD();
+          return this.finalChoiceCtrl.getSnapshot();
+        },
+        resetMatchState: () => {
+          this.finalChoiceCtrl.resetForNewMatch();
+          this.elFinalChoiceOverlay?.classList.remove('visible');
+          this.elFinalCineOverlay?.classList.remove('visible');
+          this.facility?.julian?.relocateToPosition(
+            JULIAN_CELL_B_HOME_POS.x,
+            JULIAN_CELL_B_HOME_POS.y,
+            JULIAN_CELL_B_HOME_POS.z,
+            JULIAN_CELL_B_HOME_POS.yaw
+          );
+          this.syncFinalChoicePrerequisites();
+          this.updateHUD();
+          return this.finalChoiceCtrl.getSnapshot();
+        },
+        getJulianState: () => this.facility?.julian?.getState() ?? null,
+        validateSystem: () => runFinalChoiceValidation(),
       },
       getExteriorWeatherState: () => this.exteriorWeather?.getDebugState() ?? null,
       lighting: {
@@ -16498,6 +17438,211 @@ class ProjectAftermathGame {
         this.teleportToGenesisEncounterConsole();
       },
       runProtocolGenesisValidationDev: () => runProtocolGenesisValidation(this.settings.graphics.preset),
+      getOverloadedStateDev: () => this.overloadedCtrl.getSyncSnapshot(),
+      startOverloadedEncounterDev: (playerCount?: number) => {
+        this.unlockedZones.add('containment');
+        this.unlockedZones.add('sublevel_zero');
+        this.playerX = OVERLOADED_ARENA_CENTER.x;
+        this.playerZ = -97.5;
+        this.playerY = -8.0 + 1.65;
+        this.playerVelY = 0;
+        this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+        this.camera.rotation.set(-0.04, Math.PI, 0, 'YXZ');
+        this.camera.updateMatrixWorld(true);
+        this.overloadedCtrl.beginTransformation(playerCount);
+        this.updateHUD();
+      },
+      finishOverloadedTransformDev: () => {
+        this.overloadedCtrl.finishTransformationNow();
+        this.updateHUD();
+      },
+      forceOverloadedBehaviorDev: (behavior) => {
+        this.overloadedCtrl.forceBehavior(behavior);
+      },
+      defeatOverloadedDev: () => {
+        const b = this.bossMgr.getActiveBoss();
+        if (b) {
+          this.overloadedCtrl.applyBossDamage({ rawDamage: b.maxHealth * 10, category: 'resonance' });
+        }
+      },
+      resetOverloadedDev: () => {
+        this.bossMgr.resetEncounter(true);
+        this.overloadedCtrl.reset();
+        this.openDoors.delete(SANCTUM_DOOR_ID);
+        this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
+        this.updateHUD();
+      },
+      runOverloadedValidationDev: () => runOverloadedBossValidation(this.settings.graphics.preset),
+      getAscendantStateDev: () => this.ascendantCtrl.getSyncSnapshot(),
+      startAscendantEncounterDev: (playerCount?: number) => {
+        this.unlockedZones.add('containment');
+        this.unlockedZones.add('sublevel_zero');
+        this.openDoors.add(SANCTUM_DOOR_ID);
+        this.facility?.subLevelZero?.setSanctumUnlocked(true);
+        this.genesisMgr?.markOverloadedDefeated();
+        this.playerX = 28.4;
+        this.playerZ = -98.0;
+        this.playerY = -8.0 + 1.65;
+        this.playerVelY = 0;
+        const dx = ASCENDANT_SPAWN_POS.x - this.playerX;
+        const dz = ASCENDANT_SPAWN_POS.z - this.playerZ;
+        const yaw = Math.atan2(-dx, -dz);
+        this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+        this.camera.rotation.set(-0.04, yaw, 0, 'YXZ');
+        this.camera.updateMatrixWorld(true);
+        this.ascendantCtrl.beginEncounter({ overloadedDefeated: true, sanctumUnlocked: true }, playerCount);
+        this.updateHUD();
+      },
+      finishAscendantTransformDev: () => {
+        this.ascendantCtrl.finishTransformationNow();
+        this.updateHUD();
+      },
+      forceAscendantPhaseDev: (phaseIndex) => {
+        this.ascendantCtrl.forcePhase(phaseIndex);
+        this.updateHUD();
+      },
+      destabilizeAscendantShieldDev: () => {
+        this.ascendantCtrl.triggerShieldDisruptor();
+        this.updateHUD();
+      },
+      triggerAscendantFinalSequenceDev: () => {
+        this.ascendantCtrl.activateFinalVulnerabilitySequence();
+        this.updateHUD();
+      },
+      activateAscendantRelayDev: (relayId) => {
+        this.ascendantCtrl.activatePurgeRelay(relayId, 'local');
+        this.updateHUD();
+      },
+      defeatAscendantDev: () => {
+        const b = this.bossMgr.getActiveBoss();
+        if (b) {
+          if (!this.ascendantCtrl.getSyncSnapshot().finalSequenceActive) {
+            this.ascendantCtrl.activateFinalVulnerabilitySequence();
+          }
+          this.ascendantCtrl.applyBossDamage({
+            rawDamage: b.maxHealth * 10,
+            category: 'resonance',
+            weakSpotId: 'thorne_x12_chest_core',
+          });
+        }
+        this.updateHUD();
+      },
+      resetAscendantDev: () => {
+        this.bossMgr.resetEncounter(true);
+        this.ascendantCtrl.reset();
+        this.updateHUD();
+      },
+      teleportToObservationSanctumDev: () => {
+        this.unlockedZones.add('containment');
+        this.unlockedZones.add('sublevel_zero');
+        this.openDoors.add(SANCTUM_DOOR_ID);
+        this.facility?.subLevelZero?.setSanctumUnlocked(true);
+        this.playerX = 28.4;
+        this.playerZ = -98.0;
+        this.playerY = -8.0 + 1.65;
+        this.playerVelY = 0;
+        const dx = ASCENDANT_SPAWN_POS.x - this.playerX;
+        const dz = ASCENDANT_SPAWN_POS.z - this.playerZ;
+        const yaw = Math.atan2(-dx, -dz);
+        this.camera.position.set(this.playerX, this.playerY, this.playerZ);
+        this.camera.rotation.set(-0.04, yaw, 0, 'YXZ');
+        this.camera.updateMatrixWorld(true);
+        this.updateHUD();
+      },
+      runAscendantValidationDev: () => runAscendantValidation(),
+      getFinalChoiceStateDev: () => this.finalChoiceCtrl.getSnapshot(),
+      prepareFinalChoiceReadyDev: () => {
+        this.genesisMgr?.markOverloadedDefeated();
+        this.openDoors.add(SANCTUM_DOOR_ID);
+        this.facility?.subLevelZero?.setSanctumUnlocked(true);
+        this.ascendantCtrl.beginEncounter({ overloadedDefeated: true, sanctumUnlocked: true }, 1);
+        this.ascendantCtrl.finishTransformationNow();
+        const b = this.bossMgr.getActiveBoss();
+        if (b) {
+          if (!this.ascendantCtrl.getSyncSnapshot().finalSequenceActive) {
+            this.ascendantCtrl.activateFinalVulnerabilitySequence();
+          }
+          this.ascendantCtrl.applyBossDamage({
+            rawDamage: b.maxHealth * 10,
+            category: 'resonance',
+            weakSpotId: 'thorne_x12_chest_core',
+          });
+        }
+        for (let i = 0; i < 70; i++) {
+          this.ascendantCtrl.update(0.05);
+        }
+        this.syncFinalChoicePrerequisites();
+        this.updateHUD();
+      },
+      openFinalChoiceTerminalDev: (mode = 'solo') => {
+        if (!this.finalChoiceCtrl.hasPrerequisitesMet()) {
+          this.genesisMgr?.markOverloadedDefeated();
+          this.ascendantCtrl.beginEncounter({ overloadedDefeated: true, sanctumUnlocked: true }, 1);
+          this.ascendantCtrl.finishTransformationNow();
+          const b = this.bossMgr.getActiveBoss();
+          if (b) {
+            if (!this.ascendantCtrl.getSyncSnapshot().finalSequenceActive) {
+              this.ascendantCtrl.activateFinalVulnerabilitySequence();
+            }
+            this.ascendantCtrl.applyBossDamage({
+              rawDamage: b.maxHealth * 10,
+              category: 'resonance',
+              weakSpotId: 'thorne_x12_chest_core',
+            });
+          }
+          for (let i = 0; i < 70; i++) {
+            this.ascendantCtrl.update(0.05);
+          }
+          this.syncFinalChoicePrerequisites();
+        }
+        if (mode === 'coop') {
+          this.openFinalChoiceTerminal({
+            mode: 'coop',
+            playerIds: ['local', 'sim_p2', 'sim_p3', 'sim_p4'],
+            hostPlayerId: 'local',
+          });
+        } else {
+          this.openFinalChoiceTerminal({ mode: 'solo', playerIds: ['local'], hostPlayerId: 'local' });
+        }
+      },
+      triggerFinalChoiceOutcomeDev: (outcome) => {
+        if (this.finalChoiceCtrl.isOutcomeCommitted()) {
+          this.finalChoiceCtrl.resetForNewMatch();
+        }
+        this.syncFinalChoicePrerequisites();
+        if (!this.finalChoiceCtrl.hasPrerequisitesMet()) {
+          this.genesisMgr?.markOverloadedDefeated();
+          this.genesisMgr?.markAscendantDefeated();
+          this.finalChoiceCtrl.syncPrerequisites({
+            overloadedDefeated: true,
+            ascendantDefeated: true,
+            pylonStabilized: true,
+            mainEasterEggCompletionReady: true,
+          });
+        }
+        this.openFinalChoiceTerminal({ mode: 'solo', playerIds: ['local'], hostPlayerId: 'local' });
+        this.finalChoiceCtrl.selectSoloOption(outcome);
+        this.finalChoiceCtrl.confirmSoloSelection(this.round);
+        this.syncFinalChoiceDom();
+      },
+      finishFinalChoiceCinematicDev: () => {
+        this.finalChoiceCtrl.finishCinematicNow();
+        this.updateHUD();
+      },
+      resetFinalChoiceDev: () => {
+        this.finalChoiceCtrl.resetForNewMatch();
+        this.elFinalChoiceOverlay?.classList.remove('visible');
+        this.elFinalCineOverlay?.classList.remove('visible');
+        this.facility?.julian?.relocateToPosition(
+          JULIAN_CELL_B_HOME_POS.x,
+          JULIAN_CELL_B_HOME_POS.y,
+          JULIAN_CELL_B_HOME_POS.z,
+          JULIAN_CELL_B_HOME_POS.yaw
+        );
+        this.syncFinalChoicePrerequisites();
+        this.updateHUD();
+      },
+      runFinalChoiceValidationDev: () => runFinalChoiceValidation(),
       getDiagnosticsSnapshot: () => {
         const cur = this.loadout[this.activeSlot] ?? null;
         const st = cur ? this.getStatsFor(cur) : null;

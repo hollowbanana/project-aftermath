@@ -1675,5 +1675,194 @@ export class SoundEngine {
         break;
     }
   }
+
+  // =========================================================================
+  // PHASE 6.7.7: VANCE — THE OVERLOADED ORIGINAL ENCOUNTER AUDIO CUES
+  // =========================================================================
+  public playOverloadedCue(
+    cue: 'transform' | 'instability' | 'surge' | 'charge' | 'node_hit' | 'defeat' | 'sanctum_unlock'
+  ): void {
+    switch (cue) {
+      case 'transform':
+        // Deep subterranean containment overload swell + X-09 harmonic crackle
+        this.playNoise(0.85, 420, 'lowpass', 0.28);
+        this.playTone(72, 168, 0.95, 'sawtooth', 0.22);
+        this.playTone(144, 340, 0.85, 'triangle', 0.18, 0.08);
+        this.playNoise(0.38, 2200, 'bandpass', 0.14, 0.28);
+        break;
+      case 'instability':
+        // Distinct high-contrast crystalline resonance vent signaling exposed Containment Nodes
+        this.playTone(520, 1040, 0.26, 'sine', 0.18);
+        this.playTone(780, 1560, 0.24, 'triangle', 0.16, 0.06);
+        this.playNoise(0.22, 2800, 'bandpass', 0.14, 0.04);
+        break;
+      case 'surge':
+        // Rising low-mid containment discharge charge-up
+        this.playTone(135, 360, 0.55, 'sawtooth', 0.20);
+        this.playTone(88, 176, 0.58, 'triangle', 0.20, 0.03);
+        break;
+      case 'charge':
+        // Sharp kinetic acceleration cue for Overloaded Charge telegraph
+        this.playTone(220, 620, 0.38, 'sawtooth', 0.20);
+        this.playNoise(0.26, 1650, 'bandpass', 0.18, 0.04);
+        break;
+      case 'node_hit':
+        // Crisp resonance feedback on vulnerable Containment Node damage
+        this.playTone(1340, 1880, 0.09, 'triangle', 0.22);
+        this.playTone(860, 540, 0.10, 'sine', 0.16, 0.015);
+        this.playNoise(0.055, 3400, 'bandpass', 0.14);
+        break;
+      case 'defeat':
+        // Containment power-down discharge + stabilizing harmonic release
+        this.playTone(310, 54, 1.15, 'sawtooth', 0.26);
+        this.playNoise(0.65, 580, 'lowpass', 0.26, 0.05);
+        this.playTone(440, 220, 0.65, 'sine', 0.16, 0.22);
+        break;
+      case 'sanctum_unlock':
+        // Heavy armored bulkhead mag-lock release + clearance chime
+        this.playNoise(0.32, 360, 'lowpass', 0.24);
+        this.playTone(165, 110, 0.30, 'triangle', 0.20);
+        this.playTone(392, 523.25, 0.22, 'sine', 0.16, 0.26);
+        this.playTone(523.25, 659.25, 0.34, 'triangle', 0.18, 0.44);
+        break;
+    }
+  }
+
+  // =========================================================================
+  // PHASE 6.7.8: DR. ARIS THORNE — ASCENDANT ORIGINAL ENCOUNTER AUDIO CUES
+  // =========================================================================
+  public playAscendantCue(
+    cue:
+      | 'transform'
+      | 'phase_shift'
+      | 'telegraph'
+      | 'shield_hit'
+      | 'shield_break'
+      | 'relay_activate'
+      | 'tether'
+      | 'core_exposed'
+      | 'defeat'
+  ): void {
+    switch (cue) {
+      case 'transform':
+        // Clinical Cold-War containment surge ascending into harmonic X-12 resonance
+        this.playNoise(0.95, 520, 'lowpass', 0.26);
+        this.playTone(65, 196, 1.05, 'sawtooth', 0.20);
+        this.playTone(196, 440, 0.90, 'triangle', 0.16, 0.12);
+        this.playTone(392, 784, 0.75, 'sine', 0.14, 0.30);
+        break;
+      case 'phase_shift':
+        // Distinct clinical containment frequency escalation between Phases A/B/C
+        this.playTone(220, 440, 0.35, 'sawtooth', 0.18);
+        this.playTone(330, 660, 0.42, 'triangle', 0.16, 0.08);
+        this.playNoise(0.28, 1800, 'bandpass', 0.14, 0.05);
+        break;
+      case 'telegraph':
+        // Crisp high-readability X-12 discharge telegraph
+        this.playTone(310, 620, 0.32, 'triangle', 0.16);
+        this.playNoise(0.18, 2200, 'bandpass', 0.12, 0.02);
+        break;
+      case 'shield_hit':
+        // Metallic kinetic barrier deflection ring
+        this.playTone(980, 740, 0.08, 'sine', 0.14);
+        this.playNoise(0.05, 3200, 'bandpass', 0.10);
+        break;
+      case 'shield_break':
+        // Shattering kinetic barrier collapse + vulnerability chime
+        this.playNoise(0.35, 2400, 'bandpass', 0.22);
+        this.playTone(1180, 290, 0.36, 'sawtooth', 0.20);
+        this.playTone(587.33, 880, 0.22, 'sine', 0.16, 0.14);
+        break;
+      case 'relay_activate':
+        // Heavy Emergency Purge Relay switch throw + capacitor discharge
+        this.playNoise(0.16, 850, 'lowpass', 0.22);
+        this.playTone(261.63, 392, 0.18, 'triangle', 0.18);
+        this.playTone(523.25, 783.99, 0.26, 'sine', 0.16, 0.14);
+        break;
+      case 'tether':
+        // Pylon tether lock-on hum + critical alert tone
+        this.playTone(110, 220, 0.55, 'sawtooth', 0.20);
+        this.playTone(440, 880, 0.38, 'triangle', 0.15, 0.10);
+        this.playNoise(0.32, 1400, 'bandpass', 0.14, 0.06);
+        break;
+      case 'core_exposed':
+        // Urgent 4-second chest core vulnerability chime
+        this.playTone(659.25, 1318.5, 0.22, 'sine', 0.20);
+        this.playTone(880, 1760, 0.20, 'triangle', 0.16, 0.08);
+        break;
+      case 'defeat':
+        // Full X-12 containment discharge + facility stabilization chord
+        this.playTone(293.66, 48, 1.35, 'sawtooth', 0.26);
+        this.playNoise(0.75, 620, 'lowpass', 0.26, 0.06);
+        this.playTone(392, 523.25, 0.55, 'sine', 0.16, 0.55);
+        this.playTone(523.25, 659.25, 0.65, 'triangle', 0.14, 0.80);
+        break;
+    }
+  }
+
+  // =========================================================================
+  // PHASE 6.7.9: THE FINAL CHOICE — ENDING & OVERRIDE AUDIO SEQUENCES
+  // =========================================================================
+  public playFinalChoiceCue(
+    cue:
+      | 'pylon_calm'
+      | 'terminal_open'
+      | 'vote_cast'
+      | 'vote_tick'
+      | 'story_seal'
+      | 'story_finale'
+      | 'survival_override'
+      | 'survival_resume'
+  ): void {
+    switch (cue) {
+      case 'pylon_calm':
+        // Warm, low stabilized containment hum (calm post-boss atmosphere)
+        this.playTone(130.81, 130.81, 1.4, 'sine', 0.10);
+        this.playTone(196.0, 196.0, 1.4, 'triangle', 0.07, 0.08);
+        this.playTone(261.63, 261.63, 1.2, 'sine', 0.06, 0.18);
+        break;
+      case 'terminal_open':
+        // Crisp Cold-War override terminal handshake
+        this.playTone(440, 659.25, 0.16, 'triangle', 0.14);
+        this.playTone(659.25, 880, 0.22, 'sine', 0.12, 0.10);
+        break;
+      case 'vote_cast':
+        // Confirmatory relay lock beep
+        this.playTone(523.25, 783.99, 0.12, 'triangle', 0.14);
+        break;
+      case 'vote_tick':
+        // Subtle 1-second final countdown tick
+        this.playTone(720, 680, 0.05, 'sine', 0.09);
+        break;
+      case 'story_seal':
+        // Heavy subterranean blast doors sealing Sub-Level Zero + hydraulic pressure release
+        this.playNoise(0.95, 340, 'lowpass', 0.24);
+        this.playTone(110, 55, 1.15, 'sawtooth', 0.18);
+        this.playNoise(0.32, 1600, 'bandpass', 0.16, 0.72);
+        this.playTone(220, 146.83, 0.45, 'triangle', 0.14, 0.85);
+        break;
+      case 'story_finale':
+        // Somber yet resolute closure chord as Julian emerges from Sub-Level Zero
+        this.playTone(220.0, 220.0, 1.8, 'sine', 0.13);
+        this.playTone(277.18, 277.18, 1.8, 'triangle', 0.10, 0.18);
+        this.playTone(329.63, 329.63, 1.8, 'sine', 0.11, 0.36);
+        this.playTone(440.0, 440.0, 1.6, 'sine', 0.10, 0.62);
+        break;
+      case 'survival_override':
+        // Emergency override ignition: power bus surge + survival relay reactivation
+        this.playTone(146.83, 293.66, 0.48, 'sawtooth', 0.16);
+        this.playTone(293.66, 587.33, 0.55, 'triangle', 0.15, 0.16);
+        this.playNoise(0.28, 1200, 'bandpass', 0.14, 0.20);
+        this.playTone(440, 880, 0.36, 'sine', 0.14, 0.45);
+        break;
+      case 'survival_resume':
+        // Crisp tactical ready-up chime transitioning cleanly back into survival gameplay
+        this.playTone(392.0, 523.25, 0.18, 'triangle', 0.16);
+        this.playTone(523.25, 659.25, 0.24, 'sine', 0.16, 0.12);
+        this.playTone(783.99, 783.99, 0.30, 'sine', 0.14, 0.24);
+        break;
+    }
+  }
 }
+
 

@@ -402,9 +402,10 @@
 
     #genesis-dialogue-box {
       position: absolute;
-      top: 66px;
+      top: auto;
+      bottom: 112px;
       left: 50%;
-      transform: translateX(-50%) translateY(-6px);
+      transform: translateX(-50%) translateY(6px);
       width: min(560px, 86vw);
       background: rgba(8, 12, 16, 0.92);
       border: 1px solid rgba(230, 168, 50, 0.38);
@@ -447,12 +448,361 @@
       text-transform: uppercase;
     }
     body.mobile-hud-active #genesis-dialogue-box {
-      bottom: auto;
-      top: 56px;
-      width: min(420px, 84vw);
-      padding: 7px 10px;
+      top: auto;
+      bottom: 58px;
+      width: min(400px, calc(100vw - 180px));
+      padding: 6px 10px;
     }
     body.mobile-hud-active #genesis-dlg-text { font-size: 10.5px; line-height: 1.35; }
+    @media (max-width: 920px), (max-height: 460px) {
+      #genesis-dialogue-box {
+        top: auto;
+        bottom: 58px;
+        width: min(420px, calc(100vw - 220px));
+        padding: 6px 10px;
+      }
+      #genesis-dlg-text { font-size: 10.5px; line-height: 1.32; }
+    }
+
+    /* ================================================================
+       PHASE 6.7.9 — THE FINAL CHOICE & ENDING CINEMATIC OVERLAYS
+       ================================================================ */
+    #final-choice-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 66;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 42%, rgba(10, 22, 28, 0.78), rgba(4, 7, 11, 0.92));
+      padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+      pointer-events: auto;
+    }
+    #final-choice-overlay.visible { display: flex; }
+    .fc-panel {
+      width: min(860px, 96vw);
+      max-height: 92dvh;
+      overflow-y: auto;
+      background: linear-gradient(180deg, rgba(14, 21, 27, 0.96), rgba(9, 13, 18, 0.98));
+      border: 1px solid rgba(82, 234, 184, 0.42);
+      border-top: 3px solid #52eab8;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.75);
+      padding: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .fc-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid rgba(122, 168, 184, 0.24);
+      padding-bottom: 10px;
+    }
+    .fc-kicker {
+      font-family: 'Space Mono', monospace;
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      color: #52eab8;
+      text-transform: uppercase;
+    }
+    .fc-title {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #edf6fa;
+      margin: 2px 0 0;
+      line-height: 1.15;
+    }
+    .fc-julian-quote {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 13.5px;
+      line-height: 1.42;
+      color: #cfe4ee;
+      background: rgba(18, 36, 44, 0.56);
+      border-left: 3px solid #6ce8ff;
+      padding: 8px 12px;
+    }
+    .fc-coop-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 8px 12px;
+      background: rgba(14, 28, 36, 0.82);
+      border: 1px solid rgba(108, 232, 255, 0.34);
+      font-family: 'Space Mono', monospace;
+      font-size: 11.5px;
+      color: #d7eef8;
+    }
+    .fc-coop-bar.visible { display: flex; }
+    .fc-coop-timer {
+      color: #ffbe55;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.08em;
+    }
+    .fc-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .fc-option {
+      text-align: left;
+      background: rgba(15, 22, 29, 0.9);
+      border: 1px solid rgba(130, 166, 184, 0.34);
+      padding: 14px 16px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      color: #e6f2f8;
+      transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+      min-height: 44px;
+    }
+    .fc-option:hover,
+    .fc-option:focus-visible {
+      border-color: rgba(108, 232, 255, 0.78);
+      background: rgba(20, 34, 44, 0.95);
+      outline: none;
+    }
+    .fc-option.selected-story {
+      border-color: #6ce8ff;
+      border-width: 2px;
+      background: rgba(16, 44, 56, 0.94);
+      box-shadow: inset 0 0 0 1px rgba(108, 232, 255, 0.35);
+    }
+    .fc-option.selected-survival {
+      border-color: #f4a836;
+      border-width: 2px;
+      background: rgba(46, 32, 16, 0.94);
+      box-shadow: inset 0 0 0 1px rgba(244, 168, 54, 0.35);
+    }
+    .fc-opt-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .fc-opt-title {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+    }
+    .fc-opt-story .fc-opt-title { color: #7ae8ff; }
+    .fc-opt-survival .fc-opt-title { color: #ffbe55; }
+    .fc-opt-votes {
+      font-family: 'Space Mono', monospace;
+      font-size: 11px;
+      padding: 2px 7px;
+      background: rgba(8, 14, 19, 0.72);
+      border: 1px solid rgba(140, 180, 198, 0.35);
+      color: #d6ecf6;
+      display: none;
+    }
+    .fc-opt-votes.visible { display: inline-block; }
+    .fc-opt-desc {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 13.5px;
+      line-height: 1.38;
+      color: #d2e4ec;
+    }
+    .fc-opt-rewards {
+      font-family: 'Space Mono', monospace;
+      font-size: 10.5px;
+      line-height: 1.48;
+      color: #9dc2d2;
+      border-top: 1px solid rgba(130, 166, 184, 0.2);
+      padding-top: 7px;
+      white-space: normal;
+      overflow-wrap: break-word;
+    }
+    .fc-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      border-top: 1px solid rgba(122, 168, 184, 0.24);
+      padding-top: 10px;
+    }
+    .fc-status-line {
+      font-family: 'Space Mono', monospace;
+      font-size: 11px;
+      color: #a9c7d6;
+      flex: 1;
+      min-width: 180px;
+    }
+    .fc-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .fc-btn {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 10px 18px;
+      min-height: 44px;
+      min-width: 120px;
+      cursor: pointer;
+      border: 1px solid rgba(136, 176, 194, 0.42);
+      background: rgba(20, 30, 38, 0.92);
+      color: #e6f2f8;
+      text-transform: uppercase;
+    }
+    .fc-btn.confirm {
+      border-color: #52eab8;
+      background: rgba(18, 64, 54, 0.94);
+      color: #b8ffea;
+    }
+    .fc-btn.confirm:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    .fc-btn.cancel {
+      border-color: rgba(180, 198, 208, 0.34);
+      color: #c2d6e0;
+    }
+
+    /* Final Choice Ending / Override Cinematic Overlay */
+    #final-cinematic-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 68;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      pointer-events: auto;
+      background: linear-gradient(
+        180deg,
+        rgba(3, 6, 10, 0.92) 0%,
+        rgba(6, 14, 18, 0.36) 24%,
+        rgba(6, 14, 18, 0.34) 70%,
+        rgba(3, 6, 10, 0.95) 100%
+      );
+    }
+    #final-cinematic-overlay.visible { display: flex; }
+    .fc-cine-top {
+      padding: max(14px, env(safe-area-inset-top)) 24px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid rgba(82, 234, 184, 0.26);
+    }
+    .fc-cine-title {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #edf8fc;
+    }
+    .fc-cine-sub {
+      font-family: 'Space Mono', monospace;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: #6ce8ff;
+      margin-top: 2px;
+    }
+    .fc-cine-stage-pill {
+      font-family: 'Space Mono', monospace;
+      font-size: 11px;
+      padding: 5px 10px;
+      border: 1px solid rgba(82, 234, 184, 0.45);
+      background: rgba(10, 32, 30, 0.78);
+      color: #72f4cc;
+      white-space: nowrap;
+    }
+    .fc-cine-center {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 24px;
+    }
+    .fc-cine-visual-card {
+      padding: 14px 22px;
+      border: 1px solid rgba(108, 232, 255, 0.38);
+      background: rgba(7, 15, 22, 0.72);
+      text-align: center;
+      max-width: min(560px, 90vw);
+    }
+    .fc-cine-visual-code {
+      font-family: 'Space Mono', monospace;
+      font-size: 12px;
+      letter-spacing: 0.18em;
+      color: #52eab8;
+    }
+    .fc-cine-visual-banner {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #f0f8fc;
+      margin-top: 4px;
+    }
+    .fc-cine-bottom {
+      padding: 14px 24px max(16px, env(safe-area-inset-bottom));
+      border-top: 1px solid rgba(108, 232, 255, 0.24);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 920px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .fc-cine-speaker {
+      font-family: 'Space Mono', monospace;
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      color: #7ae8ff;
+      text-transform: uppercase;
+    }
+    .fc-cine-dialogue {
+      font-family: 'Chakra Petch', sans-serif;
+      font-size: 16px;
+      line-height: 1.42;
+      color: #eef6fa;
+    }
+    .fc-cine-progress-track {
+      height: 4px;
+      background: rgba(130, 170, 190, 0.22);
+      overflow: hidden;
+    }
+    .fc-cine-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #52eab8, #6ce8ff);
+      transition: width 0.12s linear;
+    }
+
+    @media (max-width: 900px), (max-height: 450px) {
+      .fc-panel {
+        padding: 10px 14px;
+        gap: 8px;
+      }
+      .fc-title { font-size: 17px; }
+      .fc-julian-quote { font-size: 11.5px; padding: 6px 9px; }
+      .fc-grid { gap: 10px; }
+      .fc-option { padding: 9px 11px; gap: 5px; }
+      .fc-opt-title { font-size: 14.5px; }
+      .fc-opt-desc { font-size: 11.5px; line-height: 1.28; }
+      .fc-opt-rewards { font-size: 9.5px; padding-top: 5px; }
+      .fc-btn { padding: 8px 14px; font-size: 12px; min-height: 44px; }
+      .fc-cine-title { font-size: 16px; }
+      .fc-cine-visual-banner { font-size: 18px; }
+      .fc-cine-dialogue { font-size: 13px; }
+    }
+    @media (max-width: 560px) {
+      .fc-grid { grid-template-columns: 1fr; }
+    }
     #xr9-path-modal {
       position: fixed;
       inset: 0;
@@ -1814,6 +2164,36 @@
     #boss-result-banner.defeat { border-left-color: var(--accent-crimson); }
     #boss-result-title { font-size: 19px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; }
     #boss-result-sub { font-family: 'SpaceMono', monospace; font-size: 11px; color: var(--text-dim); margin-top: 3px; text-transform: uppercase; }
+    body.mobile-hud-active #boss-hud {
+      top: 42px;
+      width: min(440px, calc(100vw - 150px));
+      padding: 6px 10px 7px;
+    }
+    body.mobile-hud-active #boss-hud-name { font-size: 12px; letter-spacing: 0.1em; }
+    body.mobile-hud-active #boss-hud-phase,
+    body.mobile-hud-active #boss-hud-hp-text { font-size: 9px; }
+    body.mobile-hud-active .boss-hp-track { height: 8px; }
+    body.mobile-hud-active #boss-hud-sub { display: none; }
+    body.mobile-hud-active #boss-hud-alert { font-size: 9.5px; color: #7ae8ff; }
+    body.mobile-hud-active #boss-result-banner { top: 108px; padding: 8px 16px; }
+    body.mobile-hud-active #boss-result-title { font-size: 14px; }
+    body.mobile-hud-active #boss-result-sub { font-size: 9.5px; }
+    @media (max-width: 920px), (max-height: 460px) {
+      #boss-hud {
+        top: 38px;
+        width: min(380px, calc(100vw - 360px));
+        padding: 5px 10px 6px;
+      }
+      #boss-hud-name { font-size: 12px; letter-spacing: 0.08em; }
+      #boss-hud-phase,
+      #boss-hud-hp-text { font-size: 9px; }
+      .boss-hp-track { height: 7px; }
+      #boss-hud-sub { display: none; }
+      #boss-hud-alert { font-size: 9px; color: #7ae8ff; }
+      #boss-result-banner { top: 96px; padding: 7px 14px; }
+      #boss-result-title { font-size: 14px; }
+      #boss-result-sub { font-size: 9.5px; }
+    }
 
     /* =====================================================================
        TAB SCOREBOARD OVERLAY
@@ -3452,6 +3832,10 @@
           <div style="color:#4ef2c8;font-weight:700;letter-spacing:0.06em;font-size:11px;">UNLOCKED LORE // PROJECT ECHO: BLACKBOX</div>
           <div id="lore-blackbox-body" style="margin-top:4px;font-size:11px;line-height:1.45;color:#cfe2ee;"></div>
         </div>
+        <div id="lore-genesis-entry" style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(108,232,255,0.34);display:none;">
+          <div id="lore-genesis-title" style="color:#6ce8ff;font-weight:700;letter-spacing:0.06em;font-size:11px;">PROTOCOL: GENESIS: COMPLETED // CHIMERA-0 FINAL ARCHIVE</div>
+          <div id="lore-genesis-body" style="margin-top:4px;font-size:11px;line-height:1.45;color:#d6ecf8;"></div>
+        </div>
       </div>
 
       <div class="title-briefing-strip">
@@ -3878,13 +4262,94 @@
     </div>
   </div>
 
+  <!-- PHASE 6.7.9: THE FINAL CHOICE TERMINAL OVERLAY -->
+  <div id="final-choice-overlay" role="dialog" aria-modal="true" aria-labelledby="fc-title-text">
+    <div class="fc-panel">
+      <div class="fc-header">
+        <div>
+          <div class="fc-kicker">OBSERVATION SANCTUM OVERRIDE // PROTOCOL: GENESIS</div>
+          <h2 class="fc-title" id="fc-title-text">THE FINAL CHOICE</h2>
+        </div>
+        <div class="fc-kicker" id="fc-pylon-badge" style="color:#6ce8ff;">PYLON STABILIZED</div>
+      </div>
+
+      <div class="fc-julian-quote" id="fc-julian-quote">
+        <strong>JULIAN:</strong> "The Containment Pylon is stable and the alarms are down. Seal Sub-Level Zero now to close this chapter, or route the emergency override to preserve the facility and keep fighting."
+      </div>
+
+      <div class="fc-coop-bar" id="fc-coop-bar">
+        <span id="fc-coop-tally">CO-OP VOTE • STORY: 0 • SURVIVAL: 0 • ABSTAINED: 0</span>
+        <span class="fc-coop-timer" id="fc-coop-timer">20.0s</span>
+      </div>
+
+      <div class="fc-grid">
+        <button type="button" class="fc-option fc-opt-story" id="fc-opt-story">
+          <div class="fc-opt-head">
+            <span class="fc-opt-title">COMPLETE THE STORY</span>
+            <span class="fc-opt-votes" id="fc-votes-story">0 VOTES</span>
+          </div>
+          <div class="fc-opt-desc">Seal Sub-Level Zero and end the current match.</div>
+          <div class="fc-opt-rewards">
+            • +5,000 BONUS POINTS<br>
+            • PROTOCOL: GENESIS: COMPLETED BADGE &amp; LORE ARCHIVE<br>
+            • JULIAN EMERGES AS SUB-LEVEL ZERO SEALS
+          </div>
+        </button>
+
+        <button type="button" class="fc-option fc-opt-survival" id="fc-opt-survival">
+          <div class="fc-opt-head">
+            <span class="fc-opt-title">CONTINUE SURVIVAL</span>
+            <span class="fc-opt-votes" id="fc-votes-survival">0 VOTES</span>
+          </div>
+          <div class="fc-opt-desc">Use the emergency override to preserve the facility and resume the current match.</div>
+          <div class="fc-opt-rewards" id="fc-survival-rewards-copy">
+            • RETAIN XR-9 &amp; UPGRADE • +5,000 BONUS POINTS<br>
+            • FILL EMPTY PERK SLOTS (UP TO 4 BIO-STIMS)<br>
+            • FULL 4 PERKS: MAX AMMO + 2,500 EXTRA POINTS<br>
+            • JULIAN MOVES TO SAFE ROOM • RESUME CURRENT ROUND
+          </div>
+        </button>
+      </div>
+
+      <div class="fc-footer">
+        <div class="fc-status-line" id="fc-status-line">SELECT AN OUTCOME AND CONFIRM TO COMMIT.</div>
+        <div class="fc-actions">
+          <button type="button" class="fc-btn cancel" id="fc-btn-cancel">BACK</button>
+          <button type="button" class="fc-btn confirm" id="fc-btn-confirm" disabled>CONFIRM SELECTION</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHASE 6.7.9: ENDING / OVERRIDE CINEMATIC OVERLAY -->
+  <div id="final-cinematic-overlay" aria-live="polite">
+    <div class="fc-cine-top">
+      <div>
+        <div class="fc-cine-title" id="fc-cine-title">SUB-LEVEL ZERO LOCKDOWN INITIATED</div>
+        <div class="fc-cine-sub" id="fc-cine-sub">CENTRAL CONTAINMENT PYLON // PERMANENT CONTAINMENT SEAL</div>
+      </div>
+      <div class="fc-cine-stage-pill" id="fc-cine-meta">STAGE 1 / 3</div>
+    </div>
+    <div class="fc-cine-center">
+      <div class="fc-cine-visual-card">
+        <div class="fc-cine-visual-code" id="fc-cine-code">PROTOCOL: GENESIS</div>
+        <div class="fc-cine-visual-banner" id="fc-cine-banner">SEALING SUB-LEVEL ZERO</div>
+      </div>
+    </div>
+    <div class="fc-cine-bottom">
+      <div class="fc-cine-speaker" id="fc-cine-speaker">JULIAN</div>
+      <div class="fc-cine-dialogue" id="fc-cine-dialogue"></div>
+      <div class="fc-cine-progress-track"><div class="fc-cine-progress-fill" id="fc-cine-progress"></div></div>
+    </div>
+  </div>
+
   <!-- GAME OVER SCREEN -->
   <div id="gameover-screen" class="overlay-screen">
     <div class="gameover-frame">
       <div class="dossier-header-meta" style="justify-content:center;gap:14px;">
-        <span style="color:#e6463a;">SIGNAL LOST // OPERATIVE DOWN</span>
+        <span id="go-header-status" style="color:#e6463a;">SIGNAL LOST // OPERATIVE DOWN</span>
       </div>
-      <h2 class="game-title" style="font-size: 40px; color: #e6463a;">GAME OVER</h2>
+      <h2 class="game-title" id="go-title" style="font-size: 40px; color: #e6463a;">GAME OVER</h2>
       <div class="stats-grid">
         <div class="stat-cell">
           <div class="stat-label">FINAL ROUND</div>
@@ -3902,6 +4367,9 @@
           <div class="stat-label">TIME SURVIVED</div>
           <div class="stat-value" id="go-time">00:00</div>
         </div>
+      </div>
+      <div id="go-genesis-badge" style="display:none;margin:0 auto 10px;padding:8px 14px;border:1px solid rgba(108,232,255,0.68);background:rgba(12,38,48,0.82);color:#7ae8ff;font-family:'Space Mono',monospace;font-size:12px;font-weight:700;letter-spacing:0.1em;text-align:center;">
+        PROTOCOL: GENESIS: COMPLETED
       </div>
       <div id="go-blackbox-badge" style="display:none;margin:0 auto 14px;padding:7px 14px;border:1px solid rgba(78,242,200,0.6);background:rgba(16,44,42,0.72);color:#4ef2c8;font-family:'Space Mono',monospace;font-size:12px;font-weight:700;letter-spacing:0.1em;text-align:center;">
         BLACKBOX: DECRYPTED

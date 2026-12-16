@@ -756,7 +756,7 @@ export class JulianCharacterController {
   private loaded = false;
 
   private readonly homePos: THREE.Vector3;
-  private readonly homeYaw: number;
+  private homeYaw: number;
 
   // Smoothly damped animation state
   private elapsed = 0;
@@ -863,6 +863,19 @@ export class JulianCharacterController {
     this.dialogueMood = mood;
     this.dialogueGesturePulse = 1.0;
     this.dialogueGestureTimer = 2.8;
+  }
+
+  /**
+   * Relocates Julian's runtime world anchor (e.g., to the designated Safe Room during Continue Survival)
+   * without altering his approved 3D model, rig, or appearance.
+   */
+  public relocateToPosition(x: number, y: number, z: number, yaw: number): void {
+    this.homePos.set(x, y, z);
+    this.homeYaw = yaw;
+    this.bodyYaw = yaw;
+    this.targetBodyYaw = yaw;
+    this.group.position.set(x, y, z);
+    this.group.rotation.y = yaw;
   }
 
   public update(dt: number, targetX: number, targetY: number, targetZ: number): void {

@@ -514,6 +514,19 @@ function presetToLod(preset: GraphicsPresetId, effectsQuality?: string): VanceLo
   return 'potato';
 }
 
+export type VanceOverloadedPose =
+  | 'transforming'
+  | 'idle'
+  | 'moving'
+  | 'surge_telegraph'
+  | 'surge_execute'
+  | 'charge_telegraph'
+  | 'charge_execute'
+  | 'instability'
+  | 'stagger'
+  | 'defeating'
+  | 'defeated';
+
 export class VanceCharacterController {
   public readonly group: THREE.Group;
   private lodModels: Partial<Record<VanceLodTier, THREE.Group>> = {};
@@ -553,6 +566,21 @@ export class VanceCharacterController {
   private dialogueGestureTimer = 0;
   private dialogueGesturePulse = 0;
 
+  // Phase 6.7.7: Non-destructive Overloaded boss control mode (preserves approved Vance model 100%)
+  private overloadedMode = false;
+  private overloadedPose: VanceOverloadedPose = 'idle';
+  private overloadedProgress = 0;
+  private overloadedEnergyIntensity = 0;
+  private overloadedInstabilityActive = false;
+  private overloadedAuraGroup: THREE.Group;
+  private overloadedRingOuter: THREE.Mesh;
+  private overloadedRingInner: THREE.Mesh;
+  private overloadedCoreArc: THREE.Mesh;
+  private overloadedAuraMat: THREE.MeshBasicMaterial;
+  private overloadedArcMat: THREE.MeshBasicMaterial;
+  private detailedMatsRef: VanceMaterialSet | null = null;
+  private simplifiedMatsRef: VanceMaterialSet | null = null;
+
   constructor(homePos: THREE.Vector3, homeYaw = Math.PI) {
     this.group = new THREE.Group();
     this.group.name = 'Vance_Subject04';
@@ -565,6 +593,50 @@ export class VanceCharacterController {
     this.targetBodyYaw = homeYaw;
     this.group.position.copy(this.homePos);
     this.group.rotation.y = this.bodyYaw;
+
+    // Non-destructive layered Compound X-09 instability aura (hidden until Phase 6.7.7 transformation)
+    this.overloadedAuraGroup = new THREE.Group();
+    this.overloadedAuraGroup.name = 'Vance_X09_OverloadAura';
+    this.overloadedAuraGroup.visible = false;
+
+    this.overloadedAuraMat = new THREE.MeshBasicMaterial({
+      color: 0xff8c24,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.overloadedArcMat = new THREE.MeshBasicMaterial({
+      color: 0x6ce8ff,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    this.overloadedRingOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(0.62, 0.028, 6, 20),
+      this.overloadedAuraMat
+    );
+    this.overloadedRingOuter.position.set(0, 1.18, 0);
+    this.overloadedRingOuter.rotation.x = Math.PI * 0.42;
+
+    this.overloadedRingInner = new THREE.Mesh(
+      new THREE.TorusGeometry(0.48, 0.022, 6, 18),
+      this.overloadedArcMat
+    );
+    this.overloadedRingInner.position.set(0, 1.24, 0);
+    this.overloadedRingInner.rotation.x = -Math.PI * 0.36;
+
+    this.overloadedCoreArc = new THREE.Mesh(
+      new THREE.RingGeometry(0.68, 0.92, 18),
+      this.overloadedAuraMat
+    );
+    this.overloadedCoreArc.rotation.x = -Math.PI / 2;
+    this.overloadedCoreArc.position.set(0, 0.05, 0);
+
+    this.overloadedAuraGroup.add(this.overloadedRingOuter, this.overloadedRingInner, this.overloadedCoreArc);
+    this.group.add(this.overloadedAuraGroup);
   }
 
   public async loadModels(gltfLoader: GLTFLoader): Promise<void> {
@@ -639,8 +711,260 @@ export class VanceCharacterController {
     this.dialogueGestureTimer = 2.6;
   }
 
+  public isOverloadedBossMode(): boolean {
+    return this.overloadedMode;
+  }
+
+  public setOverloadedBossMode(enabled: boolean): void {
+    this.overloadedMode = enabled;
+    this.overloadedAuraGroup.visible = enabled;
+    if (!enabled) {
+      // Restore Vance cleanly to Containment Cell A with untouched appearance
+      this.overloadedPose = 'idle';
+      this.overloadedProgress = 0;
+      this.overloadedEnergyIntensity = 0;
+      this.overloadedInstabilityActive = false;
+      this.group.position.copy(this.homePos);
+      this.group.rotation.set(0, this.homeYaw, 0);
+      this.group.scale.setScalar(1.0);
+      this.bodyYaw = this.homeYaw;
+      this.targetBodyYaw = this.homeYaw;
+      this.restoreBaseEmissives();
+      this.applyPoseToActiveRig();
+    }
+  }
+
+  private restoreBaseEmissives(): void {
+    for (const set of [this.detailedMatsRef, this.simplifiedMatsRef]) {
+      if (!set) continue;
+      set.jacket.emissive.setHex(0x000000);
+      set.jacket.emissiveIntensity = 0;
+      set.glassesLens.emissive.setHex(0x000000);
+      set.glassesLens.emissiveIntensity = 0;
+    }
+  }
+
+  public updateOverloadedBossState(params: {
+    dt: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pose: VanceOverloadedPose;
+    poseProgress: number;
+    energyIntensity: number;
+    instabilityActive: boolean;
+    hitFlash: number;
+  }): void {
+    if (!this.loaded || !this.overloadedMode) return;
+    const step = Math.min(0.05, Math.max(0.0001, params.dt));
+    this.elapsed += step;
+    this.overloadedPose = params.pose;
+    this.overloadedProgress = params.poseProgress;
+    this.overloadedEnergyIntensity = params.energyIntensity;
+    this.overloadedInstabilityActive = params.instabilityActive;
+
+    this.group.position.set(params.x, params.y, params.z);
+    this.bodyYaw = params.yaw;
+    this.group.rotation.set(0, params.yaw, 0);
+
+    // Subtle scale presence (1.12x when overloaded, keeping Vance's exact human proportions)
+    const scaleTarget =
+      params.pose === 'transforming'
+        ? 1.0 + Math.min(1, params.poseProgress) * 0.12
+        : params.pose === 'defeating'
+        ? 1.12 - Math.min(1, params.poseProgress) * 0.12
+        : params.pose === 'defeated'
+        ? 1.0
+        : 1.12;
+    this.group.scale.setScalar(scaleTarget);
+
+    // Animate non-destructive X-09 instability aura (LOD-aware: simplified on Potato)
+    const isPotato = this.activeLod === 'potato';
+    const isLow = this.activeLod === 'low' || isPotato;
+    const auraActive = params.pose !== 'defeated' && params.energyIntensity > 0.02;
+    this.overloadedAuraGroup.visible = auraActive;
+    if (auraActive) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * (params.instabilityActive ? 11.0 : 5.5));
+      const colorHex = params.instabilityActive ? 0x58ecff : 0xff8c24;
+      this.overloadedAuraMat.color.setHex(colorHex);
+      this.overloadedAuraMat.opacity = Math.min(0.75, (0.24 + pulse * 0.30) * params.energyIntensity);
+      this.overloadedArcMat.color.setHex(params.instabilityActive ? 0xffdf66 : 0x6ce8ff);
+      this.overloadedArcMat.opacity = Math.min(0.78, (0.28 + pulse * 0.34) * params.energyIntensity);
+
+      this.overloadedRingOuter.visible = true;
+      this.overloadedRingOuter.rotation.z = this.elapsed * (params.instabilityActive ? 2.4 : 1.15);
+      this.overloadedRingOuter.rotation.y = this.elapsed * 0.75;
+      this.overloadedRingInner.visible = !isPotato;
+      this.overloadedRingInner.rotation.z = -this.elapsed * (params.instabilityActive ? 3.1 : 1.5);
+      this.overloadedRingInner.rotation.y = -this.elapsed * 0.9;
+      this.overloadedCoreArc.visible = !isLow || params.instabilityActive;
+      const ringScale = 0.95 + pulse * 0.18;
+      this.overloadedCoreArc.scale.setScalar(ringScale);
+    }
+
+    // Subtle uniform-driven X-09 shimmer on glasses & jacket (never alters base textures/markings)
+    const emissiveHex = params.hitFlash > 0 ? 0xffaa66 : params.instabilityActive ? 0x38d8ff : 0xe86c1c;
+    const jacketEmissive = params.pose === 'defeated' ? 0 : Math.min(0.38, params.energyIntensity * 0.22 + params.hitFlash * 0.45);
+    const lensEmissive = params.pose === 'defeated' ? 0 : Math.min(0.85, params.energyIntensity * 0.55);
+    for (const set of [this.detailedMatsRef, this.simplifiedMatsRef]) {
+      if (!set) continue;
+      set.jacket.emissive.setHex(emissiveHex);
+      set.jacket.emissiveIntensity = jacketEmissive;
+      set.glassesLens.emissive.setHex(params.instabilityActive ? 0x6ce8ff : 0xffa638);
+      set.glassesLens.emissiveIntensity = lensEmissive;
+    }
+
+    this.applyOverloadedPoseToActiveRig();
+  }
+
+  private applyOverloadedPoseToActiveRig(): void {
+    const rig = this.lodRigs[this.activeLod];
+    if (!rig) return;
+
+    const t = this.elapsed;
+    const pose = this.overloadedPose;
+    const prog = Math.max(0, Math.min(1, this.overloadedProgress));
+
+    // Reset base offsets cleanly
+    if (rig.pelvis) {
+      rig.pelvis.position.y = rig.basePelvisY;
+      rig.pelvis.rotation.set(0, 0, 0);
+    }
+    if (rig.spine) rig.spine.rotation.set(0, 0, 0);
+    if (rig.neck) rig.neck.rotation.set(0, 0, 0);
+    if (rig.head) rig.head.rotation.set(0, 0, 0);
+
+    if (pose === 'transforming') {
+      const surge = Math.sin(prog * Math.PI);
+      const tremor = Math.sin(t * 28) * 0.03 * surge;
+      if (rig.pelvis) rig.pelvis.position.y = rig.basePelvisY - 0.06 * surge;
+      if (rig.spine) rig.spine.rotation.set(-0.26 * surge, tremor, tremor);
+      if (rig.head) rig.head.rotation.set(-0.32 * surge, tremor * 1.5, 0);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(-0.45 - 0.85 * prog, 0, 0.35 + 0.55 * surge);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.75 * (1 - prog * 0.5), 0, -0.18);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(-0.45 - 0.85 * prog, 0, -0.35 - 0.55 * surge);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.75 * (1 - prog * 0.5), 0, 0.18);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(-0.14 * surge, 0, -0.06);
+      if (rig.leftShin) rig.leftShin.rotation.set(0.24 * surge, 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(-0.14 * surge, 0, 0.06);
+      if (rig.rightShin) rig.rightShin.rotation.set(0.24 * surge, 0, 0);
+    } else if (pose === 'surge_telegraph') {
+      const pulse = Math.sin(t * 18) * 0.05;
+      if (rig.pelvis) rig.pelvis.position.y = rig.basePelvisY - 0.08;
+      if (rig.spine) rig.spine.rotation.set(-0.22 + pulse, 0, 0);
+      if (rig.head) rig.head.rotation.set(-0.18, 0, 0);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(-1.95, 0, 0.42 + pulse);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.35, 0, -0.15);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(-1.95, 0, -0.42 - pulse);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.35, 0, 0.15);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(-0.18, 0, -0.08);
+      if (rig.leftShin) rig.leftShin.rotation.set(0.32, 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(-0.18, 0, 0.08);
+      if (rig.rightShin) rig.rightShin.rotation.set(0.32, 0, 0);
+    } else if (pose === 'surge_execute') {
+      if (rig.pelvis) rig.pelvis.position.y = rig.basePelvisY - 0.10;
+      if (rig.spine) rig.spine.rotation.set(0.28, 0, 0);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(-0.35, 0, 0.85);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.20, 0, -0.1);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(-0.35, 0, -0.85);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.20, 0, 0.1);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(-0.22, 0, -0.08);
+      if (rig.leftShin) rig.leftShin.rotation.set(0.36, 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(-0.22, 0, 0.08);
+      if (rig.rightShin) rig.rightShin.rotation.set(0.36, 0, 0);
+    } else if (pose === 'charge_telegraph') {
+      const vibrate = Math.sin(t * 24) * 0.025;
+      if (rig.pelvis) rig.pelvis.position.y = rig.basePelvisY - 0.16;
+      if (rig.spine) rig.spine.rotation.set(0.42, 0, vibrate);
+      if (rig.head) rig.head.rotation.set(-0.26, 0, 0);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(0.42, 0, 0.28);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.72, 0, 0);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(0.42, 0, -0.28);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.72, 0, 0);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(-0.45, 0, -0.05);
+      if (rig.leftShin) rig.leftShin.rotation.set(0.65, 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(0.28, 0, 0.05);
+      if (rig.rightShin) rig.rightShin.rotation.set(0.22, 0, 0);
+    } else if (pose === 'charge_execute') {
+      const stride = Math.sin(t * 16.0);
+      if (rig.pelvis) rig.pelvis.position.y = rig.basePelvisY - 0.10 + Math.abs(stride) * 0.04;
+      if (rig.spine) rig.spine.rotation.set(0.38, stride * 0.12, 0);
+      if (rig.head) rig.head.rotation.set(-0.24, 0, 0);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(-0.75 + stride * 0.65, 0, 0.25);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.85, 0, 0);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(-0.75 - stride * 0.65, 0, -0.25);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.85, 0, 0);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(stride * 0.72, 0, -0.04);
+      if (rig.leftShin) rig.leftShin.rotation.set(Math.max(0.08, -stride * 0.65), 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(-stride * 0.72, 0, 0.04);
+      if (rig.rightShin) rig.rightShin.rotation.set(Math.max(0.08, stride * 0.65), 0, 0);
+    } else if (pose === 'instability' || pose === 'stagger') {
+      const shudder = Math.sin(t * 22) * 0.045;
+      if (rig.pelvis) rig.pelvis.position.y = rig.basePelvisY - 0.05;
+      if (rig.spine) rig.spine.rotation.set(-0.24, shudder, shudder * 0.8);
+      if (rig.head) rig.head.rotation.set(-0.28, -shudder * 1.4, 0);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(-0.25, 0, 0.82);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.45, 0, -0.15);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(-0.25, 0, -0.82);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.45, 0, 0.15);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(-0.10, 0, -0.07);
+      if (rig.leftShin) rig.leftShin.rotation.set(0.20, 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(-0.10, 0, 0.07);
+      if (rig.rightShin) rig.rightShin.rotation.set(0.20, 0, 0);
+    } else if (pose === 'defeating' || pose === 'defeated') {
+      // Unique defeat animation: Vance drops to one knee, then slumps down as X-09 energy dissipates
+      const p = pose === 'defeated' ? 1.0 : prog;
+      const kneel = Math.min(1, p * 1.6);
+      const slump = Math.max(0, (p - 0.45) / 0.55);
+      if (rig.pelvis) {
+        rig.pelvis.position.y = rig.basePelvisY - kneel * 0.34 - slump * 0.24;
+        rig.pelvis.rotation.x = slump * 0.52;
+      }
+      if (rig.spine) rig.spine.rotation.set(0.35 * kneel + 0.55 * slump, 0, 0.12 * slump);
+      if (rig.head) rig.head.rotation.set(0.32 * kneel + 0.22 * slump, 0, -0.14 * slump);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(-0.22 + 0.48 * slump, 0, 0.18 + 0.25 * slump);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.42 * (1 - slump * 0.4), 0, 0);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(-0.32 + 0.52 * slump, 0, -0.18 - 0.25 * slump);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.55 * (1 - slump * 0.4), 0, 0);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(-0.85 * kneel, 0, -0.06);
+      if (rig.leftShin) rig.leftShin.rotation.set(1.25 * kneel, 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(-0.32 * kneel, 0, 0.06);
+      if (rig.rightShin) rig.rightShin.rotation.set(1.15 * kneel, 0, 0);
+    } else if (pose === 'moving') {
+      const w = t * 6.4;
+      const s = Math.sin(w);
+      if (rig.pelvis) rig.pelvis.position.y = rig.basePelvisY + Math.abs(s) * 0.035;
+      if (rig.spine) rig.spine.rotation.set(0.14, s * 0.08, -s * 0.03);
+      if (rig.head) rig.head.rotation.set(-0.08, -s * 0.05, 0);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(-s * 0.48 - 0.18, 0, 0.16);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.42, 0, -0.05);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(s * 0.48 - 0.18, 0, -0.16);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.42, 0, 0.05);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(s * 0.52, 0, -0.03);
+      if (rig.leftShin) rig.leftShin.rotation.set(Math.max(0.05, -s * 0.46), 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(-s * 0.52, 0, 0.03);
+      if (rig.rightShin) rig.rightShin.rotation.set(Math.max(0.05, s * 0.46), 0, 0);
+    } else {
+      // Overloaded combat idle
+      const breath = Math.sin(t * 3.1);
+      if (rig.pelvis) rig.pelvis.position.y = rig.basePelvisY - 0.03 + breath * 0.012;
+      if (rig.spine) rig.spine.rotation.set(0.10 + breath * 0.025, 0, 0);
+      if (rig.head) rig.head.rotation.set(-0.06, Math.sin(t * 1.4) * 0.06, 0);
+      if (rig.leftUpperArm) rig.leftUpperArm.rotation.set(-0.22 + breath * 0.06, 0, 0.22);
+      if (rig.leftForearm) rig.leftForearm.rotation.set(-0.48, 0, -0.06);
+      if (rig.rightUpperArm) rig.rightUpperArm.rotation.set(-0.22 - breath * 0.06, 0, -0.22);
+      if (rig.rightForearm) rig.rightForearm.rotation.set(-0.48, 0, 0.06);
+      if (rig.leftThigh) rig.leftThigh.rotation.set(-0.08, 0, -0.05);
+      if (rig.leftShin) rig.leftShin.rotation.set(0.14, 0, 0);
+      if (rig.rightThigh) rig.rightThigh.rotation.set(-0.08, 0, 0.05);
+      if (rig.rightShin) rig.rightShin.rotation.set(0.14, 0, 0);
+    }
+  }
+
   public update(dt: number, playerX: number, playerY: number, playerZ: number): void {
     if (!this.loaded) return;
+    if (this.overloadedMode) return;
     const step = Math.min(0.05, Math.max(0.0001, dt));
     this.elapsed += step;
 
