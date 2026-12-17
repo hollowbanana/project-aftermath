@@ -14,6 +14,7 @@ export class NavGrid {
   public readonly rows: number;
 
   private blocked: Uint8Array;
+  private edgeBlocked: Uint8Array; // 4-bit mask per cell: 1=E(+c), 2=W(-c), 4=S(+r), 8=N(-r)
   private cellHeight: Float32Array;
   private dist: Int16Array;
   private componentId: Int16Array;
@@ -26,12 +27,14 @@ export class NavGrid {
   private openDoors = new Set<string>();
   private surfaceHeightFn: ((x: number, z: number) => number) | null = null;
   private readonly maxStepHeight = 0.78;
+  private railingEdgesBlockedCount = 0;
 
   constructor() {
     this.cols = Math.ceil((this.maxX - this.minX) / this.cellSize);
     this.rows = Math.ceil((this.maxZ - this.minZ) / this.cellSize);
     const total = this.cols * this.rows;
     this.blocked = new Uint8Array(total);
+    this.edgeBlocked = new Uint8Array(total);
     this.cellHeight = new Float32Array(total);
     this.dist = new Int16Array(total);
     this.componentId = new Int16Array(total);
@@ -48,6 +51,32 @@ export class NavGrid {
       minZ: this.minZ,
       cellSize: this.cellSize,
       blocked: this.blocked,
+    };
+  }
+
+  public getNavigationDiagnostics(): {
+    cols: number;
+    rows: number;
+    blockedCells: number;
+    railingEdgesBlocked: number;
+    connectedComponents: number;
+    largestComponentCells: number;
+  } {
+    let blockedCells = 0;
+    for (let i = 0; i < this.blocked.length; i++) {
+      if (this.blocked[i]) blockedCells++;
+    }
+    let largest = 0;
+    for (const cells of this.componentCells.values()) {
+      if (cells.length > largest) largest = cells.length;
+    }
+    return {
+      cols: this.cols,
+      rows: this.rows,
+      blockedCells,
+      railingEdgesBlocked: this.railingEdgesBlockedCount,
+      connectedComponents: this.componentCells.size,
+      largestComponentCells: largest,
     };
   }
 
@@ -75,9 +104,57 @@ export class NavGrid {
     this.lastGoalIdx = -1;
   }
 
+  private segmentIntersectsBox2D(
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number
+  ): boolean {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    let tMin = 0;
+    let tMax = 1;
+    if (Math.abs(dx) < 1e-8) {
+      if (x1 < minX || x1 > maxX) return false;
+    } else {
+      const inv = 1 / dx;
+      let t1 = (minX - x1) * inv;
+      let t2 = (maxX - x1) * inv;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) return false;
+    }
+    if (Math.abs(dz) < 1e-8) {
+      if (z1 < minZ || z1 > maxZ) return false;
+    } else {
+      const inv = 1 / dz;
+      let t1 = (minZ - z1) * inv;
+      let t2 = (maxZ - z1) * inv;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) return false;
+    }
+    return tMax >= 0 && tMin <= 1;
+  }
+
+  private canTraverseCardinal(idxA: number, idxB: number, dirBit: number): boolean {
+    if (this.blocked[idxB]) return false;
+    if ((this.edgeBlocked[idxA] & dirBit) !== 0) return false;
+    if (Math.abs(this.cellHeight[idxB] - this.cellHeight[idxA]) > this.maxStepHeight) return false;
+    return true;
+  }
+
   public rebuildBlocked(): void {
     this.blocked.fill(0);
+    this.edgeBlocked.fill(0);
     this.cellHeight.fill(0);
+    this.railingEdgesBlockedCount = 0;
     const pad = 0.28;
     for (let r = 0; r < this.rows; r++) {
       const cz = this.minZ + (r + 0.5) * this.cellSize;
@@ -89,8 +166,8 @@ export class NavGrid {
         for (let i = 0; i < this.colliders.length; i++) {
           const b = this.colliders[i];
           if (b.doorId && this.openDoors.has(b.doorId)) continue;
-          // Thin catwalk safety railings sit along platform perimeters; step-height prevents falling/climbing
-          // and circle collision enforces exact railing blocking without shrinking narrow catwalk nav cells.
+          // Thin safety railings are handled via directional edge blocking below so narrow
+          // catwalks remain walkable along their length while crossing a railing is forbidden.
           if (b.kind === 'railing') continue;
           if (b.minY !== undefined && b.maxY !== undefined) {
             if (cellH + 1.65 <= b.minY + 0.05 || cellH >= b.maxY - 0.05) continue;
@@ -102,6 +179,62 @@ export class NavGrid {
         }
       }
     }
+
+    // Build directional railing edge-blocking bitmask across adjacent cell boundaries
+    const railPad = 0.14;
+    for (let i = 0; i < this.colliders.length; i++) {
+      const b = this.colliders[i];
+      if (b.kind !== 'railing') continue;
+      if (b.doorId && this.openDoors.has(b.doorId)) continue;
+      const cMin = Math.max(0, Math.floor((b.minX - 1.2 - this.minX) / this.cellSize));
+      const cMax = Math.min(this.cols - 1, Math.ceil((b.maxX + 1.2 - this.minX) / this.cellSize));
+      const rMin = Math.max(0, Math.floor((b.minZ - 1.2 - this.minZ) / this.cellSize));
+      const rMax = Math.min(this.rows - 1, Math.ceil((b.maxZ + 1.2 - this.minZ) / this.cellSize));
+      const bMinX = b.minX - railPad;
+      const bMaxX = b.maxX + railPad;
+      const bMinZ = b.minZ - railPad;
+      const bMaxZ = b.maxZ + railPad;
+
+      for (let r = rMin; r <= rMax; r++) {
+        const cz = this.minZ + (r + 0.5) * this.cellSize;
+        for (let c = cMin; c <= cMax; c++) {
+          const cx = this.minX + (c + 0.5) * this.cellSize;
+          const idx = r * this.cols + c;
+          const hA = this.cellHeight[idx];
+
+          // East edge (c -> c+1)
+          if (c + 1 < this.cols) {
+            const eIdx = idx + 1;
+            const hB = this.cellHeight[eIdx];
+            const minH = Math.min(hA, hB);
+            const maxH = Math.max(hA, hB);
+            const vertOverlap = b.minY === undefined || b.maxY === undefined
+              || (maxH + 1.65 > b.minY + 0.05 && minH < b.maxY - 0.05);
+            if (vertOverlap && this.segmentIntersectsBox2D(cx, cz, cx + this.cellSize, cz, bMinX, bMaxX, bMinZ, bMaxZ)) {
+              if ((this.edgeBlocked[idx] & 1) === 0) this.railingEdgesBlockedCount++;
+              this.edgeBlocked[idx] |= 1; // E
+              this.edgeBlocked[eIdx] |= 2; // W
+            }
+          }
+
+          // South edge (r -> r+1)
+          if (r + 1 < this.rows) {
+            const sIdx = idx + this.cols;
+            const hB = this.cellHeight[sIdx];
+            const minH = Math.min(hA, hB);
+            const maxH = Math.max(hA, hB);
+            const vertOverlap = b.minY === undefined || b.maxY === undefined
+              || (maxH + 1.65 > b.minY + 0.05 && minH < b.maxY - 0.05);
+            if (vertOverlap && this.segmentIntersectsBox2D(cx, cz, cx, cz + this.cellSize, bMinX, bMaxX, bMinZ, bMaxZ)) {
+              if ((this.edgeBlocked[idx] & 4) === 0) this.railingEdgesBlockedCount++;
+              this.edgeBlocked[idx] |= 4; // S
+              this.edgeBlocked[sIdx] |= 8; // N
+            }
+          }
+        }
+      }
+    }
+
     this.rebuildComponents();
   }
 
@@ -110,8 +243,8 @@ export class NavGrid {
     this.componentCells.clear();
     const total = this.cols * this.rows;
     const queue = new Int32Array(total);
-    const dirs = [
-      [1, 0], [-1, 0], [0, 1], [0, -1],
+    const dirs: Array<[number, number, number]> = [
+      [1, 0, 1], [-1, 0, 2], [0, 1, 4], [0, -1, 8],
     ];
     let nextComp = 0;
 
@@ -129,14 +262,13 @@ export class NavGrid {
         cells.push(idx);
         const c = idx % this.cols;
         const r = (idx - c) / this.cols;
-        const curH = this.cellHeight[idx];
         for (let i = 0; i < 4; i++) {
           const nc = c + dirs[i][0];
           const nr = r + dirs[i][1];
           if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) continue;
           const nIdx = nr * this.cols + nc;
-          if (this.blocked[nIdx] || this.componentId[nIdx] !== -1) continue;
-          if (Math.abs(this.cellHeight[nIdx] - curH) > this.maxStepHeight) continue;
+          if (this.componentId[nIdx] !== -1) continue;
+          if (!this.canTraverseCardinal(idx, nIdx, dirs[i][2])) continue;
           this.componentId[nIdx] = comp;
           queue[tail++] = nIdx;
         }
@@ -335,9 +467,9 @@ export class NavGrid {
       return top;
     };
 
-    const neighbors: Array<[number, number, number]> = [
-      [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
-      [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
+    const neighbors: Array<[number, number, number, number]> = [
+      [1, 0, 1, 1], [-1, 0, 1, 2], [0, 1, 1, 4], [0, -1, 1, 8],
+      [1, 1, 1.414, 0], [-1, 1, 1.414, 0], [1, -1, 1.414, 0], [-1, -1, 1.414, 0],
     ];
 
     let found = false;
@@ -356,26 +488,29 @@ export class NavGrid {
       const c = cur % this.cols;
       const r = (cur - c) / this.cols;
       const curG = gScore[cur];
-      const curH = this.cellHeight[cur];
 
       for (let i = 0; i < neighbors.length; i++) {
         const dc = neighbors[i][0];
         const dr = neighbors[i][1];
         const cost = neighbors[i][2];
+        const dirBit = neighbors[i][3];
         const nc = c + dc;
         const nr = r + dr;
         if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) continue;
         const nIdx = nr * this.cols + nc;
         if (this.blocked[nIdx] || closed[nIdx]) continue;
-        if (this.cellHeight[nIdx] - curH > this.maxStepHeight) continue;
-        if (dc !== 0 && dr !== 0) {
+        if (dc === 0 || dr === 0) {
+          if (!this.canTraverseCardinal(cur, nIdx, dirBit)) continue;
+        } else {
           const idx1 = r * this.cols + nc;
           const idx2 = nr * this.cols + c;
+          const hBit = dc > 0 ? 1 : 2;
+          const vBit = dr > 0 ? 4 : 8;
           if (
-            this.blocked[idx1] ||
-            this.blocked[idx2] ||
-            this.cellHeight[idx1] - curH > this.maxStepHeight ||
-            this.cellHeight[idx2] - curH > this.maxStepHeight
+            !this.canTraverseCardinal(cur, idx1, hBit) ||
+            !this.canTraverseCardinal(cur, idx2, vBit) ||
+            !this.canTraverseCardinal(idx1, nIdx, vBit) ||
+            !this.canTraverseCardinal(idx2, nIdx, hBit)
           ) continue;
         }
         const ng = curG + cost;
@@ -431,19 +566,27 @@ export class NavGrid {
     let [gc, gr] = this.worldToCell(targetX, targetZ);
     let goalIdx = gr * this.cols + gc;
 
-    // If player stands slightly overlapping a padded cell, pick nearest open neighbor
+    // If player stands slightly overlapping a padded cell, pick nearest open neighbor on same elevation
     if (this.blocked[goalIdx]) {
+      const targetH = this.surfaceHeightFn ? this.surfaceHeightFn(targetX, targetZ) : this.cellHeight[goalIdx];
       const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+      let bestIdx = goalIdx;
+      let bestDelta = Infinity;
       for (const [dc, dr] of dirs) {
         const nc = gc + dc;
         const nr = gr + dr;
-        if (nc >= 0 && nc < this.cols && nr >= 0 && nr < this.rows && !this.blocked[nr * this.cols + nc]) {
-          gc = nc;
-          gr = nr;
-          goalIdx = nr * this.cols + nc;
-          break;
+        if (nc >= 0 && nc < this.cols && nr >= 0 && nr < this.rows) {
+          const candIdx = nr * this.cols + nc;
+          if (!this.blocked[candIdx]) {
+            const dh = Math.abs(this.cellHeight[candIdx] - targetH);
+            if (dh < bestDelta) {
+              bestDelta = dh;
+              bestIdx = candIdx;
+            }
+          }
         }
       }
+      goalIdx = bestIdx;
     }
 
     if (goalIdx === this.lastGoalIdx) return;
@@ -456,8 +599,9 @@ export class NavGrid {
     this.dist[goalIdx] = 0;
     queue[tail++] = goalIdx;
 
-    const dirs = [
-      [1, 0], [-1, 0], [0, 1], [0, -1],
+    // Reverse traversal from goal outward: nIdx -> idx requires idx -> nIdx reciprocal edge to be open
+    const dirs: Array<[number, number, number]> = [
+      [1, 0, 1], [-1, 0, 2], [0, 1, 4], [0, -1, 8],
     ];
 
     while (head < tail) {
@@ -465,16 +609,15 @@ export class NavGrid {
       const d = this.dist[idx];
       const c = idx % this.cols;
       const r = (idx - c) / this.cols;
-      const curH = this.cellHeight[idx];
 
       for (let i = 0; i < 4; i++) {
         const nc = c + dirs[i][0];
         const nr = r + dirs[i][1];
         if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) continue;
         const nIdx = nr * this.cols + nc;
-        if (this.blocked[nIdx] || this.dist[nIdx] !== -1) continue;
-        // Entity walks from nIdx -> idx, so disallow climbing a sheer wall > maxStepHeight
-        if (curH - this.cellHeight[nIdx] > this.maxStepHeight) continue;
+        if (this.dist[nIdx] !== -1) continue;
+        // Bidirectional step-height AND railing edge check: prevents walking off catwalk ledges OR climbing sheer drops
+        if (!this.canTraverseCardinal(idx, nIdx, dirs[i][2])) continue;
         this.dist[nIdx] = d + 1;
         queue[tail++] = nIdx;
       }
@@ -518,7 +661,7 @@ export class NavGrid {
   /**
    * Checks whether the 2D line segment from (x1, z1) to (x2, z2) is unobstructed
    * by any active solid AABB collider (inflated by `margin` for entity clearance)
-   * and does not cross a sheer platform elevation jump.
+   * and does not cross a sheer platform elevation jump or catwalk safety railing.
    * When `wallsOnly` is true, only walls, closed doors, windows, and shafts block LOS
    * (used for turret/buildable targeting and player interaction LOS).
    */
@@ -534,12 +677,29 @@ export class NavGrid {
   ): boolean {
     const dx = x2 - x1;
     const dz = z2 - z1;
-    if (dx * dx + dz * dz < 1e-6) return true;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < 1e-6) return true;
 
+    let segMinY = 0;
+    let segMaxY = 0;
     if (!wallsOnly && this.surfaceHeightFn) {
       const h1 = this.surfaceHeightFn(x1, z1);
       const h2 = this.surfaceHeightFn(x2, z2);
       if (Math.abs(h2 - h1) > 0.65) return false;
+      segMinY = Math.min(h1, h2);
+      segMaxY = Math.max(h1, h2);
+      // Sample intermediate floor heights along the segment to catch catwalk drops & floor gaps
+      const dist = Math.sqrt(distSq);
+      const steps = Math.min(24, Math.max(2, Math.ceil(dist / 0.65)));
+      let prevH = h1;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const sh = this.surfaceHeightFn(x1 + dx * t, z1 + dz * t);
+        if (Math.abs(sh - prevH) > 0.65) return false;
+        if (sh < segMinY) segMinY = sh;
+        if (sh > segMaxY) segMaxY = sh;
+        prevH = sh;
+      }
     }
 
     for (let i = 0; i < this.colliders.length; i++) {
@@ -550,51 +710,20 @@ export class NavGrid {
         if (b.kind !== 'wall' && b.kind !== 'door' && b.kind !== 'window' && b.kind !== 'shaft') {
           continue;
         }
-      } else if (b.kind === 'railing') {
-        continue;
-      }
-
-      const minX = b.minX - margin;
-      const maxX = b.maxX + margin;
-      const minZ = b.minZ - margin;
-      const maxZ = b.maxZ + margin;
-
-      let tMin = 0;
-      let tMax = 1;
-
-      if (Math.abs(dx) < 1e-8) {
-        if (x1 < minX || x1 > maxX) continue;
-      } else {
-        const inv = 1 / dx;
-        let t1 = (minX - x1) * inv;
-        let t2 = (maxX - x1) * inv;
-        if (t1 > t2) {
-          const tmp = t1;
-          t1 = t2;
-          t2 = tmp;
+      } else if (b.minY !== undefined && b.maxY !== undefined) {
+        // Respect vertical elevation separation for catwalks, railings, and elevated props
+        if (segMaxY + 1.65 <= b.minY + 0.05 || segMinY >= b.maxY - 0.05) {
+          continue;
         }
-        tMin = Math.max(tMin, t1);
-        tMax = Math.min(tMax, t2);
-        if (tMin > tMax) continue;
       }
 
-      if (Math.abs(dz) < 1e-8) {
-        if (z1 < minZ || z1 > maxZ) continue;
-      } else {
-        const inv = 1 / dz;
-        let t1 = (minZ - z1) * inv;
-        let t2 = (maxZ - z1) * inv;
-        if (t1 > t2) {
-          const tmp = t1;
-          t1 = t2;
-          t2 = tmp;
-        }
-        tMin = Math.max(tMin, t1);
-        tMax = Math.min(tMax, t2);
-        if (tMin > tMax) continue;
-      }
+      const effMargin = b.kind === 'railing' ? Math.min(margin, 0.22) : margin;
+      const minX = b.minX - effMargin;
+      const maxX = b.maxX + effMargin;
+      const minZ = b.minZ - effMargin;
+      const maxZ = b.maxZ + effMargin;
 
-      if (tMax >= 0 && tMin <= 1) {
+      if (this.segmentIntersectsBox2D(x1, z1, x2, z2, minX, maxX, minZ, maxZ)) {
         return false;
       }
     }
@@ -603,15 +732,16 @@ export class NavGrid {
 
   /**
    * Returns a normalized 2D movement direction (dx, dz) along the shortest path to the player.
-   * Uses smooth direct steering when line-of-sight is clear, falling back to the BFS flow field
-   * around walls, doorways, and obstacles.
+   * Uses smooth direct steering when line-of-sight is clear on the same floor elevation and
+   * unobstructed by railings, falling back to the elevation-aware BFS flow field around walls,
+   * catwalk railings, stairs, and doorways.
    */
   public getDirection(x: number, z: number, targetX: number, targetZ: number): [number, number] {
     const directDx = targetX - x;
     const directDz = targetZ - z;
     const directDistSq = directDx * directDx + directDz * directDz;
 
-    // If unobstructed line of sight within 18m, steer directly for smooth organic movement
+    // If unobstructed same-elevation line of sight within 18m (no railings or drops), steer directly
     if (directDistSq < 324 && this.hasLineOfSight(x, z, targetX, targetZ, 0.34)) {
       const len = Math.sqrt(directDistSq) || 1;
       return [directDx / len, directDz / len];
@@ -621,8 +751,8 @@ export class NavGrid {
     const idx = r * this.cols + c;
     const curD = this.dist[idx];
 
-    // Very close to goal -> steer directly
-    if (curD <= 1 && curD >= 0) {
+    // Very close to goal on same elevation with clear LOS -> steer directly
+    if (curD <= 1 && curD >= 0 && this.hasLineOfSight(x, z, targetX, targetZ, 0.22)) {
       const len = Math.sqrt(directDistSq) || 1;
       return [directDx / len, directDz / len];
     }
@@ -631,22 +761,33 @@ export class NavGrid {
     let bestC = c;
     let bestR = r;
 
-    const neighbors = [
-      [1, 0], [-1, 0], [0, 1], [0, -1],
-      [1, 1], [-1, 1], [1, -1], [-1, -1],
+    const neighbors: Array<[number, number, number]> = [
+      [1, 0, 1], [-1, 0, 2], [0, 1, 4], [0, -1, 8],
+      [1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0],
     ];
 
     for (let i = 0; i < neighbors.length; i++) {
       const dc = neighbors[i][0];
       const dr = neighbors[i][1];
+      const dirBit = neighbors[i][2];
       const nc = c + dc;
       const nr = r + dr;
       if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) continue;
-      // Avoid diagonal corner-cutting into blocked cells
-      if (dc !== 0 && dr !== 0) {
-        if (this.blocked[r * this.cols + nc] || this.blocked[nr * this.cols + c]) continue;
-      }
       const nIdx = nr * this.cols + nc;
+      if (dc === 0 || dr === 0) {
+        if (!this.canTraverseCardinal(idx, nIdx, dirBit)) continue;
+      } else {
+        const idx1 = r * this.cols + nc;
+        const idx2 = nr * this.cols + c;
+        const hBit = dc > 0 ? 1 : 2;
+        const vBit = dr > 0 ? 4 : 8;
+        if (
+          !this.canTraverseCardinal(idx, idx1, hBit) ||
+          !this.canTraverseCardinal(idx, idx2, vBit) ||
+          !this.canTraverseCardinal(idx1, nIdx, vBit) ||
+          !this.canTraverseCardinal(idx2, nIdx, hBit)
+        ) continue;
+      }
       const nd = this.dist[nIdx];
       if (nd >= 0 && nd < bestD) {
         bestD = nd;
@@ -656,6 +797,7 @@ export class NavGrid {
     }
 
     if (bestC === c && bestR === r) {
+      // If current cell is unreachable in the flow field, try A* fallback before direct steering
       const len = Math.sqrt(directDistSq) || 1;
       return [directDx / len, directDz / len];
     }

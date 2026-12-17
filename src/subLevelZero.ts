@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AABB, HoundSpawnPoint, WalkableSurface } from './types';
 import type { FacilityLight, SupportSurface } from './map';
 import type { DepartmentMaterials } from './departmentArchitecture';
+import { EnvironmentalReactionSystem } from './environmentalReactions';
 
 export const SUBLEVEL_ZERO_FLOOR_Y = -8.0;
 export const SUBLEVEL_ZERO_Z_SHIFT = -21.0;
@@ -272,6 +273,7 @@ export interface SubLevelZeroRuntimeHandles {
   pylonCoreMat: THREE.MeshStandardMaterial;
   upperGlowRing: THREE.Mesh;
   setSanctumUnlocked: (unlocked: boolean) => void;
+  setSanctumDoorProgress: (progress: number) => void;
   setContainmentEnergyVisual: (
     mode: 'nominal' | 'overload' | 'instability' | 'restored',
     intensity: number,
@@ -286,6 +288,7 @@ export interface SubLevelZeroRuntimeHandles {
     relayId: 'nw' | 'se',
     state: 'standby' | 'armed' | 'activated'
   ) => void;
+  environmentalReactions: EnvironmentalReactionSystem;
 }
 
 export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRuntimeHandles {
@@ -816,15 +819,13 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     // Corridor-side vital-signs intercom panel mounted flush below the window sill
     const panel = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.12), darkPanelMat);
     panel.position.set(centerX, SLZ_Y + 0.48, -72.71);
-    const screen = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.44, 0.22),
-      new THREE.MeshStandardMaterial({
-        map: makeSubLevelMonitorTexture(subjectTitle, 'VITALS: STABLE // SEALED', accentHex),
-        emissive: new THREE.Color(accentHex),
-        emissiveIntensity: 0.32,
-        roughness: 0.25,
-      })
-    );
+    const intercomScreenMat = new THREE.MeshStandardMaterial({
+      map: makeSubLevelMonitorTexture(subjectTitle, 'VITALS: STABLE // SEALED', accentHex),
+      emissive: new THREE.Color(accentHex),
+      emissiveIntensity: 0.32,
+      roughness: 0.25,
+    });
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.22), intercomScreenMat);
     screen.position.set(centerX, SLZ_Y + 0.48, -72.78);
     screen.rotation.y = Math.PI;
     scene.add(panel, screen);
@@ -862,6 +863,8 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
 
     // Dedicated clinical interior ceiling light inside cell so Vance & Julian are always crisply lit
     addCeilingLight(centerX, -70.4, 13.5, 17.5, 0xb8dcf0, 0xf2faff, 0.04, 14.0, SLZ_CEIL_Y - 0.08, SLZ_CEIL_Y);
+
+    return { glass, intercomScreenMat };
   };
 
   // Cell B (Julian, Subject 07): x: 11.2..15.8, z: -72.4..-68.0, Y = -8.0m
@@ -880,7 +883,7 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
   );
 
   // Cell A (Vance, Subject 04): x: 26.8..31.4, z: -72.4..-68.0, Y = -8.0m
-  buildSubterraneanCell(
+  const cellARefs = buildSubterraneanCell(
     'slz_cell_a',
     26.8,
     31.4,
@@ -988,11 +991,41 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     '#e6942a'
   );
 
-  // Abandoned rolling medical cart tucked cleanly at west corridor corner
-  addPropBox(11.35, SLZ_Y + 0.44, -77.6, 0.92, 0.88, 0.56, medicalWhiteMat, true, 'slz_obs_medcart');
-  const cartTray = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.05, 0.34), dossierPaperMat);
-  cartTray.position.set(11.35, SLZ_Y + 0.91, -77.6);
-  scene.add(cartTray);
+  // Abandoned rolling stainless medical cart tucked cleanly at west corridor corner
+  const medCartGroup = new THREE.Group();
+  medCartGroup.position.set(11.35, SLZ_Y, -77.6);
+  for (const cx of [-0.40, 0.40]) {
+    for (const cz of [-0.24, 0.24]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.84, 8), trimMat);
+      leg.position.set(cx, 0.44, cz);
+      const caster = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 8), darkPanelMat);
+      caster.rotation.z = Math.PI / 2;
+      caster.position.set(cx, 0.032, cz);
+      medCartGroup.add(leg, caster);
+    }
+  }
+  const cartLowShelf = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.04, 0.52), medicalWhiteMat);
+  cartLowShelf.position.set(0, 0.24, 0);
+  const cartTopShelf = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.05, 0.56), medicalWhiteMat);
+  cartTopShelf.position.set(0, 0.86, 0);
+  const cartDrawer = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.16, 0.48), trimMat);
+  cartDrawer.position.set(0, 0.74, 0);
+  const cartHandle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.52), agedSteelMat);
+  cartHandle.position.set(0.47, 0.96, 0);
+  const cartTray = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.30), dossierPaperMat);
+  cartTray.position.set(-0.08, 0.905, 0);
+  medCartGroup.add(cartLowShelf, cartTopShelf, cartDrawer, cartHandle, cartTray);
+  scene.add(medCartGroup);
+  colliders.push({
+    minX: 11.35 - 0.48,
+    maxX: 11.35 + 0.48,
+    minZ: -77.6 - 0.30,
+    maxZ: -77.6 + 0.30,
+    minY: SLZ_Y,
+    maxY: SLZ_Y + 0.98,
+    kind: 'prop',
+    tag: 'slz_obs_medcart',
+  });
 
   // Corridor ceiling structural ribs, overhead conduits & balanced lighting
   for (let rx = 12.8; rx <= 31.2; rx += 4.6) {
@@ -1118,7 +1151,7 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     3.4,
     1.55,
     'PROJECT CHIMERA-0 // ARCHIVED RESEARCH',
-    'DIRECTOR: DR. M. THORNE — SUB-LEVEL ZERO',
+    'DIRECTOR: DR. A. THORNE — SUB-LEVEL ZERO',
     [
       'CHIMERA-0 TRIALS:',
       'BIO-RESONANCE +410%',
@@ -1337,11 +1370,29 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     tag: 'slz_sanctum_desk',
   });
 
+  // Detailed Cold-War CRT monitor bank on Thorne's desk (louvered rear housings + swivel stands + status LEDs so authentic from BOTH sides!)
   for (const dz of [-99.1, -98.0, -96.9]) {
-    const monBody = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.62), darkPanelMat);
-    monBody.position.set(26.5, SANCTUM_FLOOR_Y + 1.09, dz);
+    const monGroup = new THREE.Group();
+    monGroup.position.set(26.52, SANCTUM_FLOOR_Y + 0.88, dz);
+    const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.34), trimMat);
+    pedestal.position.set(0.02, 0.03, 0);
+    const frontHousing = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.40, 0.58), agedSteelMat);
+    frontHousing.position.set(0.08, 0.26, 0);
+    const rearCrt = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.30, 0.44), darkPanelMat);
+    rearCrt.position.set(-0.10, 0.25, 0);
+    // Rear cooling louver strips + amber telemetry status LED visible from panoramic window
+    for (const ly of [0.18, 0.25, 0.32]) {
+      const louver = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.025, 0.32), trimMat);
+      louver.position.set(-0.215, ly, 0);
+      monGroup.add(louver);
+    }
+    const powerLed = new THREE.Mesh(
+      new THREE.BoxGeometry(0.02, 0.03, 0.03),
+      dz === -98.0 ? screenBlueMat : screenAmberMat
+    );
+    powerLed.position.set(-0.215, 0.14, 0.16);
     const monScreen = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.52, 0.32),
+      new THREE.PlaneGeometry(0.50, 0.31),
       new THREE.MeshStandardMaterial({
         map: makeSubLevelMonitorTexture(
           dz < -98.5 ? 'THORNE // GENESIS' : dz > -97.5 ? 'SUBJ 04 / 07 LOG' : 'CHIMERA-0 CORE',
@@ -1353,8 +1404,9 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
       })
     );
     monScreen.rotation.y = Math.PI / 2;
-    monScreen.position.set(26.70, SANCTUM_FLOOR_Y + 1.09, dz);
-    scene.add(monBody, monScreen);
+    monScreen.position.set(0.175, 0.26, 0);
+    monGroup.add(pedestal, frontHousing, rearCrt, powerLed, monScreen);
+    scene.add(monGroup);
   }
 
   // Illuminated Bio-Specimen Analyzer / Sanctum Containment Pylon in center of Sanctum (31.8, -8.0, -98.0)
@@ -1423,7 +1475,7 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     0,
     3.6,
     1.55,
-    'OBSERVATION SANCTUM // DR. M. THORNE',
+    'OBSERVATION SANCTUM // DR. A. THORNE',
     'PROTOCOL: GENESIS — CLASSIFIED EYES ONLY',
     [
       'GENESIS DIRECTIVE:',
@@ -1449,13 +1501,164 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     '#e6a832'
   );
 
-  // East archive cabinets inside Sanctum
-  addPropBox(37.1, SANCTUM_FLOOR_Y + 1.1, -95.5, 0.8, 2.2, 2.2, woodMat, true, 'slz_sanctum_cab_s');
-  addPropBox(37.1, SANCTUM_FLOOR_Y + 1.1, -100.5, 0.8, 2.2, 2.2, agedSteelMat, true, 'slz_sanctum_cab_n');
+  // Phase 6.7.16: Purpose-built Observation Sanctum experimental apparatus (replaces flat brown/black filler boxes!)
+  // 1) East-South: X-12 Cryo-Reagent Vault Cabinet (x=37.2, z=-95.5)
+  const cryoVault = new THREE.Group();
+  cryoVault.position.set(37.2, SANCTUM_FLOOR_Y, -95.5);
+  const cryoBody = new THREE.Mesh(new THREE.BoxGeometry(0.72, 2.25, 2.0), agedSteelMat);
+  cryoBody.position.set(0.04, 1.125, 0);
+  cryoBody.castShadow = true;
+  cryoBody.receiveShadow = true;
+  const cryoRecess = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.65, 1.68), darkPanelMat);
+  cryoRecess.position.set(-0.31, 1.24, 0);
+  const cryoGlass = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.58, 1.60), cellGlassMat);
+  cryoGlass.position.set(-0.34, 1.24, 0);
+  cryoVault.add(cryoBody, cryoRecess, cryoGlass);
+  // 2 interior shelves with glowing Compound X-12 reagent cylinders
+  for (const sy of [0.85, 1.48]) {
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 1.56), trimMat);
+    shelf.position.set(-0.20, sy, 0);
+    cryoVault.add(shelf);
+    for (const vz of [-0.52, -0.18, 0.18, 0.52]) {
+      const vial = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 0.34, 8),
+        sy > 1.2 ? cyanCoreMat : screenAmberMat
+      );
+      vial.position.set(-0.18, sy + 0.19, vz);
+      cryoVault.add(vial);
+    }
+  }
+  const cryoPlaque = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.15, 0.22),
+    new THREE.MeshBasicMaterial({ map: makeSignTexture('COMPOUND X-12 VAULT', 'CRYO-STABILIZED REAGENTS', '#6beeff') })
+  );
+  cryoPlaque.rotation.y = -Math.PI / 2;
+  cryoPlaque.position.set(-0.34, 2.12, 0);
+  cryoVault.add(cryoPlaque);
+  scene.add(cryoVault);
+  colliders.push({
+    minX: 37.2 - 0.42,
+    maxX: 37.2 + 0.42,
+    minZ: -95.5 - 1.02,
+    maxZ: -95.5 + 1.02,
+    minY: SANCTUM_FLOOR_Y,
+    maxY: SANCTUM_FLOOR_Y + 2.3,
+    kind: 'prop',
+    tag: 'slz_sanctum_cab_s',
+  });
+
+  // 2) East-North: Chimera-0 Telemetry Mainframe Rack with magnetic tape reels & conduit link (x=37.2, z=-100.5)
+  const mainframeRack = new THREE.Group();
+  mainframeRack.position.set(37.2, SANCTUM_FLOOR_Y, -100.5);
+  const mfChassis = new THREE.Mesh(new THREE.BoxGeometry(0.74, 2.30, 2.0), darkPanelMat);
+  mfChassis.position.set(0.04, 1.15, 0);
+  mfChassis.castShadow = true;
+  mfChassis.receiveShadow = true;
+  const mfFrame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.24, 1.92), agedSteelMat);
+  mfFrame.position.set(-0.32, 1.15, 0);
+  mainframeRack.add(mfChassis, mfFrame);
+  // Dual magnetic tape reels + oscilloscope telemetry display + LED banks
+  for (const rz of [-0.42, 0.42]) {
+    const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.20, 0.05, 14), agedSteelMat);
+    reel.rotation.z = Math.PI / 2;
+    reel.position.set(-0.36, 1.66, rz);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.07, 10), hazardNosingMat);
+    hub.rotation.z = Math.PI / 2;
+    hub.position.set(-0.36, 1.66, rz);
+    mainframeRack.add(reel, hub);
+  }
+  const mfScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.86, 0.44),
+    new THREE.MeshStandardMaterial({
+      map: makeSubLevelMonitorTexture('CHIMERA-0 // X-12 BUS', 'RESONANCE LOCK: STANDBY', '#6beeff'),
+      emissive: 0x2288a8,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+    })
+  );
+  mfScreen.rotation.y = -Math.PI / 2;
+  mfScreen.position.set(-0.36, 1.05, 0);
+  mainframeRack.add(mfScreen);
+  for (let i = 0; i < 6; i++) {
+    const led = new THREE.Mesh(
+      new THREE.BoxGeometry(0.03, 0.04, 0.08),
+      i % 2 === 0 ? screenGreenMat : screenAmberMat
+    );
+    led.position.set(-0.36, 0.62, -0.60 + i * 0.24);
+    mainframeRack.add(led);
+  }
+  scene.add(mainframeRack);
+  colliders.push({
+    minX: 37.2 - 0.42,
+    maxX: 37.2 + 0.42,
+    minZ: -100.5 - 1.02,
+    maxZ: -100.5 + 1.02,
+    minY: SANCTUM_FLOOR_Y,
+    maxY: SANCTUM_FLOOR_Y + 2.35,
+    kind: 'prop',
+    tag: 'slz_sanctum_cab_n',
+  });
+
+  // 3) Dr. Thorne's X-12 Control Harness Pedestal beside his Sanctum staging spot (x=35.4, z=-98.0, flush east of Thorne)
+  const x12Pedestal = new THREE.Group();
+  x12Pedestal.position.set(35.85, SANCTUM_FLOOR_Y, -98.0);
+  const pedBase = new THREE.Mesh(new THREE.BoxGeometry(0.54, 1.02, 0.92), agedSteelMat);
+  pedBase.position.set(0, 0.51, 0);
+  const pedDeck = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, 0.98), darkPanelMat);
+  pedDeck.position.set(-0.04, 1.04, 0);
+  pedDeck.rotation.z = 0.24;
+  const pedScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.72, 0.30),
+    new THREE.MeshStandardMaterial({
+      map: makeSubLevelMonitorTexture('X-12 HARNESS CTRL', 'DIRECT NEURAL COUPLING', '#6beeff'),
+      emissive: 0x269ec0,
+      emissiveIntensity: 0.52,
+      roughness: 0.25,
+    })
+  );
+  pedScreen.rotation.order = 'YXZ';
+  pedScreen.rotation.y = -Math.PI / 2;
+  pedScreen.rotation.x = -Math.PI / 2 + 0.24;
+  pedScreen.position.set(-0.08, 1.12, 0);
+  x12Pedestal.add(pedBase, pedDeck, pedScreen);
+  scene.add(x12Pedestal);
+  colliders.push({
+    minX: 35.85 - 0.34,
+    maxX: 35.85 + 0.34,
+    minZ: -98.0 - 0.50,
+    maxZ: -98.0 + 0.50,
+    minY: SANCTUM_FLOOR_Y,
+    maxY: SANCTUM_FLOOR_Y + 1.25,
+    kind: 'prop',
+    tag: 'slz_sanctum_x12_pedestal',
+  });
+
+  // Overhead X-12 power conduits linking the Sanctum Pylon to East Mainframe, Cryo Vault & Thorne's Desk
+  addConduitPipe(31.8, SANCTUM_FLOOR_Y + 3.10, -98.0, 31.8, SANCTUM_FLOOR_Y + 3.65, -98.0, 0.10);
+  addConduitPipe(26.6, SANCTUM_FLOOR_Y + 3.65, -98.0, 37.2, SANCTUM_FLOOR_Y + 3.65, -98.0, 0.08);
+  addConduitPipe(37.2, SANCTUM_FLOOR_Y + 3.65, -100.5, 37.2, SANCTUM_FLOOR_Y + 3.65, -95.5, 0.07);
+  addConduitPipe(37.2, SANCTUM_FLOOR_Y + 2.30, -100.5, 37.2, SANCTUM_FLOOR_Y + 3.65, -100.5, 0.07);
+  addConduitPipe(37.2, SANCTUM_FLOOR_Y + 2.25, -95.5, 37.2, SANCTUM_FLOOR_Y + 3.65, -95.5, 0.07);
 
   // Dedicated cinematic Sanctum lighting (flush mounted to SANCTUM_CEIL_Y = -2.6m)
   addCeilingLight(28.5, -98.0, 11.5, 20.0, 0xe89838, 0xdff4ff, 0.06, 16.5, SANCTUM_CEIL_Y - 0.08, SANCTUM_CEIL_Y);
   addCeilingLight(34.5, -98.0, 10.0, 18.0, 0xd87a2c, 0xffe4b8, 0.06, 15.5, SANCTUM_CEIL_Y - 0.08, SANCTUM_CEIL_Y);
+
+  // Phase 6.7.16: Reusable Environmental Reaction System (Cell A glass breach, X-09 conduits, Thorne X-12 apparatus)
+  const environmentalReactions = new EnvironmentalReactionSystem({
+    scene,
+    slzFloorY: SLZ_Y,
+    cellACenterX: 29.1,
+    cellAGlassZ: -72.4,
+    cellAGlassMesh: cellARefs.glass,
+    cellAIntercomMat: cellARefs.intercomScreenMat,
+    sanctumPylonPos: new THREE.Vector3(31.8, SANCTUM_FLOOR_Y, -98.0),
+    thorneStagePos: new THREE.Vector3(34.4, SANCTUM_FLOOR_Y, -98.0),
+    testingCorePos: new THREE.Vector3(9.0, SLZ_Y, -91.0),
+    trimMat,
+    agedSteelMat,
+    hazardNosingMat,
+  });
 
   // ============================================================
   // DEDICATED EMBER HOUND SPAWN POINTS FOR SUB-LEVEL ZERO
@@ -1467,18 +1670,23 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     { id: 'hs_slz_test_e', zone: 'sublevel_zero', x: 17.0, z: -91.0 }
   );
 
-  const setSanctumUnlocked = (unlocked: boolean): void => {
-    sanctumDoorLeaf.position.x = unlocked ? 33.15 : 31.2;
-    sanctumDoorLeaf.visible = !unlocked;
-    if (unlocked) {
-      sanctumLockLedMat.color.setHex(0x4ef2c8);
-      sanctumLockLedMat.emissive.setHex(0x28c89c);
-      sanctumLockLedMat.emissiveIntensity = 1.6;
+  const setSanctumDoorProgress = (progress: number): void => {
+    const p = Math.max(0, Math.min(1, progress));
+    sanctumDoorLeaf.position.x = 31.2 + p * 1.95;
+    sanctumDoorLeaf.visible = p < 0.99;
+    if (p > 0.08) {
+      sanctumLockLedMat.color.setHex(p >= 0.85 ? 0x4ef2c8 : 0xffaa38);
+      sanctumLockLedMat.emissive.setHex(p >= 0.85 ? 0x28c89c : 0xe68414);
+      sanctumLockLedMat.emissiveIntensity = 1.65;
     } else {
       sanctumLockLedMat.color.setHex(0xd93224);
       sanctumLockLedMat.emissive.setHex(0xc82214);
       sanctumLockLedMat.emissiveIntensity = 1.85;
     }
+  };
+
+  const setSanctumUnlocked = (unlocked: boolean): void => {
+    setSanctumDoorProgress(unlocked ? 1 : 0);
   };
 
   const setContainmentEnergyVisual = (
@@ -1565,8 +1773,10 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     pylonCoreMat: cyanCoreMat,
     upperGlowRing,
     setSanctumUnlocked,
+    setSanctumDoorProgress,
     setContainmentEnergyVisual,
     setSanctumPylonVisual,
     setPurgeRelayVisual,
+    environmentalReactions,
   };
 }

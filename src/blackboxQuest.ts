@@ -457,7 +457,7 @@ function drawFreqConsoleScreen(
   digits: [number, number, number],
   state: 'locked' | 'ready' | 'error' | 'calibrated'
 ): void {
-  ctx.fillStyle = '#0a1216';
+  ctx.fillStyle = '#091116';
   ctx.fillRect(0, 0, w, h);
   const accent =
     state === 'calibrated'
@@ -471,39 +471,54 @@ function drawFreqConsoleScreen(
   ctx.lineWidth = 4;
   ctx.strokeRect(6, 6, w - 12, h - 12);
 
+  // Header strip
+  ctx.fillStyle = '#111d24';
+  ctx.fillRect(10, 10, w - 20, 32);
   ctx.fillStyle = accent;
   ctx.font = 'bold 16px monospace';
-  ctx.fillText('AUX RESEARCH // FREQ CALIBRATOR', 18, 34);
+  ctx.fillText('AUX RESEARCH // 3-CHANNEL FREQ CALIBRATOR', 20, 31);
 
-  const labels = ['CH-1 PWR', 'CH-2 RCTR', 'CH-3 TNL'];
+  // Three spacious, evenly distributed channel readout bays
+  const labels = ['CH-1 POWER', 'CH-2 REACTOR', 'CH-3 TUNNELS'];
+  const boxW = 132;
+  const boxH = 104;
+  const gap = 18;
+  const startX = Math.round((w - (boxW * 3 + gap * 2)) * 0.5);
   for (let i = 0; i < 3; i++) {
-    const bx = 24 + i * 116;
-    ctx.fillStyle = '#121d24';
-    ctx.fillRect(bx, 54, 102, 86);
+    const bx = startX + i * (boxW + gap);
+    ctx.fillStyle = '#101b22';
+    ctx.fillRect(bx, 54, boxW, boxH);
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2;
-    ctx.strokeRect(bx, 54, 102, 86);
+    ctx.strokeRect(bx, 54, boxW, boxH);
 
-    ctx.fillStyle = '#9bb2c2';
+    ctx.fillStyle = '#9bb8c8';
     ctx.font = 'bold 13px monospace';
-    ctx.fillText(labels[i], bx + 14, 74);
+    ctx.textAlign = 'center';
+    ctx.fillText(labels[i], bx + boxW * 0.5, 76);
 
     ctx.fillStyle = state === 'locked' ? '#4f6472' : accent;
-    ctx.font = 'bold 42px monospace';
-    ctx.fillText(state === 'locked' ? '-' : String(digits[i]), bx + 38, 126);
+    ctx.font = 'bold 48px monospace';
+    ctx.fillText(state === 'locked' ? '-' : String(digits[i]), bx + boxW * 0.5, 134);
   }
+  ctx.textAlign = 'left';
 
+  // Footer status bar with clean vertical clearance
+  ctx.fillStyle = '#0d171d';
+  ctx.fillRect(14, h - 44, w - 28, 30);
   ctx.fillStyle = accent;
-  ctx.font = 'bold 15px monospace';
+  ctx.font = 'bold 14px monospace';
+  ctx.textAlign = 'center';
   const footer =
     state === 'calibrated'
       ? 'SIGNAL LOCKED // CONTAINMENT VALVES ARMED'
       : state === 'error'
-        ? 'MISMATCH DETECTED // INPUT RESET'
+        ? 'MISMATCH DETECTED // INPUT DIALS RESET'
         : state === 'ready'
-          ? 'SET DIALS 1-3, THEN ENGAGE CALIBRATE'
+          ? 'SET DIALS 1-3 BELOW, THEN ENGAGE TRANSMIT'
           : 'AWAITING TELEMETRY TAPE DECODING';
-  ctx.fillText(footer, 18, 172);
+  ctx.fillText(footer, w * 0.5, h - 24);
+  ctx.textAlign = 'left';
 }
 
 function drawUploadConsoleScreen(
@@ -731,9 +746,9 @@ export function buildBlackboxProps(deps: BlackboxBuilderDeps): BlackboxMapObject
 
   // --------------------------------------------------------------------------
   // 2. RESEARCH WING TAPE DECK (Stage 2 playback)
-  // Positioned at (16.2, 0, -26.4) facing +Z — 3.4m west of PROJECT ECHO terminal
+  // Positioned at (16.9, 0, -26.4) facing +Z — clear of containment_tube_2 (15.2, -24.5) and west of PROJECT ECHO terminal
   // --------------------------------------------------------------------------
-  const tdX = 16.2;
+  const tdX = 16.9;
   const tdZ = -26.4;
   const tdRoot = new THREE.Group();
   tdRoot.position.set(tdX, 0, tdZ);
@@ -960,31 +975,40 @@ export function buildBlackboxProps(deps: BlackboxBuilderDeps): BlackboxMapObject
 
   // --------------------------------------------------------------------------
   // 4. AUXILIARY RESEARCH THREE-DIAL CALIBRATION CONSOLE (Stage 3)
-  // South wall of Auxiliary Research: x: 5.2, z: 60.45, facing -Z (Math.PI)
+  // South wall of Auxiliary Research: x: 5.2, z: 60.22, facing -Z (Math.PI)
+  // Enlarged input deck with zero clipping between dials, transmit button, and display housing
   // --------------------------------------------------------------------------
   const fcX = 5.2;
-  const fcZ = 60.42;
+  const fcZ = 60.22;
   const fcFacing = Math.PI;
   const fcRoot = new THREE.Group();
   fcRoot.position.set(fcX, 0, fcZ);
   fcRoot.rotation.y = fcFacing;
 
-  const fcBase = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.96, 0.68), propSteelMat);
-  fcBase.position.y = 0.48;
+  // Wider & deeper base console desk (2.76m wide x 0.96m deep) so input ledge has 0.49m clear depth
+  const fcBase = new THREE.Mesh(new THREE.BoxGeometry(2.76, 0.92, 0.96), propSteelMat);
+  fcBase.position.y = 0.46;
   fcBase.castShadow = true;
   fcBase.receiveShadow = true;
   fcRoot.add(fcBase);
 
-  const fcUpper = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.72, 0.44), darkChassisMat);
-  fcUpper.position.set(0, 1.32, -0.08);
+  // Dedicated raised input deck tray along the front ledge (z: +0.06..+0.44, completely clear of fcUpper)
+  const fcInputDeck = new THREE.Mesh(new THREE.BoxGeometry(2.64, 0.05, 0.38), trimMat);
+  fcInputDeck.position.set(0, 0.945, 0.25);
+  fcInputDeck.receiveShadow = true;
+  fcRoot.add(fcInputDeck);
+
+  // Recessed upper display housing (z: -0.44..-0.02) — completely behind the input deck!
+  const fcUpper = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.84, 0.42), darkChassisMat);
+  fcUpper.position.set(0, 1.34, -0.23);
   fcUpper.castShadow = true;
   fcRoot.add(fcUpper);
 
   const fcCanvas = document.createElement('canvas');
-  fcCanvas.width = 400;
-  fcCanvas.height = 192;
+  fcCanvas.width = 480;
+  fcCanvas.height = 220;
   const fcCtx = fcCanvas.getContext('2d')!;
-  drawFreqConsoleScreen(fcCtx, 400, 192, [1, 1, 1], 'locked');
+  drawFreqConsoleScreen(fcCtx, 480, 220, [1, 1, 1], 'locked');
   const fcTex = new THREE.CanvasTexture(fcCanvas);
   fcTex.colorSpace = THREE.SRGBColorSpace;
   const fcScreenMat = new THREE.MeshStandardMaterial({
@@ -994,61 +1018,71 @@ export function buildBlackboxProps(deps: BlackboxBuilderDeps): BlackboxMapObject
     emissiveIntensity: 0.65,
     roughness: 0.3,
   });
-  const fcScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.56), fcScreenMat);
-  fcScreen.position.set(-0.22, 1.34, 0.146);
+  const fcScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.92, 0.68), fcScreenMat);
+  fcScreen.position.set(-0.18, 1.38, -0.014);
   fcRoot.add(fcScreen);
 
-  // 3 physical rotary dials on desk ledge + 1 submit lever on right
+  // 3 physical rotary dials cleanly spaced across the front input deck (0.62m center-to-center)
   // Note: because fcFacing = Math.PI, local +X is world -X, local +Z is world -Z!
-  const localDialXs = [-0.72, -0.18, 0.36];
+  const localDialXs = [-0.88, -0.26, 0.36];
   const dialLabels = ['DIAL 1 [POWER]', 'DIAL 2 [REACTOR]', 'DIAL 3 [TUNNELS]'];
   const dials: BlackboxFreqConsoleDef['dials'] = [];
   for (let i = 0; i < 3; i++) {
     const lx = localDialXs[i];
-    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.11, 0.03, 14), trimMat);
-    bezel.position.set(lx, 0.975, 0.18);
+    // Individual dial mounting pad on the enlarged input deck
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.02, 0.30), darkChassisMat);
+    pad.position.set(lx, 0.98, 0.25);
+    fcRoot.add(pad);
+
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.115, 0.032, 16), trimMat);
+    bezel.position.set(lx, 1.005, 0.25);
     fcRoot.add(bezel);
 
     const knob = new THREE.Group();
-    knob.position.set(lx, 1.005, 0.18);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.075, 0.05, 12), brassMat);
-    const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.025, 0.085), valveRedMat);
-    pointer.position.set(0, 0.022, -0.025);
+    knob.position.set(lx, 1.038, 0.25);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.078, 0.052, 14), brassMat);
+    const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.020, 0.026, 0.090), valveRedMat);
+    pointer.position.set(0, 0.022, -0.026);
     knob.add(cap, pointer);
     fcRoot.add(knob);
 
-    // Transform local (lx, 0.18) with rotation.y = Math.PI -> world (fcX - lx, fcZ - 0.18)
+    // Transform local (lx, 0.25) with rotation.y = Math.PI -> world (fcX - lx, fcZ - 0.25)
     dials.push({
       index: i,
       id: `bb_freq_dial_${i + 1}`,
       label: dialLabels[i],
       x: fcX - lx,
-      z: fcZ - 0.18,
+      z: fcZ - 0.25,
       knob,
     });
   }
 
-  // Submit / Calibrate button on right side (local x = +0.86)
-  const submitHousing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.24), trimMat);
-  submitHousing.position.set(0.86, 1.02, 0.18);
+  // Dedicated divider rib between Dial 3 and Transmit button
+  const divider = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.06, 0.34), propSteelMat);
+  divider.position.set(0.68, 0.99, 0.25);
+  fcRoot.add(divider);
+
+  // Submit / Calibrate button on right side (local x = +0.98, z = +0.25) — full 0.62m from Dial 3
+  const submitHousing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.30), darkChassisMat);
+  submitHousing.position.set(0.98, 1.025, 0.25);
   const fcLedMat = new THREE.MeshStandardMaterial({
     color: 0xffaa38,
     emissive: 0xffaa38,
     emissiveIntensity: 1.5,
   });
-  const submitBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.05, 12), fcLedMat);
-  submitBtn.position.set(0.86, 1.09, 0.18);
+  const submitBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.092, 0.055, 16), fcLedMat);
+  submitBtn.position.set(0.98, 1.095, 0.25);
   fcRoot.add(submitHousing, submitBtn);
 
   scene.add(fcRoot);
   staticSolidMeshes.push(fcRoot);
   colliders.push({
-    minX: fcX - 1.2,
-    maxX: fcX + 1.2,
-    minZ: fcZ - 0.38,
-    maxZ: fcZ + 0.38,
+    minX: fcX - 1.40,
+    maxX: fcX + 1.40,
+    minZ: fcZ - 0.50,
+    maxZ: fcZ + 0.50,
     minY: 0,
-    maxY: 1.68,
+    maxY: 1.78,
     kind: 'machine',
     tag: 'bb_freq_console',
   });
@@ -1058,19 +1092,19 @@ export function buildBlackboxProps(deps: BlackboxBuilderDeps): BlackboxMapObject
     label: 'FREQUENCY CALIBRATION CONSOLE',
     zone: 'aux_research',
     x: fcX,
-    y: 1.18,
+    y: 1.24,
     z: fcZ,
     facing: fcFacing,
-    teleportPos: { x: fcX, z: fcZ - 1.65, yaw: Math.PI },
+    teleportPos: { x: fcX, z: fcZ - 1.85, yaw: Math.PI },
     dials,
-    submitPos: { x: fcX - 0.86, z: fcZ - 0.18 },
+    submitPos: { x: fcX - 0.98, z: fcZ - 0.25 },
     root: fcRoot,
     screenCanvas: fcCanvas,
     screenTexture: fcTex,
     screenMat: fcScreenMat,
     statusLedMat: fcLedMat,
     updateConsoleVisual: (digits, state) => {
-      drawFreqConsoleScreen(fcCtx, 400, 192, digits, state);
+      drawFreqConsoleScreen(fcCtx, 480, 220, digits, state);
       fcTex.needsUpdate = true;
       const col =
         state === 'calibrated'

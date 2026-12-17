@@ -84,13 +84,15 @@ export interface OverloadedCallbacks {
   onDialogueBeat?: (beat: GenesisDialogueBeat) => void;
   onDialogueClear?: () => void;
   onAudioCue?: (cue: 'transform' | 'instability' | 'surge' | 'charge' | 'node_hit' | 'defeat' | 'sanctum_unlock') => void;
+  onTransformationStarted?: () => void;
+  onPhaseShift?: (phaseIndex: number, phaseName: string) => void;
   onSanctumUnlocked?: () => void;
   onEncounterStageChanged?: (stage: OverloadedEncounterStage, prev: OverloadedEncounterStage) => void;
   onToast?: (msg: string) => void;
 }
 
 /**
- * Health scaling for 1–4 players (fair solo pacing, meaningful co-op durability).
+ * Health scaling for 1–4 players (fair solo pacing, meaningful co-op durability — no artificial HP bloat).
  */
 export function computeOverloadedMaxHealth(playerCount: number): number {
   const clamped = Math.max(1, Math.min(4, Math.floor(playerCount)));
@@ -105,22 +107,21 @@ export function computeOverloadedMaxHealth(playerCount: number): number {
 
 /**
  * Builds the authoritative BossEntityConfig for VANCE — THE OVERLOADED.
- * Uses Vance's approved .glb character rig (hideDefaultChassis: true) and configures
- * Containment Surge (with temporary hazard zone), Overloaded Charge, and periodic
- * Containment Instability exposed nodes.
+ * Phase 6.7.15 Difficulty Overhaul: tighter telegraph-to-execute rhythm, multi-phase
+ * attack combinations, stronger arena hazard pressure, and Containment Node risk/reward
+ * without artificial HP multiplication.
  */
 export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
   const n = Math.max(1, Math.min(4, Math.floor(playerCount)));
   const maxHealth = computeOverloadedMaxHealth(n);
-  // Subtle cooldown tightening for larger squads while keeping all telegraphs fair & readable
-  const cdScale = n === 1 ? 1.0 : n === 2 ? 0.94 : n === 3 ? 0.89 : 0.84;
+  const cdScale = n === 1 ? 1.0 : n === 2 ? 0.90 : n === 3 ? 0.84 : 0.78;
 
   return {
     id: VANCE_OVERLOADED_BOSS_ID,
     name: 'VANCE — THE OVERLOADED',
     subtitle: 'SUBJECT 04 // COMPOUND X-09 OVERLOAD',
     maxHealth,
-    moveSpeed: 3.35,
+    moveSpeed: 3.80,
     collisionRadius: 0.72,
     collisionHeight: 1.98,
     chassisColor: 0x293444,
@@ -131,28 +132,27 @@ export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
     isDevTestEntity: false,
     trainingDummy: false,
     damageResistance: {
-      baseResistance: 0.24,
-      armorMultiplier: 0.88,
+      // Meaningful non-instability armor encourages exploiting exposed Containment Nodes
+      baseResistance: 0.44,
+      armorMultiplier: 0.82,
       immuneToInstaKill: true,
-      chillResistance: 0.62,
+      chillResistance: 0.65,
       categoryMultipliers: {
         pistol: 1.0,
         smg: 1.0,
         ar: 1.02,
         shotgun: 1.06,
-        sniper: 1.22,
+        sniper: 1.24,
         lmg: 1.02,
         plasma: 1.12,
         cryo: 1.05,
         singularity: 1.12,
         vortex_pulse: 1.10,
-        resonance: 1.18,
+        resonance: 1.20,
         explosive: 1.12,
         melee: 1.05,
       },
     },
-    // Three glowing Containment Instability nodes mounted cleanly onto Vance's rig bounds
-    // (Left Shoulder, Right Shoulder, Chest Resonance Node)
     vulnerableAreas: [
       {
         id: 'node_chest_core',
@@ -160,7 +160,7 @@ export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
         shape: 'sphere',
         offset: [0, 0.42, 0.34],
         size: [0.22, 0, 0],
-        damageMultiplier: 2.35,
+        damageMultiplier: 2.65,
         glowColor: 0x58f0ff,
       },
       {
@@ -169,7 +169,7 @@ export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
         shape: 'sphere',
         offset: [-0.44, 0.64, 0.14],
         size: [0.18, 0, 0],
-        damageMultiplier: 2.25,
+        damageMultiplier: 2.45,
         glowColor: 0x6ce8ff,
       },
       {
@@ -178,7 +178,7 @@ export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
         shape: 'sphere',
         offset: [0.44, 0.64, 0.14],
         size: [0.18, 0, 0],
-        damageMultiplier: 2.25,
+        damageMultiplier: 2.45,
         glowColor: 0x6ce8ff,
       },
     ],
@@ -187,8 +187,8 @@ export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
         index: 0,
         name: 'CONTAINMENT BREACH',
         healthThreshold: 1.0,
-        speedMultiplier: 1.0,
-        damageResistanceOverride: 0.24,
+        speedMultiplier: 1.04,
+        damageResistanceOverride: 0.44,
         movementMode: 'pursue',
         auraColor: 0xff8c24,
         unlockedAttacks: ['containment_surge', 'overloaded_charge'],
@@ -196,22 +196,22 @@ export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
       {
         index: 1,
         name: 'X-09 DESTABILIZATION',
-        healthThreshold: 0.66,
-        speedMultiplier: 1.15,
-        damageResistanceOverride: 0.20,
+        healthThreshold: 0.68,
+        speedMultiplier: 1.24,
+        damageResistanceOverride: 0.36,
         movementMode: 'strafe_pursue',
         auraColor: 0xff6224,
-        unlockedAttacks: ['containment_surge', 'overloaded_charge'],
+        unlockedAttacks: ['containment_surge', 'overloaded_charge', 'overload_shockwave'],
       },
       {
         index: 2,
         name: 'CRITICAL OVERLOAD',
-        healthThreshold: 0.33,
-        speedMultiplier: 1.28,
-        damageResistanceOverride: 0.12,
+        healthThreshold: 0.35,
+        speedMultiplier: 1.42,
+        damageResistanceOverride: 0.26,
         movementMode: 'aggressive_rush',
         auraColor: 0x58f0ff,
-        unlockedAttacks: ['containment_surge', 'overloaded_charge'],
+        unlockedAttacks: ['containment_surge', 'overloaded_charge', 'overload_shockwave'],
       },
     ],
     attacks: [
@@ -220,21 +220,21 @@ export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
         name: 'CONTAINMENT SURGE',
         kind: 'ground_slam',
         minRange: 0,
-        maxRange: 7.5,
+        maxRange: 8.6,
         requiresLineOfSight: false,
-        telegraphDuration: 1.15,
-        executionDuration: 0.36,
-        recoveryDuration: 0.95,
-        cooldown: Number((6.2 * cdScale).toFixed(2)),
-        damage: 34,
-        radius: 5.2,
+        telegraphDuration: 0.94,
+        executionDuration: 0.34,
+        recoveryDuration: 0.72,
+        cooldown: Number((4.4 * cdScale).toFixed(2)),
+        damage: 44,
+        radius: 6.0,
         telegraphColor: 0xff8c24,
         soundKind: 'slam',
         spawnHazardZone: {
-          radius: 4.4,
-          duration: 4.0,
-          tickDamage: 12,
-          tickInterval: 0.55,
+          radius: 5.0,
+          duration: 6.2,
+          tickDamage: 18,
+          tickInterval: 0.45,
           color: 0xff7b29,
         },
       },
@@ -242,26 +242,45 @@ export function createVanceOverloadedConfig(playerCount = 1): BossEntityConfig {
         id: 'overloaded_charge',
         name: 'OVERLOADED CHARGE',
         kind: 'charge_lunge',
-        minRange: 3.4,
-        maxRange: 14.5,
+        minRange: 2.8,
+        maxRange: 15.5,
         requiresLineOfSight: true,
-        telegraphDuration: 1.05,
-        executionDuration: 0.62,
-        recoveryDuration: 1.10,
-        cooldown: Number((5.8 * cdScale).toFixed(2)),
-        damage: 38,
-        radius: 9.0,
+        telegraphDuration: 0.88,
+        executionDuration: 0.54,
+        recoveryDuration: 0.78,
+        cooldown: Number((4.0 * cdScale).toFixed(2)),
+        damage: 48,
+        radius: 10.2,
         telegraphColor: 0xffb838,
         soundKind: 'lunge',
       },
+      {
+        id: 'overload_shockwave',
+        name: 'X-09 ARC BARRAGE',
+        kind: 'energy_barrage',
+        minRange: 3.4,
+        maxRange: 16.5,
+        requiresLineOfSight: true,
+        allowedPhases: [1, 2],
+        telegraphDuration: 0.84,
+        executionDuration: 0.40,
+        recoveryDuration: 0.72,
+        cooldown: Number((4.3 * cdScale).toFixed(2)),
+        damage: 30,
+        radius: 1.65,
+        projectileSpeed: 15.4,
+        projectileCount: n >= 3 ? 5 : 4,
+        telegraphColor: 0x58f0ff,
+        soundKind: 'projectile',
+      },
     ],
     animations: {
-      idleBobSpeed: 2.8,
-      walkCycleSpeed: 6.4,
-      turnSpeed: 5.8,
-      telegraphScalePulse: 0.03,
-      attackLungeTilt: 0.28,
-      staggerDuration: 0.45,
+      idleBobSpeed: 3.0,
+      walkCycleSpeed: 6.8,
+      turnSpeed: 6.4,
+      telegraphScalePulse: 0.032,
+      attackLungeTilt: 0.30,
+      staggerDuration: 0.48,
       defeatDuration: 2.4,
     },
     defeatBehavior: {
@@ -351,8 +370,8 @@ export const OVERLOADED_DEFEAT_BEATS: readonly GenesisDialogueBeat[] = [
 ];
 
 const TRANSFORM_DURATION_SEC = 10.2;
-const INSTABILITY_INTERVAL_SEC = 12.5;
-const INSTABILITY_DURATION_SEC = 7.5;
+const INSTABILITY_INTERVAL_SEC = 11.5;
+const INSTABILITY_DURATION_SEC = 6.5;
 const DEFEAT_ANIM_DURATION_SEC = 2.4;
 
 /**
@@ -377,7 +396,10 @@ export class VanceOverloadedController {
   private instabilityTimer = 0;
   private instabilityCooldown = 6.5; // First instability window arrives cleanly early in Phase 1
   private instabilityCyclesCompleted = 0;
+  private instabilityNodeDamageAccum = 0;
   private lastKnownPhaseIndex = 0;
+  private pendingComboAttack: 'containment_surge' | 'overload_shockwave' | null = null;
+  private comboDelayTimer = 0;
 
   // Defeat & Sanctum lock state
   private defeatedPermanently = false;
@@ -390,6 +412,7 @@ export class VanceOverloadedController {
   private activeDialogue: GenesisDialogueBeat | null = null;
   private activeDialogueTimer = 0;
   private lastAttackState = 'idle';
+  private lastActiveAttackId: string | null = null;
   private lastSpawnedPos = new THREE.Vector3(OVERLOADED_SPAWN_POS.x, OVERLOADED_SPAWN_POS.y, OVERLOADED_SPAWN_POS.z);
   private lastYaw = Math.PI;
 
@@ -437,7 +460,7 @@ export class VanceOverloadedController {
   }
 
   /**
-   * Begins the Phase 6.7.7 transformation sequence in the Central Testing Chamber.
+   * Begins the Phase 6.7.15 Cell A Breach & Transformation sequence into the Central Testing Chamber.
    * Strictly rejects reactivation if Vance has already been defeated, or if already active.
    */
   public beginTransformation(playerCountOverride?: number): boolean {
@@ -459,24 +482,28 @@ export class VanceOverloadedController {
     this.instabilityTimer = 0;
     this.instabilityCooldown = 6.5;
     this.instabilityCyclesCompleted = 0;
+    this.instabilityNodeDamageAccum = 0;
     this.lastKnownPhaseIndex = 0;
+    this.pendingComboAttack = null;
+    this.comboDelayTimer = 0;
     this.arenaLightingRestored = false;
     this.lastSpawnedPos.set(OVERLOADED_SPAWN_POS.x, OVERLOADED_SPAWN_POS.y, OVERLOADED_SPAWN_POS.z);
     this.lastYaw = Math.PI;
 
-    // Move Vance's approved model from Cell A into Central Testing Chamber (non-destructive)
+    // Keep Vance physically inside Containment Cell A at start of breach sequence;
+    // the 4-beat cinematic smoothly moves him through Cell A breach -> X-09 extraction -> Testing Chamber!
     const vance = this.getVanceCtrl();
     if (vance) {
       vance.setOverloadedBossMode(true);
       vance.updateOverloadedBossState({
         dt: 0.016,
-        x: OVERLOADED_SPAWN_POS.x,
-        y: OVERLOADED_SPAWN_POS.y,
-        z: OVERLOADED_SPAWN_POS.z,
-        yaw: this.lastYaw,
+        x: 29.1,
+        y: -8.0,
+        z: -70.6,
+        yaw: Math.PI,
         pose: 'transforming',
         poseProgress: 0,
-        energyIntensity: 0.35,
+        energyIntensity: 0.20,
         instabilityActive: false,
         hitFlash: 0,
       });
@@ -484,12 +511,13 @@ export class VanceOverloadedController {
 
     this.enqueueBeats(OVERLOADED_TRANSFORM_BEATS);
     this.callbacks.onAudioCue?.('transform');
-    this.callbacks.onToast?.('CONTAINMENT BREACH — VANCE IS OVERLOADING IN THE CENTRAL TESTING CHAMBER!');
+    this.callbacks.onTransformationStarted?.();
+    this.callbacks.onToast?.('CONTAINMENT BREACH — CELL A FAILING IN SUB-LEVEL ZERO!');
     return true;
   }
 
   /**
-   * Immediately completes transformation (e.g. F9 DevMode jump or automated tests).
+   * Immediately completes transformation (e.g. F9 DevMode jump, cinematic end, or automated tests).
    */
   public finishTransformationNow(): boolean {
     if (this.stage !== 'transforming') return false;
@@ -520,6 +548,14 @@ export class VanceOverloadedController {
     const res = this.bossMgr.applyDamage(input);
     if (res.hit && res.weakSpotHit) {
       this.callbacks.onAudioCue?.('node_hit');
+      if (this.instabilityActive) {
+        this.instabilityNodeDamageAccum += res.appliedDamage;
+      }
+      // Reward well-timed Containment Node strikes with brief stagger when burst threshold is met
+      const activeBoss = this.bossMgr.getActiveBoss();
+      if (activeBoss && !activeBoss.defeating && res.appliedDamage >= 420 && activeBoss.staggerTimer <= 0) {
+        activeBoss.staggerTimer = Math.max(activeBoss.staggerTimer, 0.55);
+      }
       // Meaningful XR-9 variant role contributions without making any single variant mandatory
       if (input.weaponId === 'xr9_borealis') {
         this.bossMgr.applyChill(2.2, 0.78);
@@ -542,6 +578,7 @@ export class VanceOverloadedController {
     this.instabilityActive = true;
     this.instabilityTimer = durationSec;
     this.instabilityCooldown = INSTABILITY_INTERVAL_SEC;
+    this.instabilityNodeDamageAccum = 0;
     boss.setVulnerableNodesExposed(true);
     this.callbacks.onAudioCue?.('instability');
     this.callbacks.onToast?.('CONTAINMENT INSTABILITY — STRIKE VANCE’S EXPOSED CONTAINMENT NODES!');
@@ -576,6 +613,7 @@ export class VanceOverloadedController {
     this.defeatedPermanently = true;
     this.instabilityActive = false;
     this.instabilityTimer = 0;
+    this.pendingComboAttack = null;
 
     const boss = this.bossMgr.getActiveBoss();
     if (boss) {
@@ -593,7 +631,7 @@ export class VanceOverloadedController {
 
   /**
    * Per-frame update: ticks dialogue, transformation, active combat sync,
-   * Containment Instability windows, defeat animation, and arena pylon lighting.
+   * Containment Instability windows, Phase 2/3 combo chaining, defeat animation, and arena pylon lighting.
    */
   public update(dt: number): void {
     const step = Math.min(0.05, Math.max(0, dt));
@@ -613,21 +651,30 @@ export class VanceOverloadedController {
     if (this.stage === 'transforming') {
       this.transformTimer -= step;
       const prog = Math.max(0, Math.min(1, 1 - this.transformTimer / TRANSFORM_DURATION_SEC));
+      // Smooth physical path from Cell A (29.1, -70.6) -> Corridor/Threshold (16.5, -79.0) -> Testing Chamber (9.0, -84.8)
+      let vx = 29.1;
+      let vz = -70.6;
+      if (prog > 0.45) {
+        const moveT = Math.min(1, (prog - 0.45) / 0.45);
+        const s = moveT * moveT * (3 - 2 * moveT);
+        vx = 29.1 + (OVERLOADED_SPAWN_POS.x - 29.1) * s;
+        vz = -70.6 + (OVERLOADED_SPAWN_POS.z - -70.6) * s;
+      }
       if (vance) {
         vance.updateOverloadedBossState({
           dt: step,
-          x: OVERLOADED_SPAWN_POS.x,
+          x: vx,
           y: OVERLOADED_SPAWN_POS.y,
-          z: OVERLOADED_SPAWN_POS.z,
+          z: vz,
           yaw: this.lastYaw,
           pose: 'transforming',
           poseProgress: prog,
-          energyIntensity: 0.35 + prog * 0.65,
+          energyIntensity: 0.25 + prog * 0.75,
           instabilityActive: prog > 0.72,
           hitFlash: 0,
         });
       }
-      slz?.setContainmentEnergyVisual('overload', 0.5 + prog * 0.5, this.elapsed);
+      slz?.setContainmentEnergyVisual('overload', 0.45 + prog * 0.55, this.elapsed);
 
       if (this.transformTimer <= 0) {
         this.activateBossCombat();
@@ -645,14 +692,16 @@ export class VanceOverloadedController {
       this.lastSpawnedPos.set(boss.x, boss.y, boss.z);
       this.lastYaw = boss.yaw;
 
-      // Trigger Containment Instability automatically on Phase 2 & Phase 3 shifts
+      // Trigger Containment Instability & Phase Shift feedback automatically on Phase 2 & Phase 3 shifts
       const phaseIdx = boss.phaseMgr.getCurrentPhaseIndex();
       if (phaseIdx > this.lastKnownPhaseIndex) {
         this.lastKnownPhaseIndex = phaseIdx;
-        this.triggerContainmentInstability(INSTABILITY_DURATION_SEC + 1.0);
+        const phaseName = boss.phaseMgr.getCurrentPhase().name;
+        this.callbacks.onPhaseShift?.(phaseIdx, phaseName);
+        this.triggerContainmentInstability(INSTABILITY_DURATION_SEC + 0.8);
       }
 
-      // Tick Containment Instability cycle
+      // Tick Containment Instability cycle (with meaningful consequence if ignored!)
       if (this.instabilityActive) {
         this.instabilityTimer -= step;
         if (this.instabilityTimer <= 0) {
@@ -660,6 +709,15 @@ export class VanceOverloadedController {
           this.instabilityTimer = 0;
           this.instabilityCyclesCompleted += 1;
           boss.setVulnerableNodesExposed(false);
+          if (this.instabilityNodeDamageAccum < 600 && !boss.attackCtrl.isBusy()) {
+            // Unchecked instability vents a punishing Containment Surge
+            this.callbacks.onToast?.('CONTAINMENT INSTABILITY UNCHECKED — X-09 SURGE DISCHARGE!');
+            boss.attackCtrl.forceTriggerAttack(
+              'containment_surge',
+              boss,
+              (this.bossMgr as unknown as { ctx: any }).ctx
+            );
+          }
           this.revision += 1;
         }
       } else {
@@ -669,11 +727,31 @@ export class VanceOverloadedController {
         }
       }
 
-      // Audio cues on attack telegraph/execution transitions
+      // Audio cues & Phase 2/3 combo chaining (Charge -> immediate Surge or Arc Barrage follow-up)
       const atkState = boss.attackCtrl.getState();
       const activeAtk = boss.attackCtrl.getActiveAttack();
       if (atkState === 'telegraph' && this.lastAttackState !== 'telegraph' && activeAtk) {
         this.callbacks.onAudioCue?.(activeAtk.id === 'overloaded_charge' ? 'charge' : 'surge');
+        this.lastActiveAttackId = activeAtk.id;
+      }
+      if (this.lastAttackState === 'recovery' && atkState === 'idle' && phaseIdx >= 1) {
+        if (this.lastActiveAttackId === 'overloaded_charge') {
+          this.pendingComboAttack = phaseIdx >= 2 ? 'overload_shockwave' : 'containment_surge';
+          this.comboDelayTimer = phaseIdx >= 2 ? 0.32 : 0.45;
+          this.lastActiveAttackId = null;
+        }
+      }
+      if (this.pendingComboAttack && !boss.attackCtrl.isBusy()) {
+        this.comboDelayTimer -= step;
+        if (this.comboDelayTimer <= 0) {
+          const nextAtk = this.pendingComboAttack;
+          this.pendingComboAttack = null;
+          boss.attackCtrl.forceTriggerAttack(
+            nextAtk,
+            boss,
+            (this.bossMgr as unknown as { ctx: any }).ctx
+          );
+        }
       }
       this.lastAttackState = atkState;
 

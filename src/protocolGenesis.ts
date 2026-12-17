@@ -365,6 +365,150 @@ const ENCOUNTER_TRANSITION_BEATS: readonly GenesisDialogueBeat[] = [
   },
 ];
 
+// ============================================================================
+// PHASE 6.7.16: ESCALATING HARVESTER STORY BEATS & OPTIONAL INVESTIGATION LOGS
+// Deepens the mystery of Project Chimera-0 & Compound X-12 without adding grind.
+// ============================================================================
+
+const HARVESTER_ESCALATION_1_BEATS: readonly GenesisDialogueBeat[] = [
+  {
+    id: 'gen_harv_01_julian',
+    speaker: 'JULIAN',
+    speakerLabel: 'JULIAN // CELL B — SUBJECT 07',
+    text: 'First Bio-Kinetic Harvester is online—wait. My monitor shows the surplus charge bypassing the upper dampeners and routing deeper beneath Containment Wing.',
+    meta: 'HARVESTER TELEMETRY // 1 OF 3 CHARGED',
+    durationSec: 5.8,
+    julianMood: 'analytical',
+    audioCue: 'intercom',
+  },
+  {
+    id: 'gen_harv_01_thorne',
+    speaker: 'THORNE',
+    speakerLabel: 'DR. ARIS THORNE // OBSERVATION SANCTUM',
+    text: 'Merely baseline pressure equalization across the Sub-Level bus, Julian. Keep charging the remaining Harvesters—delays only increase structural shear.',
+    meta: 'SANCTUM BROADCAST // PRESSURE EQUALIZATION',
+    durationSec: 5.4,
+    audioCue: 'thorne_static',
+  },
+];
+
+const HARVESTER_ESCALATION_2_BEATS: readonly GenesisDialogueBeat[] = [
+  {
+    id: 'gen_harv_02_vance',
+    speaker: 'VANCE',
+    speakerLabel: 'VANCE // CELL A — SUBJECT 04',
+    text: 'Hey—did you feel that? The X-09 manifold behind my wall just pressurized when that second Harvester locked in! Something down here is waking up, and it isn’t a safety dampener.',
+    meta: 'CELL A INTERCOM // 2 OF 3 HARVESTERS CHARGED',
+    durationSec: 6.2,
+    vanceMood: 'alert',
+    julianMood: 'concerned',
+    audioCue: 'alarm',
+  },
+  {
+    id: 'gen_harv_02_julian',
+    speaker: 'JULIAN',
+    speakerLabel: 'JULIAN // CELL B — SUBJECT 07',
+    text: 'I just pulled a buried circuit map from the 1989 archive: there is an unlisted secondary feed labeled “X-12” running straight into Thorne’s sealed Observation Sanctum.',
+    meta: 'CHIMERA-0 AUDIT // HIDDEN X-12 BUS DETECTED',
+    durationSec: 6.0,
+    julianMood: 'urgent',
+    audioCue: 'intercom',
+  },
+];
+
+const HARVESTER_ESCALATION_3_BEATS: readonly GenesisDialogueBeat[] = [
+  {
+    id: 'gen_harv_03_julian',
+    speaker: 'JULIAN',
+    speakerLabel: 'JULIAN // CELL B — SUBJECT 07',
+    text: 'All three Harvesters are saturated—and Thorne’s Sanctum capacitor is pulling eighty percent of the total load. Be ready for a fight when you route that terminal.',
+    meta: 'HARVESTER ARRAY FULL // 3 OF 3 CHARGED',
+    durationSec: 6.0,
+    julianMood: 'urgent',
+    vanceMood: 'alert',
+    audioCue: 'diversion',
+  },
+];
+
+const SANCTUM_APPROACH_BEATS: readonly GenesisDialogueBeat[] = [
+  {
+    id: 'gen_sanctum_approach_thorne',
+    speaker: 'THORNE',
+    speakerLabel: 'DR. ARIS THORNE // OBSERVATION SANCTUM',
+    text: 'Step across the threshold. Look at the Pylon—ten years of containment theory converging into a single harmonic lattice. Engage the override console whenever you are ready to witness Compound X-12.',
+    meta: 'OBSERVATION SANCTUM // FINAL CONFRONTATION',
+    durationSec: 6.4,
+    julianMood: 'determined',
+    audioCue: 'thorne_static',
+  },
+];
+
+export interface GenesisInvestigationLogDef {
+  id: string;
+  title: string;
+  locationLabel: string;
+  x: number;
+  y: number;
+  z: number;
+  beat: GenesisDialogueBeat;
+}
+
+export const GENESIS_INVESTIGATION_LOGS: readonly GenesisInvestigationLogDef[] = [
+  {
+    id: 'slz_lore_chimera_audit',
+    title: 'CHIMERA-0 AUDIT LOG 89-B',
+    locationLabel: 'RESEARCH OPERATIONS ARCHIVE',
+    x: 37.2,
+    y: -8.0,
+    z: -79.9,
+    beat: {
+      id: 'lore_beat_chimera_audit',
+      speaker: 'JULIAN',
+      speakerLabel: 'RECORDED LOG // JULIAN — 03:17 AUDIT',
+      text: 'Audio log 89-B. Dr. Thorne altered the shielding tables before command inspection. Compound X-09 wasn’t leaking by accident—he lowered the dampeners to measure human neural resistance under live load.',
+      meta: 'OPTIONAL INVESTIGATION LOG (1/3) // CHIMERA-0 AUDIT',
+      durationSec: 7.0,
+      julianMood: 'analytical',
+      audioCue: 'intercom',
+    },
+  },
+  {
+    id: 'slz_lore_vance_keycard',
+    title: 'NIGHT-SHIFT BADGE OVERRIDE',
+    locationLabel: 'OBSERVATION CORRIDOR DESK',
+    x: 23.6,
+    y: -8.0,
+    z: -73.12,
+    beat: {
+      id: 'lore_beat_vance_keycard',
+      speaker: 'VANCE',
+      speakerLabel: 'RECORDED LOG // VANCE — SECURITY TECH',
+      text: 'Badge override timestamp 02:44. Julian’s shaking, but his numbers are clean. If I swipe my master key on the surface relay, Thorne will trace it to me first. Good—maybe that buys the kid a way out.',
+      meta: 'OPTIONAL INVESTIGATION LOG (2/3) // SECURITY OVERRIDE',
+      durationSec: 6.8,
+      vanceMood: 'serious',
+      audioCue: 'intercom',
+    },
+  },
+  {
+    id: 'slz_lore_x12_directive',
+    title: 'ENCRYPTED X-12 DIRECTIVE',
+    locationLabel: 'TESTING CHAMBER OVERLOOK',
+    x: -4.5,
+    y: -6.0,
+    z: -88.2,
+    beat: {
+      id: 'lore_beat_x12_directive',
+      speaker: 'THORNE',
+      speakerLabel: 'ENCRYPTED MEMO // DR. ARIS THORNE',
+      text: 'Director’s addendum: Subject 04 will inevitably fracture under raw X-09 saturation, yet his containment surge will calibrate the Pylon’s harmonic phase—clearing the threshold for my own Compound X-12 integration.',
+      meta: 'OPTIONAL INVESTIGATION LOG (3/3) // COMPOUND X-12',
+      durationSec: 7.2,
+      audioCue: 'thorne_static',
+    },
+  },
+];
+
 export interface GenesisExternalState {
   powerOn: boolean;
   easyEchoCompleted: boolean;
@@ -915,6 +1059,55 @@ export class ProtocolGenesisManager {
         }
       }
     }
+  }
+
+  /**
+   * Phase 6.7.16: Escalating narrative & environmental reaction beats as Bio-Kinetic Harvesters complete (1/3, 2/3, 3/3).
+   * Non-blocking and idempotent via triggeredEventIds.
+   */
+  public notifyHarvesterCompleted(completedCount: number): void {
+    if (this.stage < 1 || this.stage >= 4) return;
+    if (completedCount === 1) {
+      this.enqueueUniqueBeats(HARVESTER_ESCALATION_1_BEATS);
+    } else if (completedCount === 2) {
+      this.enqueueUniqueBeats(HARVESTER_ESCALATION_2_BEATS);
+    } else if (completedCount >= 3) {
+      this.enqueueUniqueBeats(HARVESTER_ESCALATION_3_BEATS);
+    }
+  }
+
+  /**
+   * Phase 6.7.16: Optional Chimera-0 / X-12 investigation log discovery (never mandatory; enriches lore).
+   */
+  public interactInvestigationLog(logId: string): { discovered: boolean; log: GenesisInvestigationLogDef | null } {
+    const log = GENESIS_INVESTIGATION_LOGS.find((l) => l.id === logId) ?? null;
+    if (!log) return { discovered: false, log: null };
+    const isNew = !this.triggeredEventIds.has(log.beat.id);
+    this.triggeredEventIds.add(log.beat.id);
+    this.activeDialogue = log.beat;
+    this.activeDialogueTimer = log.beat.durationSec;
+    this.callbacks.onDialogueStart?.(log.beat);
+    if (log.beat.audioCue) this.callbacks.onAudioCue?.(log.beat.audioCue);
+    this.revision += 1;
+    return { discovered: isNew, log };
+  }
+
+  public getDiscoveredInvestigationLogCount(): number {
+    let count = 0;
+    for (const log of GENESIS_INVESTIGATION_LOGS) {
+      if (this.triggeredEventIds.has(log.beat.id)) count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Phase 6.7.16: Stage 7 Sanctum threshold proximity taunt after Vance's aftermath.
+   */
+  public triggerSanctumApproachTaunt(): boolean {
+    if (this.stage !== 7 || this.bossSpawned) return false;
+    if (this.triggeredEventIds.has('gen_sanctum_approach_thorne')) return false;
+    this.enqueueUniqueBeats(SANCTUM_APPROACH_BEATS);
+    return true;
   }
 
   /**

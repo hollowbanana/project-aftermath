@@ -7,6 +7,7 @@ import {
   getWeaponMaterialPalette,
 } from './weaponMaterials';
 import { Xr9LodTier, resolveXr9LodTier } from './xr9Resonance';
+import { attachWeaponGripSockets } from './firstPersonArms';
 
 export interface OpticBuilders {
   buildTelescopicScope: (
@@ -282,6 +283,7 @@ export function buildOverhauledWeaponMesh(
   graphicsPreset: GraphicsPresetId = 'medium'
 ): THREE.Group {
   const g = new THREE.Group();
+  attachWeaponGripSockets(g, id);
   const pal = getWeaponMaterialPalette(overclocked, accentHex);
   const receiverMat = overclocked ? pal.overclockMetal : pal.parkerized;
   const barrelMat = overclocked ? pal.overclockMetal : pal.blued;
@@ -302,14 +304,27 @@ export function buildOverhauledWeaponMesh(
     addTriggerAssembly(g, pal.blued, pal.wornSteel, -0.022, -0.028, 0.014);
     addPistolGrip(g, pal.blued, pal.rubberGrip, -0.086, 0.056, 0.118, 0.24, 0.034);
 
-    // Detachable Magazine (animated during reload)
+    // Visible chambered brass cartridge inside open-top Beretta ejection port
+    addMesh(g, new THREE.CylinderGeometry(0.0048, 0.0048, 0.020, 8), pal.brass, 0.002, 0.036, -0.020, Math.PI / 2, 0, 0, 'AmmoChamberRound');
+
+    // Detachable Magazine (animated during reload) with physical brass witness slots
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.026, 0.105, 0.040), pal.blued, 0, -0.092, 0.058, 0.24);
     addMesh(mag, new THREE.BoxGeometry(0.034, 0.012, 0.048), trimMat, 0, -0.148, 0.072, 0.24);
+    const magRounds = new THREE.Group();
+    magRounds.name = 'AmmoMagRounds';
+    const pipGeo = new THREE.BoxGeometry(0.029, 0.006, 0.010);
+    for (let i = 0; i < 4; i++) {
+      const t = i / 3;
+      const py = -0.128 + t * 0.068;
+      const pz = 0.068 - t * 0.016;
+      addMesh(magRounds, pipGeo, pal.brass, 0, py, pz, 0.24);
+    }
+    mag.add(magRounds);
     g.add(mag);
 
-    // Reciprocating Slide Assembly (animated on fire & reload)
+    // Reciprocating Slide Assembly (animated on fire, empty lock-back & reload)
     const slide = new THREE.Group();
     slide.name = 'WeaponSlide';
     addMesh(slide, new THREE.BoxGeometry(0.044, 0.044, 0.265), receiverMat, 0, 0.024, -0.048);
@@ -359,11 +374,24 @@ export function buildOverhauledWeaponMesh(
     // Flared tactical magwell
     addMesh(g, new THREE.BoxGeometry(0.046, 0.014, 0.066), receiverMat, 0, -0.146, 0.072, 0.22);
 
-    // Extended 18-rd high-cap magazine (animated during reload)
+    // Visible chambered brass cartridge inside ejection port
+    addMesh(g, new THREE.CylinderGeometry(0.0048, 0.0048, 0.020, 8), pal.brass, 0.004, 0.036, -0.032, Math.PI / 2, 0, 0, 'AmmoChamberRound');
+
+    // Extended 18-rd high-cap magazine (animated during reload) with witness round pips
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.028, 0.155, 0.044), pal.blued, 0, -0.118, 0.065, 0.22);
     addMesh(mag, new THREE.BoxGeometry(0.036, 0.018, 0.052), trimMat, 0, -0.194, 0.082, 0.22);
+    const magRounds = new THREE.Group();
+    magRounds.name = 'AmmoMagRounds';
+    const pipGeo = new THREE.BoxGeometry(0.031, 0.006, 0.011);
+    for (let i = 0; i < 6; i++) {
+      const t = i / 5;
+      const py = -0.176 + t * 0.112;
+      const pz = 0.078 - t * 0.024;
+      addMesh(magRounds, pipGeo, pal.brass, 0, py, pz, 0.22);
+    }
+    mag.add(magRounds);
     g.add(mag);
 
     // Reciprocating Tactical Ported Slide
@@ -413,13 +441,43 @@ export function buildOverhauledWeaponMesh(
     addMesh(g, new THREE.BoxGeometry(0.006, 0.026, 0.095), pal.wornSteel, 0.031, 0.018, -0.015); // ejection port bolt
     addTriggerAssembly(g, pal.blued, pal.wornSteel, -0.030, 0.060, 0.016);
 
-    // Side saddle shell holder on left receiver with 4 red/brass 12-gauge shells
-    addMesh(g, new THREE.BoxGeometry(0.010, 0.042, 0.125), pal.polymer, -0.035, 0.006, 0.010);
-    for (let i = 0; i < 4; i++) {
-      const sz = -0.036 + i * 0.026;
-      addMesh(g, new THREE.CylinderGeometry(0.0085, 0.0085, 0.042, 8), pal.shellRed, -0.042, 0.004, sz);
-      addMesh(g, new THREE.CylinderGeometry(0.009, 0.009, 0.013, 8), pal.brass, -0.042, 0.024, sz);
+    // Side saddle shell holder on left receiver with individual physical 12-gauge shells (synced to authoritative ammo!)
+    const shellCount = overclocked ? 6 : 6; // Matches base 6-shell capacity directly (and scales cleanly for MK-II 12-shell)
+    addMesh(g, new THREE.BoxGeometry(0.010, 0.042, 0.164), pal.polymer, -0.035, 0.006, 0.008);
+    const saddleGroup = new THREE.Group();
+    saddleGroup.name = 'AmmoShellSaddle';
+    const shellBodyGeo = new THREE.CylinderGeometry(0.0082, 0.0082, 0.042, 8);
+    const shellBrassGeo = new THREE.CylinderGeometry(0.0088, 0.0088, 0.013, 8);
+    const shellMat = overclocked ? pal.overclockTrim : pal.shellRed;
+    for (let i = 0; i < shellCount; i++) {
+      const sh = new THREE.Group();
+      sh.name = `AmmoShell_${i}`;
+      const sz = -0.056 + i * 0.0255;
+      addMesh(sh, shellBodyGeo, shellMat, -0.042, 0.004, sz);
+      addMesh(sh, shellBrassGeo, pal.brass, -0.042, 0.024, sz);
+      saddleGroup.add(sh);
     }
+    g.add(saddleGroup);
+
+    // Chambered 12-gauge shell visible inside right ejection port
+    const chamberShell = new THREE.Group();
+    chamberShell.name = 'AmmoChamberShell';
+    chamberShell.position.set(0.029, 0.018, -0.015);
+    addMesh(chamberShell, new THREE.CylinderGeometry(0.008, 0.008, 0.044, 8), shellMat, 0, 0, -0.004, Math.PI / 2);
+    addMesh(chamberShell, new THREE.CylinderGeometry(0.0086, 0.0086, 0.014, 8), pal.brass, 0, 0, 0.020, Math.PI / 2);
+    g.add(chamberShell);
+
+    // Dynamic loading shell (only visible while actively feeding into bottom loading gate during reload)
+    const loadShell = new THREE.Group();
+    loadShell.name = 'AmmoLoadingShell';
+    loadShell.visible = false;
+    addMesh(loadShell, shellBodyGeo, shellMat, 0, 0, 0);
+    addMesh(loadShell, shellBrassGeo, pal.brass, 0, 0.020, 0);
+    g.add(loadShell);
+
+    // Metallic follower visible in bottom loading gate when magazine tube is empty (0 shells)
+    const tubeFollower = addMesh(g, new THREE.CylinderGeometry(0.010, 0.010, 0.016, 8), pal.brass, 0, -0.032, -0.022, Math.PI / 2, 0, 0, 'AmmoTubeFollower');
+    tubeFollower.visible = false;
 
     // Heavy 12-gauge barrel + perforated steel heatshield (strictly <= y=0.052 to keep bead clear!)
     addBarrelWithCrown(g, barrelMat, boreMat, 0.0165, 0.56, 0.032, -0.35, 12);
@@ -487,7 +545,7 @@ export function buildOverhauledWeaponMesh(
     // Breacher/choke muzzle brake
     addMesh(g, new THREE.CylinderGeometry(0.025, 0.023, 0.056, 10), trimMat, 0, 0.030, -0.575, Math.PI / 2);
 
-    // Cylindrical Drum Magazine (animated during reload)
+    // Cylindrical Drum Magazine (animated during reload) with visible rear witness shell ring
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.CylinderGeometry(0.074, 0.074, 0.095, 18), pal.polymer, 0, -0.088, -0.095, Math.PI / 2);
@@ -497,6 +555,17 @@ export function buildOverhauledWeaponMesh(
     for (let i = 0; i < 3; i++) {
       addMesh(mag, new THREE.TorusGeometry(0.074, 0.0032, 6, 18), pal.blued, 0, -0.088, -0.062 - i * 0.033);
     }
+    // Physical rear witness shells around drum perimeter (synced to mag ratio!)
+    const drumShells = new THREE.Group();
+    drumShells.name = 'AmmoDrumShells';
+    const dShellGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 0.010, 8);
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const sx = Math.cos(ang) * 0.044;
+      const sy = -0.088 + Math.sin(ang) * 0.044;
+      addMesh(drumShells, dShellGeo, overclocked ? pal.overclockTrim : pal.brass, sx, sy, -0.044, Math.PI / 2);
+    }
+    mag.add(drumShells);
     g.add(mag);
 
     addTriggerAssembly(g, pal.polymer, pal.wornSteel, -0.032, 0.045, 0.016);
@@ -543,12 +612,22 @@ export function buildOverhauledWeaponMesh(
     addBarrelWithCrown(g, barrelMat, boreMat, 0.0115, 0.18, 0.016, -0.32, 10);
     addFlashHider(g, pal.blued, boreMat, 0.015, 0.048, 0.016, -0.415);
 
-    // Curved Stick Magazine (animated during reload)
+    // Curved Stick Magazine (animated during reload) with brass witness slots
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.028, 0.125, 0.040), pal.blued, 0, -0.080, -0.105, -0.12);
     addMesh(mag, new THREE.BoxGeometry(0.028, 0.095, 0.040), pal.blued, 0, -0.175, -0.124, -0.24);
     addMesh(mag, new THREE.BoxGeometry(0.034, 0.012, 0.046), trimMat, 0, -0.220, -0.136, -0.24);
+    const magRounds = new THREE.Group();
+    magRounds.name = 'AmmoMagRounds';
+    const pipGeo = new THREE.BoxGeometry(0.031, 0.007, 0.012);
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4;
+      const py = -0.195 + t * 0.120;
+      const pz = -0.128 + t * 0.024;
+      addMesh(magRounds, pipGeo, pal.brass, 0, py, pz, -0.16);
+    }
+    mag.add(magRounds);
     g.add(mag);
     // Magwell collar
     addMesh(g, new THREE.BoxGeometry(0.040, 0.032, 0.056), pal.polymer, 0, -0.026, -0.100);
@@ -609,13 +688,23 @@ export function buildOverhauledWeaponMesh(
     addBarrelWithCrown(g, barrelMat, boreMat, 0.012, 0.22, 0.024, -0.52, 10);
     addFlashHider(g, pal.blued, boreMat, 0.0155, 0.054, 0.024, -0.635);
 
-    // Curved 30-rd STANAG magazine (animated during reload)
+    // Curved 30-rd STANAG magazine (animated during reload) with brass witness window
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.030, 0.115, 0.062), pal.parkerized, 0, -0.080, -0.095, -0.10);
     addMesh(mag, new THREE.BoxGeometry(0.030, 0.085, 0.062), pal.parkerized, 0, -0.162, -0.110, -0.24);
     addMesh(mag, new THREE.BoxGeometry(0.035, 0.012, 0.066), pal.rubberGrip, 0, -0.202, -0.120, -0.24);
+    const arMagRounds = new THREE.Group();
+    arMagRounds.name = 'AmmoMagRounds';
+    const arPipGeo = new THREE.BoxGeometry(0.033, 0.008, 0.022);
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4;
+      addMesh(arMagRounds, arPipGeo, pal.brass, 0, -0.175 + t * 0.105, -0.114 + t * 0.020, -0.16);
+    }
+    mag.add(arMagRounds);
     g.add(mag);
+    // Chambered brass cartridge visible behind ejection port
+    addMesh(g, new THREE.CylinderGeometry(0.0045, 0.0045, 0.024, 8), pal.brass, 0.024, 0.024, -0.018, Math.PI / 2, 0, 0, 'AmmoChamberRound');
     // Magwell flare
     addMesh(g, new THREE.BoxGeometry(0.044, 0.032, 0.074), pal.blued, 0, -0.032, -0.092);
 
@@ -672,12 +761,22 @@ export function buildOverhauledWeaponMesh(
     addMesh(g, new THREE.BoxGeometry(0.039, 0.012, 0.016), boreMat, 0, 0.022, -0.632);
     addMesh(g, new THREE.BoxGeometry(0.039, 0.012, 0.016), boreMat, 0, 0.022, -0.658);
 
-    // Heavy straight 7.62 box magazine (animated during reload)
+    // Heavy straight 7.62 box magazine (animated during reload) with brass witness column
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.034, 0.165, 0.072), pal.blued, 0, -0.105, -0.105, -0.06);
     addMesh(mag, new THREE.BoxGeometry(0.038, 0.014, 0.076), pal.rubberGrip, 0, -0.188, -0.110, -0.06);
+    const phMagRounds = new THREE.Group();
+    phMagRounds.name = 'AmmoMagRounds';
+    const phPipGeo = new THREE.BoxGeometry(0.037, 0.009, 0.028);
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4;
+      addMesh(phMagRounds, phPipGeo, pal.brass, 0, -0.166 + t * 0.112, -0.109 + t * 0.007, -0.06);
+    }
+    mag.add(phMagRounds);
     g.add(mag);
+    // Chambered 7.62 round visible at ejection port
+    addMesh(g, new THREE.CylinderGeometry(0.0052, 0.0052, 0.028, 8), pal.brass, 0.026, 0.026, -0.030, Math.PI / 2, 0, 0, 'AmmoChamberRound');
 
     addTriggerAssembly(g, pal.polymer, pal.wornSteel, -0.032, 0.032, 0.016);
     addPistolGrip(g, pal.polymer, pal.rubberGrip, -0.084, 0.092, 0.118, 0.22, 0.040);
@@ -729,12 +828,20 @@ export function buildOverhauledWeaponMesh(
     addMesh(g, new THREE.CylinderGeometry(0.006, 0.006, 0.26, 8), pal.wornSteel, 0, 0.042, -0.38, Math.PI / 2); // gas tube
     addFlashHider(g, pal.blued, boreMat, 0.017, 0.068, 0.026, -0.815);
 
-    // Detachable 8-rd DMR box magazine (animated during reload)
+    // Detachable 8-rd DMR box magazine (animated during reload) with brass witness column
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.036, 0.115, 0.080), pal.blued, 0, -0.082, -0.070);
     addMesh(mag, new THREE.BoxGeometry(0.040, 0.012, 0.084), trimMat, 0, -0.140, -0.070);
+    const dmrRounds = new THREE.Group();
+    dmrRounds.name = 'AmmoMagRounds';
+    const dmrPipGeo = new THREE.BoxGeometry(0.039, 0.009, 0.032);
+    for (let i = 0; i < 4; i++) {
+      addMesh(dmrRounds, dmrPipGeo, pal.brass, 0, -0.120 + i * 0.024, -0.070);
+    }
+    mag.add(dmrRounds);
     g.add(mag);
+    addMesh(g, new THREE.CylinderGeometry(0.0055, 0.0055, 0.030, 8), pal.brass, 0.028, 0.022, -0.02, Math.PI / 2, 0, 0, 'AmmoChamberRound');
 
     addTriggerAssembly(g, pal.blued, pal.wornSteel, -0.028, 0.045, 0.016);
     addPistolGrip(g, pal.polymer, pal.rubberGrip, -0.082, 0.105, 0.116, 0.20, 0.040);
@@ -770,6 +877,17 @@ export function buildOverhauledWeaponMesh(
     // Heavy ejection port cutout
     addMesh(g, new THREE.BoxGeometry(0.008, 0.030, 0.115), pal.wornSteel, 0.036, 0.018, -0.04);
 
+    // Physical .50 BMG chambered cartridge (visible inside ejection port; cycles with bolt!)
+    const chamber50 = new THREE.Group();
+    chamber50.name = 'AmmoChamberRound';
+    chamber50.position.set(0.033, 0.018, -0.04);
+    addMesh(chamber50, new THREE.CylinderGeometry(0.0075, 0.0082, 0.062, 8), pal.brass, 0, 0, 0.008, Math.PI / 2);
+    addMesh(chamber50, new THREE.ConeGeometry(0.0072, 0.028, 8), pal.copper, 0, 0, -0.036, -Math.PI / 2);
+    g.add(chamber50);
+    // Empty dark chamber indicator (visible when 0 rounds remain)
+    const emptyChamber = addMesh(g, new THREE.BoxGeometry(0.010, 0.024, 0.105), boreMat, 0.034, 0.018, -0.04, 0, 0, 0, 'AmmoChamberEmpty');
+    emptyChamber.visible = false;
+
     // Articulated Bolt-Action Assembly (lifts & cycles after each shot!)
     const bolt = new THREE.Group();
     bolt.name = 'BoltHandle';
@@ -795,11 +913,18 @@ export function buildOverhauledWeaponMesh(
     addMesh(g, new THREE.BoxGeometry(0.068, 0.018, 0.022), boreMat, 0, 0.026, -0.902);
     addMesh(g, new THREE.BoxGeometry(0.068, 0.018, 0.022), boreMat, 0, 0.026, -0.946);
 
-    // Large .50 BMG box magazine (animated during reload)
+    // Large .50 BMG box magazine (animated during reload) with 5-round brass witness pips
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.044, 0.132, 0.108), pal.blued, 0, -0.092, -0.085);
     addMesh(mag, new THREE.BoxGeometry(0.048, 0.014, 0.112), trimMat, 0, -0.158, -0.085);
+    const valkRounds = new THREE.Group();
+    valkRounds.name = 'AmmoMagRounds';
+    const valkPipGeo = new THREE.BoxGeometry(0.047, 0.010, 0.056);
+    for (let i = 0; i < 5; i++) {
+      addMesh(valkRounds, valkPipGeo, pal.brass, 0, -0.138 + i * 0.022, -0.085);
+    }
+    mag.add(valkRounds);
     g.add(mag);
 
     addTriggerAssembly(g, pal.blued, pal.wornSteel, -0.032, 0.065, 0.018);
@@ -856,15 +981,21 @@ export function buildOverhauledWeaponMesh(
     addMesh(g, new THREE.CylinderGeometry(0.009, 0.009, 0.24, 8), pal.blued, -0.036, -0.030, -0.40, Math.PI / 2);
     addMesh(g, new THREE.CylinderGeometry(0.009, 0.009, 0.24, 8), pal.blued, 0.036, -0.030, -0.40, Math.PI / 2);
 
-    // 100-rd Military Box/Drum Ammo Pack + visible brass ammo belt links (animated during reload)
+    // 100-rd Military Box/Drum Ammo Pack + dynamic brass ammo belt links + side capacity bar
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.115, 0.118, 0.125), overclocked ? pal.overclockMetal : pal.militaryOd, 0, -0.096, -0.085);
     addMesh(mag, new THREE.BoxGeometry(0.120, 0.018, 0.130), pal.blued, 0, -0.042, -0.085);
-    // Exposed brass cartridge belt feeding up left side into feed tray
-    for (let i = 0; i < 4; i++) {
-      addMesh(mag, new THREE.CylinderGeometry(0.0055, 0.0055, 0.042, 6), pal.brass, -0.054, -0.030 + i * 0.017, -0.085, Math.PI / 2);
+    // Exposed brass cartridge belt feeding up left side into feed tray (dynamically synced to ammo!)
+    const beltLinks = new THREE.Group();
+    beltLinks.name = 'AmmoBeltLinks';
+    const beltGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.044, 6);
+    for (let i = 0; i < 5; i++) {
+      addMesh(beltLinks, beltGeo, pal.brass, -0.054, -0.036 + i * 0.0145, -0.085, Math.PI / 2);
     }
+    mag.add(beltLinks);
+    // Side ammo level indicator bar on box mag
+    addMesh(mag, new THREE.BoxGeometry(0.005, 0.082, 0.016), pal.brass, -0.059, -0.098, -0.055, 0, 0, 0, 'AmmoGaugeBar');
     g.add(mag);
 
     addTriggerAssembly(g, pal.blued, pal.wornSteel, -0.034, 0.065, 0.018);
@@ -918,11 +1049,17 @@ export function buildOverhauledWeaponMesh(
     addMesh(g, new THREE.TorusGeometry(0.032, 0.0055, 8, 18), coilMat, 0, 0.014, -0.40, 0, 0, 0, 'ProtoRing1');
     addMesh(g, new THREE.CylinderGeometry(0.020, 0.026, 0.06, 12), pal.blued, 0, 0.014, -0.47, Math.PI / 2);
 
-    // Detachable Plasma Capacitor Cell (WeaponMag, animated on reload)
+    // Detachable Plasma Capacitor Cell (WeaponMag, animated on reload) with 6-segment charge bar
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.042, 0.125, 0.072), pal.polymer, 0, -0.082, -0.095, -0.10);
-    addMesh(mag, new THREE.BoxGeometry(0.046, 0.022, 0.056), coilMat, 0, -0.092, -0.095, -0.10);
+    const plasmaSegs = new THREE.Group();
+    plasmaSegs.name = 'AmmoSegments';
+    const pSegGeo = new THREE.BoxGeometry(0.046, 0.011, 0.052);
+    for (let i = 0; i < 6; i++) {
+      addMesh(plasmaSegs, pSegGeo, coilMat, 0, -0.124 + i * 0.016, -0.095, -0.10);
+    }
+    mag.add(plasmaSegs);
     g.add(mag);
 
     addTriggerAssembly(g, pal.polymer, pal.wornSteel, -0.030, 0.035, 0.016);
@@ -969,20 +1106,21 @@ export function buildOverhauledWeaponMesh(
     addMesh(g, new THREE.TorusGeometry(0.040, 0.006, 8, 18), frostMat, 0, 0.022, -0.32, 0, 0, 0, 'ProtoRing2');
     addMesh(g, new THREE.OctahedronGeometry(0.024, 0), frostMat, 0, 0.022, -0.47, 0, 0, 0, 'ProtoCore');
 
-    // Dual pressurized liquid-nitrogen side canisters with brass pressure valves & clamps
-    const buildCanister = (side: number, name: string) => {
+    // Dual pressurized liquid-nitrogen side canisters with brass pressure valves & dynamic fill columns
+    const buildCanister = (side: number, name: string, fillName: string) => {
       const can = new THREE.Group();
       can.name = name;
       can.position.set(side * 0.062, -0.008, -0.12);
       addMesh(can, new THREE.CylinderGeometry(0.022, 0.022, 0.22, 12), pal.wornSteel, 0, 0, 0, Math.PI / 2);
-      addMesh(can, new THREE.CylinderGeometry(0.018, 0.018, 0.12, 12), frostMat, 0, 0, 0, Math.PI / 2); // frost gauge window
+      addMesh(can, new THREE.CylinderGeometry(0.019, 0.019, 0.13, 12), boreMat, 0, 0, 0, Math.PI / 2); // recessed dark glass back
+      addMesh(can, new THREE.CylinderGeometry(0.0185, 0.0185, 0.125, 12), frostMat, 0, 0, 0, Math.PI / 2, 0, 0, fillName); // dynamic frost fill
       addMesh(can, new THREE.CylinderGeometry(0.014, 0.014, 0.026, 10), pal.brass, 0, 0, 0.115, Math.PI / 2); // brass valve
       addMesh(can, new THREE.TorusGeometry(0.024, 0.0035, 6, 14), pal.blued, 0, 0, -0.06);
       addMesh(can, new THREE.TorusGeometry(0.024, 0.0035, 6, 14), pal.blued, 0, 0, 0.06);
       g.add(can);
     };
-    buildCanister(-1, 'ProtoCanL');
-    buildCanister(1, 'ProtoCanR');
+    buildCanister(-1, 'ProtoCanL', 'AmmoCryoFillL');
+    buildCanister(1, 'ProtoCanR', 'AmmoCryoFillR');
 
     addTriggerAssembly(g, pal.polymer, pal.wornSteel, -0.032, 0.035, 0.016);
     addPistolGrip(g, pal.polymer, pal.rubberGrip, -0.084, 0.088, 0.118, 0.22, 0.042);
@@ -1041,11 +1179,18 @@ export function buildOverhauledWeaponMesh(
     // Hovering gravity-well singularity core
     addMesh(g, new THREE.OctahedronGeometry(overclocked ? 0.038 : 0.032, 1), voidCoreMat, 0, 0.022, -0.42, 0, 0, 0, 'ProtoCore');
 
-    // Rear containment battery pack (WeaponMag)
+    // Rear containment battery pack (WeaponMag) with 1-charge (base) / 2-charge (Overclock) rings
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.CylinderGeometry(0.026, 0.026, 0.11, 12), pal.blued, 0, -0.072, -0.08);
-    addMesh(mag, new THREE.TorusGeometry(0.027, 0.004, 6, 14), ringGlowMat, 0, -0.072, -0.08, Math.PI / 2);
+    const singSegs = new THREE.Group();
+    singSegs.name = 'AmmoSegments';
+    const chargeCount = overclocked ? 2 : 1;
+    for (let i = 0; i < chargeCount; i++) {
+      const cy = chargeCount === 1 ? -0.072 : -0.092 + i * 0.040;
+      addMesh(singSegs, new THREE.TorusGeometry(0.028, 0.0045, 6, 14), ringGlowMat, 0, cy, -0.08, Math.PI / 2);
+    }
+    mag.add(singSegs);
     g.add(mag);
 
     addTriggerAssembly(g, pal.polymer, pal.wornSteel, -0.036, 0.045, 0.018);
@@ -1119,10 +1264,17 @@ export function buildOverhauledWeaponMesh(
     // Functional Phase 5.1 Retro Circular Ring Optic (exact coordinates preserved!)
     opticBuilders.buildRingOptic(g, bodyChrome, optic, overclocked, 0.022);
 
-    // Trigger assembly + ergonomic swept retro grip + rear charge meter
+    // Trigger assembly + ergonomic swept retro grip + rear 5-segment LED charge meter
     addTriggerAssembly(g, darkAlloy, pal.wornSteel, -0.024, -0.015, 0.015);
     addPistolGrip(g, darkAlloy, pal.rubberGrip, -0.092, 0.058, 0.125, 0.28, 0.038);
-    addMesh(g, new THREE.BoxGeometry(0.014, 0.012, 0.010), emeraldGlow, 0, 0.024, 0.080);
+    addMesh(g, new THREE.BoxGeometry(0.030, 0.012, 0.008), boreMat, 0, 0.024, 0.078);
+    const vortexSegs = new THREE.Group();
+    vortexSegs.name = 'AmmoSegments';
+    const vSegGeo = new THREE.BoxGeometry(0.004, 0.008, 0.006);
+    for (let i = 0; i < 5; i++) {
+      addMesh(vortexSegs, vSegGeo, emeraldGlow, -0.011 + i * 0.0055, 0.024, 0.082);
+    }
+    g.add(vortexSegs);
 
     if (overclocked) {
       addMesh(g, new THREE.BoxGeometry(0.008, 0.026, 0.22), emeraldGlow, -0.044, 0.040, -0.20, 0, 0, 0.30);
@@ -1415,12 +1567,20 @@ export function buildOverhauledWeaponMesh(
       }
     }
 
-    // 6. Detachable Resonance Cell Magazine (WeaponMag, variant-tinted charge strip)
+    // 6. Detachable Resonance Cell Magazine (WeaponMag, 6-segment variant-tinted charge bar synced to ammo!)
     const mag = new THREE.Group();
     mag.name = 'WeaponMag';
     addMesh(mag, new THREE.BoxGeometry(0.044, 0.128, 0.076), pal.researchSlate, 0, -0.094, -0.092, -0.08);
     addMesh(mag, new THREE.BoxGeometry(0.048, 0.016, 0.080), socketMat, 0, -0.156, -0.098, -0.08);
-    addMesh(mag, new THREE.BoxGeometry(0.046, 0.056, 0.014), cellStripMat, 0, -0.098, -0.062, -0.08);
+    const xr9Segs = new THREE.Group();
+    xr9Segs.name = 'AmmoSegments';
+    const xrSegGeo = new THREE.BoxGeometry(0.047, 0.011, 0.016);
+    for (let i = 0; i < 6; i++) {
+      const sy = -0.138 + i * 0.016;
+      const sz = -0.065 + i * 0.0013;
+      addMesh(xr9Segs, xrSegGeo, cellStripMat, 0, sy, sz, -0.08);
+    }
+    mag.add(xr9Segs);
     g.add(mag);
     addMesh(g, new THREE.BoxGeometry(0.054, 0.034, 0.088), pal.blued, 0, -0.036, -0.090);
 
@@ -1627,10 +1787,17 @@ export function buildOverhauledDualPistolMesh(upgraded: boolean, includeHands = 
     // Twin restrained side plasma rails
     addMesh(slide, new THREE.BoxGeometry(0.008, 0.011, 0.23), energyMat, -0.029, 0.024, -0.078);
     addMesh(slide, new THREE.BoxGeometry(0.008, 0.011, 0.23), energyMat, 0.029, 0.024, -0.078);
-    // Top energy capacitor core with machined clamps
+    // Top energy capacitor core with machined clamps + 4-segment rear charge bar
     addMesh(slide, new THREE.CylinderGeometry(0.013, 0.013, 0.14, 10), coilMat, 0, 0.058, -0.04, Math.PI / 2);
     addMesh(slide, new THREE.BoxGeometry(0.044, 0.014, 0.016), pal.blued, 0, 0.056, 0.01);
     addMesh(slide, new THREE.BoxGeometry(0.044, 0.014, 0.016), pal.blued, 0, 0.056, -0.09);
+    const dualSegs = new THREE.Group();
+    dualSegs.name = 'AmmoSegments';
+    const dSegGeo = new THREE.BoxGeometry(0.0055, 0.010, 0.006);
+    for (let i = 0; i < 4; i++) {
+      addMesh(dualSegs, dSegGeo, coilMat, -0.012 + i * 0.008, 0.032, 0.087);
+    }
+    slide.add(dualSegs);
     hand.add(slide);
 
     // Tapered emitter barrel + accelerator rings

@@ -1,5 +1,21 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DefaultOperatorController, OPERATOR_CHARACTER_METADATA } from './defaultOperatorCharacter';
+import {
+  FirstPersonArmsController,
+  WEAPON_GRIP_PROFILES,
+  getWeaponGripProfile,
+} from './firstPersonArms';
+import {
+  PhysicalAmmoSyncReport,
+  evaluateInspectAnimation,
+  evaluateReloadAnimation,
+  getWeaponFamilyProfile,
+  getWeaponInspectDuration,
+  syncDualPistolPhysicalAmmo,
+  syncWeaponPhysicalAmmo,
+} from './weaponAnimations';
 import {
   BuildableId,
   DualHand,
@@ -157,11 +173,13 @@ import {
   createDevTestBossConfig,
 } from './bossFramework';
 import {
+  auditEasterEggClearance,
   MapDebugVisFlags,
   MapDebugVisualizer,
   MapValidationReport,
   runAutomatedMapValidation,
 } from './mapDebug';
+import { QuestHintTier, resolveActiveQuestHint } from './questHints';
 import {
   XR9_AMMO_TYPE_LABEL,
   XR9_BOLT_MAX_LIFE,
@@ -242,6 +260,7 @@ import {
   GENESIS_CELL_A_INTERCOM_POS,
   GENESIS_CELL_B_INTERCOM_POS,
   GENESIS_ENCOUNTER_CONSOLE_POS,
+  GENESIS_INVESTIGATION_LOGS,
   GENESIS_TERMINAL_POS,
   GenesisDialogueBeat,
   GenesisExternalState,
@@ -278,6 +297,34 @@ import {
   runFinalChoiceValidation,
   SURVIVAL_RESUME_EVAC_POS,
 } from './finalChoice';
+import {
+  CinematicDialogueLine,
+  CinematicDirector,
+  CinematicEnvironmentFrame,
+  CinematicSequenceId,
+  runCinematicSyncValidation,
+} from './cinematicSystem';
+import {
+  CaptionEntry,
+  DialogueCaptionController,
+  normalizeSpeakerId,
+} from './captionSystem';
+import { LoadingScreenController } from './loadingScreen';
+import { renderDocumentViewerDom, renderQuestJournalDom } from './questJournal';
+import {
+  AUDIO_LOG_DEFS,
+  DossierCategoryId,
+  EnvironmentalEventKind,
+  FACILITY_DOCUMENT_DEFS,
+  FacilityDocumentDef,
+  WorldStorytellingManager,
+} from './worldStorytelling';
+import {
+  SubtitleBackground,
+  SubtitlePosition,
+  SubtitleSettings,
+  SubtitleSize,
+} from './types';
 
 interface Tracer {
   line: THREE.Line;
@@ -491,6 +538,9 @@ class ProjectAftermathGame {
   // Viewmodel hierarchy attached to camera
   private viewmodelPivot = new THREE.Group();
   private viewmodelMesh: THREE.Group | null = null;
+  private fpArmsCtrl = new FirstPersonArmsController();
+  private interactGestureTimer = 0;
+  private readonly interactGestureDuration = 0.34;
   private meleePivot = new THREE.Group();
   private meleeMesh: THREE.Group | null = null;
   private grenadePivot = new THREE.Group();
@@ -661,6 +711,8 @@ class ProjectAftermathGame {
   private normalThorneCtrl: ThorneCharacterController | null = null;
   private ascendantModelCtrl: ThorneAscendantModelController | null = null;
   private ascendantCtrl!: ThorneAscendantController;
+  // Phase 6.7.15: Approved Jian Loca full-body operator model for in-engine cinematics (hidden in 1P gameplay)
+  private jianCinematicCtrl: DefaultOperatorController | null = null;
   // Phase 6.7.9: THE FINAL CHOICE (COMPLETE THE STORY vs. CONTINUE SURVIVAL)
   private finalChoiceCtrl!: FinalChoiceController;
   private elFinalChoiceOverlay = document.getElementById('final-choice-overlay');
@@ -683,6 +735,24 @@ class ProjectAftermathGame {
   private elFcCineSpeaker = document.getElementById('fc-cine-speaker');
   private elFcCineDialogue = document.getElementById('fc-cine-dialogue');
   private elFcCineProgress = document.getElementById('fc-cine-progress');
+  // Phase 6.7.13: Original In-Engine Cutscene Director & Overlay Refs
+  private cinematicDirector!: CinematicDirector;
+  private cinematicEnvFrame: CinematicEnvironmentFrame | null = null;
+  private cineTintColor = new THREE.Color();
+  private cineFogTintColor = new THREE.Color();
+  private elCineOverlay = document.getElementById('cinematic-overlay');
+  private elCineQuestTag = document.getElementById('cine-quest-tag');
+  private elCineTitle = document.getElementById('cine-title');
+  private elCineBanner = document.getElementById('cine-banner');
+  private elCineSkipBtn = document.getElementById('cine-skip-btn') as HTMLButtonElement | null;
+  private elCineSkipVote = document.getElementById('cine-skip-vote');
+  private elCineSubPlate = document.getElementById('cine-subtitle-plate');
+  private elCineDlgSpeaker = document.getElementById('cine-dlg-speaker');
+  private elCineDlgText = document.getElementById('cine-dlg-text');
+  private elCineDlgMeta = document.getElementById('cine-dlg-meta');
+  private elCineProgressFill = document.getElementById('cine-progress-fill');
+  private elCineCutVeil = document.getElementById('cine-cut-veil');
+  private cineSavedJulianPos: { x: number; y: number; z: number; yaw: number } | null = null;
   private elGoGenesisBadge = document.getElementById('go-genesis-badge');
   private elGoHeaderStatus = document.getElementById('go-header-status');
   private elGoTitle = document.getElementById('go-title');
@@ -777,7 +847,9 @@ class ProjectAftermathGame {
   private reloading = false;
   private reloadMagSeatPlayed = false;
   private inspectTimer = 0;
-  private readonly inspectDuration = 2.2;
+  private inspectDuration = 2.4;
+  private inspectBlend = 0;
+  private lastPhysicalAmmoReport: PhysicalAmmoSyncReport | null = null;
   private adsBlend = 0;
   private adsOverride = false;
   private recoilOffset = 0;
@@ -887,6 +959,16 @@ class ProjectAftermathGame {
   private elQuestTracker = document.getElementById('hud-quest-tracker')!;
   private elQuestTitle = document.getElementById('hud-quest-title')!;
   private elQuestStep = document.getElementById('hud-quest-step')!;
+  private elQuestHintBtn = document.getElementById('hud-quest-hint-btn');
+  private elQuestHintTier = document.getElementById('hud-quest-hint-tier');
+  private elQuestHintText = document.getElementById('hud-quest-hint-text');
+  private elBbFreqModal = document.getElementById('bb-freq-modal');
+  private elBbFreqStatus = document.getElementById('bb-freq-status');
+  private elBbFreqSubmitBtn = document.getElementById('bb-freq-submit-btn');
+  private elBbFreqCloseBtn = document.getElementById('bb-freq-close-btn');
+  private questHintTier: QuestHintTier = 0;
+  private lastHintStageKey = '';
+  private bbFreqModalOpen = false;
   private elEchoLog = document.getElementById('echo-terminal-log')!;
   private elEchoHead = document.getElementById('echo-terminal-head')!;
   private elEchoBody = document.getElementById('echo-terminal-body')!;
@@ -963,15 +1045,38 @@ class ProjectAftermathGame {
   private elValMasterVol = document.getElementById('val-master-vol')!;
   private elOptAmbientVol = document.getElementById('opt-ambient-vol') as HTMLInputElement;
   private elValAmbientVol = document.getElementById('val-ambient-vol')!;
+  private elOptDialogueVol = document.getElementById('opt-dialogue-vol') as HTMLInputElement | null;
+  private elValDialogueVol = document.getElementById('val-dialogue-vol');
+  private elOptSubtitles = document.getElementById('opt-subtitles');
   private elOptMuteAudio = document.getElementById('opt-mute-audio')!;
   private elTabBtnControls = document.getElementById('tab-btn-controls')!;
   private elTabBtnAudio = document.getElementById('tab-btn-audio')!;
+  private elTabBtnSubtitles = document.getElementById('tab-btn-subtitles');
   private elTabBtnGraphics = document.getElementById('tab-btn-graphics')!;
   private elTabBtnMobile = document.getElementById('tab-btn-mobile')!;
   private elPanelControls = document.getElementById('settings-panel-controls')!;
   private elPanelAudio = document.getElementById('settings-panel-audio')!;
+  private elPanelSubtitles = document.getElementById('settings-panel-subtitles');
   private elPanelGraphics = document.getElementById('settings-panel-graphics')!;
   private elPanelMobile = document.getElementById('settings-panel-mobile')!;
+  private elOptSubEnabled = document.getElementById('opt-sub-enabled');
+  private elOptSubSize = document.getElementById('opt-sub-size') as HTMLSelectElement | null;
+  private elOptSubSpeakers = document.getElementById('opt-sub-speakers');
+  private elOptSubBg = document.getElementById('opt-sub-bg') as HTMLSelectElement | null;
+  private elOptSubPos = document.getElementById('opt-sub-pos') as HTMLSelectElement | null;
+  private elSubPreviewBox = document.getElementById('sub-preview-box');
+  private elSubPreviewSpeaker = document.getElementById('sub-preview-speaker');
+  private elTitlePresetLabel = document.getElementById('title-preset-label');
+  private elQuestJournal = document.getElementById('quest-journal-overlay');
+  private captionCtrl = new DialogueCaptionController();
+  private worldStorytelling: WorldStorytellingManager | null = null;
+  private questJournalTab: DossierCategoryId = 'protocols';
+  private documentViewerOpen = false;
+  private documentViewerOpenedFromJournal = false;
+  private loadingCtrl = new LoadingScreenController();
+  private questJournalOpen = false;
+  private questJournalOpenedFromPause = false;
+  private startInProgress = false;
   private elOperatorPortrait = document.getElementById('hud-operator-portrait');
   private elFragDisc = document.getElementById('hud-frag-disc');
   private elSpecialWrap = document.getElementById('hud-special-wrap');
@@ -1006,7 +1111,7 @@ class ProjectAftermathGame {
     isRevive: false,
     revivePct: 0,
   };
-  private settingsTab: 'controls' | 'graphics' | 'audio' | 'mobile' = 'graphics';
+  private settingsTab: 'controls' | 'graphics' | 'audio' | 'subtitles' | 'mobile' = 'graphics';
   private pausePendingConfirm: 'restart' | 'mainmenu' | null = null;
   private lastHudRound = -1;
   private lastHudPoints = -1;
@@ -1142,6 +1247,19 @@ class ProjectAftermathGame {
     this.debugProjectileGroup.visible = false;
 
     this.devController = new DevModeController(this.createDevBridge());
+    this.worldStorytelling = new WorldStorytellingManager({
+      scene: this.scene,
+      sound: this.sound,
+      captions: this.captionCtrl,
+      onDiscoveryChanged: () => {
+        if (this.questJournalOpen) this.refreshQuestJournalUi();
+      },
+      onDocumentOpenRequest: (doc) => {
+        this.openDocumentViewer(doc, false);
+      },
+    });
+    this.worldStorytelling.setGraphicsPreset(this.settings.graphics.preset);
+    this.registerStorytellingDevTab();
     this.bindInputs();
     this.renderSettingsUI();
     this.refreshKeybindLabels();
@@ -1194,6 +1312,7 @@ class ProjectAftermathGame {
           this.showToast('CANNOT DEPLOY (CRAFT AT WORKBENCH OR CLEAR SPACE)');
         }
       },
+      triggerInspect: () => this.tryStartInspectWeapon(),
       triggerPause: () => this.pauseGame(),
       toggleScoreboard: () => {
         if (this.screen !== 'playing') return;
@@ -1246,7 +1365,13 @@ class ProjectAftermathGame {
       .catch(() => {});
     this.applySettings();
 
-    this.facility = await buildFacilityMap(this.scene);
+    const fpLoader = new GLTFLoader();
+    const [facility] = await Promise.all([
+      buildFacilityMap(this.scene),
+      this.fpArmsCtrl.loadModels(fpLoader),
+    ]);
+    this.facility = facility;
+    this.fpArmsCtrl.applyGraphicsSettings(this.settings.graphics);
     this.exteriorWeather = new ExteriorWeatherSystem(this.scene);
     this.lightingCtrl = new LightingController(this.renderer, this.scene, this.facility);
     this.vfxMgr = new CinematicVfxManager(
@@ -1369,7 +1494,7 @@ class ProjectAftermathGame {
         const spawnSource =
           z.spawnSource ??
           (z.questTag ? 'quest' : z.type === 'ember_hound' ? (this.isSpecialRound ? 'special_round' : 'round') : 'round');
-        this.harvesterMgr.recordAuthoritativeEnemyDefeat({
+        const hRes = this.harvesterMgr.recordAuthoritativeEnemyDefeat({
           enemyId: z.id,
           enemyType: z.type,
           spawnSource,
@@ -1380,6 +1505,11 @@ class ProjectAftermathGame {
           isSpecialRound: this.isSpecialRound,
           killerPlayerId: 'local',
         });
+        if (hRes.justCompleted) {
+          const completedCount = this.harvesterMgr.getCompletedCount();
+          this.genesisMgr?.notifyHarvesterCompleted(completedCount);
+          this.facility?.subLevelZero?.environmentalReactions.setHarvesterEscalation(completedCount);
+        }
       }
       if (this.xr9QuestMgr) {
         const qRes = this.xr9QuestMgr.recordEnemyDefeatForQuests(z.id, z.type, 'local');
@@ -1506,13 +1636,23 @@ class ProjectAftermathGame {
         onAudioCue: (cue) => {
           this.sound.playOverloadedCue(cue);
         },
+        onTransformationStarted: () => {
+          this.startInEngineCinematic('genesis_vance_cell_breach_transform');
+        },
+        onPhaseShift: (_idx, phaseName) => {
+          this.sound.playBossPhaseStinger('vance');
+          this.showToast(`VANCE — ${phaseName}`);
+        },
         onSanctumUnlocked: () => {
           this.openDoors.add(SANCTUM_DOOR_ID);
-          this.facility?.subLevelZero?.setSanctumUnlocked(true);
           this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
           this.genesisMgr?.markOverloadedDefeated();
-          this.showToast('OBSERVATION SANCTUM UNLOCKED — PROCEED TO RESEARCH OPERATIONS BULKHEAD');
-          this.devController?.log('info', 'OVERLOADED', 'Vance stabilized — Observation Sanctum unlocked.');
+          this.devController?.log('info', 'OVERLOADED', 'Vance stabilized — launching Vance-to-Thorne Sanctum Reveal cinematic.');
+          const played = this.startInEngineCinematic('genesis_vance_aftermath_to_sanctum');
+          if (!played) {
+            this.facility?.subLevelZero?.setSanctumUnlocked(true);
+            this.showToast('OBSERVATION SANCTUM UNLOCKED — PROCEED TO RESEARCH OPERATIONS BULKHEAD');
+          }
           this.updateHUD();
         },
         onEncounterStageChanged: (next, prev) => {
@@ -1525,12 +1665,20 @@ class ProjectAftermathGame {
         onToast: (msg) => this.showToast(msg),
       }
     );
-    // Phase 6.7.8: Approved normal Dr. Aris Thorne overlooking Testing Chamber inside Observation Sanctum
+    // Phase 6.7.15: Approved Jian Loca full-body operator model for in-engine cinematics (strictly hidden during 1P play)
+    this.jianCinematicCtrl = new DefaultOperatorController(new THREE.Vector3(0, 0, 0), 0);
+    this.jianCinematicCtrl.group.visible = false;
+    this.scene.add(this.jianCinematicCtrl.group);
+    this.jianCinematicCtrl.loadModels(new GLTFLoader()).catch(() => {});
+
+    // Phase 6.7.8 / 6.7.15: Approved normal Dr. Aris Thorne physically occupying Observation Sanctum
     this.normalThorneCtrl = new ThorneCharacterController(
       new THREE.Vector3(ASCENDANT_SPAWN_POS.x, ASCENDANT_SPAWN_POS.y, ASCENDANT_SPAWN_POS.z),
       -Math.PI / 2
     );
+    this.normalThorneCtrl.group.visible = true;
     this.scene.add(this.normalThorneCtrl.group);
+    this.normalThorneCtrl.loadModels(new GLTFLoader()).catch(() => {});
     this.ascendantModelCtrl = new ThorneAscendantModelController(this.scene);
     this.ascendantCtrl = new ThorneAscendantController(
       this.bossMgr,
@@ -1561,6 +1709,12 @@ class ProjectAftermathGame {
             this.genesisMgr?.markAscendantStarted();
           }
           this.updateHUD();
+        },
+        onTransformationStarted: () => {
+          this.startInEngineCinematic('genesis_thorne_x12_transform');
+        },
+        onFinalPurgeTriggered: () => {
+          this.startInEngineCinematic('genesis_ascendant_purge_reveal');
         },
         onAscendantDefeated: () => {
           this.genesisMgr?.markAscendantDefeated();
@@ -1596,13 +1750,19 @@ class ProjectAftermathGame {
         this.handleFinalChoiceOutcomeCommitted(outcome);
       },
       onCinematicBeatChanged: (beat, index, total) => {
-        this.renderFinalChoiceCinematic(beat, index, total);
+        // When in-engine 3D ending cinematic is active, keep the opaque card hidden so the live 3D scene renders cleanly
+        if (!this.cinematicDirector?.isActive()) {
+          this.renderFinalChoiceCinematic(beat, index, total);
+        }
       },
       onCinematicFinished: (outcome) => {
-        this.handleFinalChoiceCinematicFinished(outcome);
+        if (!this.cinematicDirector?.isActive()) {
+          this.handleFinalChoiceCinematicFinished(outcome);
+        }
       },
       onToast: (msg) => this.showToast(msg),
     });
+    this.initCinematicDirector();
     this.bindFinalChoiceUiEvents();
     this.refreshGenesisLoreUi();
     loadGenesisCompletionRecordAsync()
@@ -1660,7 +1820,14 @@ class ProjectAftermathGame {
     }
     this.sound.setMasterVolume(this.settings.masterVolume);
     this.sound.setAmbientVolume(this.settings.ambientVolume);
+    this.sound.setDialogueVolume(this.settings.dialogueVolume);
     this.sound.setMuted(this.settings.muted);
+    this.settings.subtitlesEnabled = this.settings.subtitles.enabled;
+    this.captionCtrl.applySettings(this.settings.subtitles);
+    if (!this.settings.subtitlesEnabled) {
+      this.elGenesisDlgBox?.classList.remove('visible');
+      this.elCineSubPlate?.classList.add('hidden');
+    }
     if (window.game) {
       window.game.state.audio = this.sound.getAudioState();
     }
@@ -1668,6 +1835,9 @@ class ProjectAftermathGame {
 
   private applyGraphicsSettings(): void {
     const g = this.settings.graphics;
+    if (this.elTitlePresetLabel) {
+      this.elTitlePresetLabel.textContent = getPresetLabel(g.preset);
+    }
     if (this.graphicsPipeline) {
       this.graphicsPipeline.applySettings(
         g,
@@ -1696,7 +1866,11 @@ class ProjectAftermathGame {
     this.facility?.julian?.applyGraphicsSettings(g);
     this.normalThorneCtrl?.applyGraphicsSettings(g);
     this.ascendantModelCtrl?.applyGraphicsSettings(g);
+    this.jianCinematicCtrl?.applyGraphicsSettings(g);
+    this.fpArmsCtrl.applyGraphicsSettings(g);
+    this.worldStorytelling?.setGraphicsPreset(g.preset);
     this.harvesterMgr?.setGraphicsPreset(g.preset);
+    this.cinematicDirector?.setGraphicsPreset(g.preset);
     this.elFpsHud.classList.toggle('visible', g.showFpsCounter);
     this.fpsHudUpdateTimer = 1;
     if (g.showFpsCounter) {
@@ -2012,19 +2186,24 @@ class ProjectAftermathGame {
     }
   }
 
-  private setSettingsTab(tab: 'controls' | 'graphics' | 'audio' | 'mobile'): void {
+  private setSettingsTab(tab: 'controls' | 'graphics' | 'audio' | 'subtitles' | 'mobile'): void {
     this.settingsTab = tab;
     this.elTabBtnControls.classList.toggle('active', tab === 'controls');
     this.elTabBtnAudio.classList.toggle('active', tab === 'audio');
+    this.elTabBtnSubtitles?.classList.toggle('active', tab === 'subtitles');
     this.elTabBtnGraphics.classList.toggle('active', tab === 'graphics');
     this.elTabBtnMobile.classList.toggle('active', tab === 'mobile');
     this.elPanelControls.classList.toggle('active', tab === 'controls');
     this.elPanelAudio.classList.toggle('active', tab === 'audio');
+    this.elPanelSubtitles?.classList.toggle('active', tab === 'subtitles');
     this.elPanelGraphics.classList.toggle('active', tab === 'graphics');
     this.elPanelMobile.classList.toggle('active', tab === 'mobile');
   }
 
-  private openSettings(returnTo: 'title' | 'paused', initialTab: 'controls' | 'graphics' | 'audio' | 'mobile' = 'graphics'): void {
+  private openSettings(
+    returnTo: 'title' | 'paused',
+    initialTab: 'controls' | 'graphics' | 'audio' | 'subtitles' | 'mobile' = 'graphics'
+  ): void {
     this.settingsOpen = true;
     this.settingsReturnScreen = returnTo;
     this.rebindingAction = null;
@@ -2051,6 +2230,277 @@ class ProjectAftermathGame {
     }
   }
 
+  private renderSubtitleSettingsUI(): void {
+    const sub = this.settings.subtitles;
+    if (this.elOptSubEnabled) {
+      this.elOptSubEnabled.textContent = sub.enabled ? 'ON' : 'OFF';
+      this.elOptSubEnabled.classList.toggle('listening', sub.enabled);
+    }
+    if (this.elOptSubSize) this.elOptSubSize.value = sub.size;
+    if (this.elOptSubSpeakers) {
+      this.elOptSubSpeakers.textContent = sub.showSpeakerNames ? 'ON' : 'OFF';
+      this.elOptSubSpeakers.classList.toggle('listening', sub.showSpeakerNames);
+    }
+    if (this.elOptSubBg) this.elOptSubBg.value = sub.background;
+    if (this.elOptSubPos) this.elOptSubPos.value = sub.position;
+    if (this.elSubPreviewBox) {
+      this.elSubPreviewBox.dataset.size = sub.size;
+      this.elSubPreviewBox.dataset.bg = sub.background;
+      this.elSubPreviewBox.style.opacity = sub.enabled ? '1' : '0.35';
+    }
+    if (this.elSubPreviewSpeaker) {
+      this.elSubPreviewSpeaker.style.display = sub.showSpeakerNames ? 'inline' : 'none';
+    }
+  }
+
+  private refreshQuestJournalUi(): void {
+    if (!this.questJournalOpen || !this.elQuestJournal) return;
+    const snap = this.worldStorytelling?.getSnapshot();
+    renderQuestJournalDom(
+      {
+        powerOn: this.powerOn,
+        echoStarted: this.echoStarted,
+        echoCompleted: this.echoCompleted,
+        echoCluesFound: this.echoCluesFound.size,
+        echoCluesTotal: this.facility?.projectEcho?.clues?.length ?? 3,
+        blackbox: this.blackboxState,
+        genesis: this.genesisMgr ? this.genesisMgr.getSnapshot(this.getGenesisExternalState()) : null,
+        vanceDefeated: this.overloadedCtrl?.isDefeatedPermanently() ?? false,
+        thorneDefeated: this.ascendantCtrl?.isDefeatedPermanently() ?? false,
+        hintBundle: this.getActiveQuestHintBundle(),
+        hintTier: this.questHintTier,
+        hudTrackerVisible: this.questTrackerVisible,
+        activeTab: this.questJournalTab,
+        discoveredAudioLogIds: new Set(snap?.discoveredAudioLogIds ?? []),
+        discoveredDocumentIds: new Set(snap?.discoveredDocumentIds ?? []),
+        activeAudioLogId: snap?.activeAudioLogId ?? null,
+      },
+      {
+        onSelectTier: (tier) => {
+          this.setQuestHintTier(tier);
+          this.refreshQuestJournalUi();
+        },
+        onSelectTab: (tab) => {
+          this.questJournalTab = tab;
+          this.refreshQuestJournalUi();
+        },
+        onPlayOrStopAudioLog: (logId) => {
+          this.sound.unlock();
+          this.worldStorytelling?.interactWithAudioLog(logId);
+          this.refreshQuestJournalUi();
+        },
+        onOpenDocument: (docId) => {
+          const doc = FACILITY_DOCUMENT_DEFS.find((d) => d.id === docId);
+          if (doc) {
+            this.openDocumentViewer(doc, true);
+          }
+        },
+      }
+    );
+  }
+
+  private openDocumentViewer(doc: FacilityDocumentDef, fromJournal = false): void {
+    this.documentViewerOpen = true;
+    this.documentViewerOpenedFromJournal = fromJournal;
+    this.activeInputs.clear();
+    this.mobileCtrl?.clearAllInputs();
+    if (this.controls.isLocked) {
+      this.controls.unlock();
+    }
+    renderDocumentViewerDom(doc);
+  }
+
+  private closeDocumentViewer(): void {
+    if (!this.documentViewerOpen) return;
+    this.documentViewerOpen = false;
+    this.worldStorytelling?.closeDocumentViewer();
+    renderDocumentViewerDom(null);
+    if (!this.documentViewerOpenedFromJournal && !this.questJournalOpen && this.screen === 'playing' && !this.mobileCtrl?.isActive()) {
+      this.safeLockPointer();
+    }
+    this.documentViewerOpenedFromJournal = false;
+  }
+
+  private registerStorytellingDevTab(): void {
+    this.devController.registerCustomTab({
+      id: 'world_lore',
+      label: 'WORLD / LORE',
+      render: (container) => {
+        const ws = this.worldStorytelling;
+        if (!ws) return;
+        const snap = ws.getSnapshot();
+        const curZone = this.facility.getZoneAt(this.playerX, this.playerZ);
+        const ambProfile = this.sound.getDepartmentAmbientProfile(curZone);
+
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
+
+        // Section 1: Summary & Quick Actions
+        const s1 = document.createElement('div');
+        s1.className = 'dev-section';
+        s1.innerHTML = `<div class="dev-section-title">PHASE 6.7.18 // WORLD IMMERSION & STORYTELLING</div>
+          <div style="font-size:11.5px;color:#b8c8d4;margin-bottom:8px;">
+            Audio Logs: <b>${snap.discoveredAudioLogIds.length}/${snap.totalAudioLogs}</b> |
+            Documents: <b>${snap.discoveredDocumentIds.length}/${snap.totalDocuments}</b> |
+            Active Tape: <b>${snap.activeAudioLogId ?? 'NONE'}</b><br/>
+            Department Ambience: <b>${ambProfile.label}</b> (${ambProfile.description})<br/>
+            Next Reactivity Event: <b>${snap.nextEventCooldownSec}s</b> | History: <b>${snap.eventHistoryCount}</b>
+            ${snap.lastEvent ? ` | Last: <b>${snap.lastEvent.kind}</b> (${snap.lastEvent.zone})` : ''}
+          </div>`;
+
+        const quickRow = document.createElement('div');
+        quickRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+        const mkBtn = (label: string, onClick: () => void, accent = false) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `dev-btn sm${accent ? ' accent' : ''}`;
+          b.textContent = label;
+          b.onclick = onClick;
+          return b;
+        };
+        quickRow.appendChild(
+          mkBtn('UNLOCK ALL LORE', () => {
+            ws.unlockAllDiscoveriesDev();
+            this.devController.onPanelOpened();
+          }, true)
+        );
+        quickRow.appendChild(
+          mkBtn('STOP ACTIVE TAPE', () => {
+            ws.stopActiveAudioLog(true);
+            this.devController.onPanelOpened();
+          })
+        );
+        quickRow.appendChild(
+          mkBtn(snap.autoEventsEnabled ? 'AUTO EVENTS: ON' : 'AUTO EVENTS: OFF', () => {
+            ws.setAutoEventsEnabled(!snap.autoEventsEnabled);
+            this.devController.onPanelOpened();
+          })
+        );
+        quickRow.appendChild(
+          mkBtn('OPEN DOSSIER [J]', () => {
+            this.toggleDeveloperPanel(false);
+            this.openQuestJournal(false);
+          })
+        );
+        s1.appendChild(quickRow);
+        wrap.appendChild(s1);
+
+        // Section 2: Environmental Events Trigger
+        const sEv = document.createElement('div');
+        sEv.className = 'dev-section';
+        sEv.innerHTML = '<div class="dev-section-title">ENVIRONMENTAL REACTIVITY EVENTS (TEST TRIGGERS)</div>';
+        const evRow = document.createElement('div');
+        evRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+        const evKinds: EnvironmentalEventKind[] = [
+          'distant_machinery',
+          'fluorescent_flicker',
+          'emergency_indicator',
+          'pa_radio_fragment',
+          'display_state_shift',
+          'sealed_bulkhead_knock',
+        ];
+        for (const k of evKinds) {
+          evRow.appendChild(
+            mkBtn(k.replace(/_/g, ' ').toUpperCase(), () => {
+              this.sound.unlock();
+              const rec = ws.triggerEnvironmentalEvent(k, curZone, this.round, true);
+              this.showToast(`ENV EVENT: ${rec.kind.toUpperCase()}`);
+              this.devController.onPanelOpened();
+            })
+          );
+        }
+        sEv.appendChild(evRow);
+        wrap.appendChild(sEv);
+
+        // Section 3: Audio Logs (Teleport + Play)
+        const sLogs = document.createElement('div');
+        sLogs.className = 'dev-section';
+        sLogs.innerHTML = '<div class="dev-section-title">OPTIONAL AUDIO LOGS (10 STATIONS)</div>';
+        for (const log of AUDIO_LOG_DEFS) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid rgba(255,255,255,0.06);font-size:11px;';
+          const disc = ws.isAudioLogDiscovered(log.id);
+          row.innerHTML = `<span><b>${log.code}</b> — ${log.speakerName} (${log.sectorLabel}) ${disc ? '<span style="color:#6ce89e;">[FOUND]</span>' : ''}</span>`;
+          const btns = document.createElement('div');
+          btns.style.cssText = 'display:flex;gap:4px;';
+          btns.appendChild(
+            mkBtn('TP', () => {
+              this.teleportToCoords(log.teleportPos.x, log.teleportPos.z, log.teleportPos.yaw);
+              this.toggleDeveloperPanel(false);
+            })
+          );
+          btns.appendChild(
+            mkBtn(snap.activeAudioLogId === log.id ? 'STOP' : 'PLAY', () => {
+              this.sound.unlock();
+              ws.interactWithAudioLog(log.id);
+              this.devController.onPanelOpened();
+            })
+          );
+          row.appendChild(btns);
+          sLogs.appendChild(row);
+        }
+        wrap.appendChild(sLogs);
+
+        // Section 4: Classified Documents (Teleport + Open)
+        const sDocs = document.createElement('div');
+        sDocs.className = 'dev-section';
+        sDocs.innerHTML = '<div class="dev-section-title">CLASSIFIED DOCUMENTS (14 PHYSICAL RECORDS)</div>';
+        for (const doc of FACILITY_DOCUMENT_DEFS) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid rgba(255,255,255,0.06);font-size:11px;';
+          const disc = ws.isDocumentDiscovered(doc.id);
+          row.innerHTML = `<span><b>${doc.code}</b> — ${doc.title} (${doc.sectorLabel}) ${disc ? '<span style="color:#72d2e6;">[FOUND]</span>' : ''}</span>`;
+          const btns = document.createElement('div');
+          btns.style.cssText = 'display:flex;gap:4px;';
+          btns.appendChild(
+            mkBtn('TP', () => {
+              this.teleportToCoords(doc.teleportPos.x, doc.teleportPos.z, doc.teleportPos.yaw);
+              this.toggleDeveloperPanel(false);
+            })
+          );
+          btns.appendChild(
+            mkBtn('READ', () => {
+              this.toggleDeveloperPanel(false);
+              ws.interactWithDocument(doc.id);
+            })
+          );
+          row.appendChild(btns);
+          sDocs.appendChild(row);
+        }
+        wrap.appendChild(sDocs);
+
+        container.appendChild(wrap);
+      },
+    });
+  }
+
+  private openQuestJournal(fromPause = false): void {
+    if (this.screen !== 'playing' && this.screen !== 'paused') return;
+    this.questJournalOpen = true;
+    this.questJournalOpenedFromPause = fromPause;
+    this.activeInputs.clear();
+    this.mobileCtrl?.clearAllInputs();
+    if (fromPause) {
+      this.elPause.classList.remove('visible');
+    } else if (this.controls.isLocked) {
+      this.controls.unlock();
+    }
+    this.elQuestJournal?.classList.add('visible');
+    this.refreshQuestJournalUi();
+  }
+
+  private closeQuestJournal(): void {
+    if (!this.questJournalOpen) return;
+    this.questJournalOpen = false;
+    this.elQuestJournal?.classList.remove('visible');
+    if (this.questJournalOpenedFromPause && this.screen === 'paused') {
+      this.elPause.classList.add('visible');
+    } else if (this.screen === 'playing' && !this.mobileCtrl?.isActive()) {
+      this.safeLockPointer();
+    }
+    this.questJournalOpenedFromPause = false;
+  }
+
   private renderSettingsUI(): void {
     this.elOptSens.value = String(this.settings.sensitivity);
     this.elValSens.textContent = this.settings.sensitivity.toFixed(2);
@@ -2064,11 +2514,21 @@ class ProjectAftermathGame {
     this.elValMasterVol.textContent = `${Math.round(this.settings.masterVolume * 100)}%`;
     this.elOptAmbientVol.value = this.settings.ambientVolume.toFixed(2);
     this.elValAmbientVol.textContent = `${Math.round(this.settings.ambientVolume * 100)}%`;
+    if (this.elOptDialogueVol) this.elOptDialogueVol.value = this.settings.dialogueVolume.toFixed(2);
+    if (this.elValDialogueVol) this.elValDialogueVol.textContent = `${Math.round(this.settings.dialogueVolume * 100)}%`;
+    if (this.elOptSubtitles) {
+      this.elOptSubtitles.textContent = this.settings.subtitles.enabled ? 'ON' : 'OFF';
+      this.elOptSubtitles.classList.toggle('listening', this.settings.subtitles.enabled);
+    }
+    this.renderSubtitleSettingsUI();
     this.elOptMuteAudio.textContent = this.settings.muted ? 'MUTED' : 'OFF';
     this.elOptMuteAudio.classList.toggle('listening', this.settings.muted);
 
     // Graphics controls sync
     const g = this.settings.graphics;
+    if (this.elTitlePresetLabel) {
+      this.elTitlePresetLabel.textContent = getPresetLabel(g.preset);
+    }
     document.querySelectorAll<HTMLButtonElement>('[data-gfx-preset]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.gfxPreset === g.preset);
     });
@@ -2214,13 +2674,17 @@ class ProjectAftermathGame {
     const titleSettingsBtn = document.getElementById('btn-title-settings')!;
     const titleControlsBtn = document.getElementById('btn-title-controls');
     const titleCreditsBtn = document.getElementById('btn-title-credits');
+    const titlePresetPillBtn = document.getElementById('btn-title-preset-pill');
     const creditsPanel = document.getElementById('credits-panel');
+    const pauseJournalBtn = document.getElementById('btn-pause-journal');
     const pauseSettingsBtn = document.getElementById('btn-pause-settings')!;
     const pauseControlsBtn = document.getElementById('btn-pause-controls');
     const pauseDevModeBtn = document.getElementById('btn-pause-devmode')!;
     const settingsBackBtn = document.getElementById('btn-settings-back')!;
     const settingsApplyBtn = document.getElementById('btn-settings-apply')!;
     const settingsResetBtn = document.getElementById('btn-settings-reset')!;
+    const qjCloseBtn = document.getElementById('qj-btn-close');
+    const qjHudTrackerBtn = document.getElementById('qj-btn-hud-tracker');
 
     const hidePauseConfirm = () => {
       this.pausePendingConfirm = null;
@@ -2228,14 +2692,26 @@ class ProjectAftermathGame {
     };
 
     startBtn.addEventListener('click', () => {
-      if (!this.ready) return;
+      if (!this.ready || this.startInProgress) return;
       this.sound.unlock();
-      this.startNewGame();
+      void this.launchMatchWithLoadingScreen();
     });
     resumeBtn.addEventListener('click', () => {
       hidePauseConfirm();
       this.sound.unlock();
       this.resumeGame();
+    });
+    pauseJournalBtn?.addEventListener('click', () => {
+      hidePauseConfirm();
+      this.openQuestJournal(true);
+    });
+    qjCloseBtn?.addEventListener('click', () => this.closeQuestJournal());
+    const docCloseBtn = document.getElementById('doc-v-close');
+    docCloseBtn?.addEventListener('click', () => this.closeDocumentViewer());
+    qjHudTrackerBtn?.addEventListener('click', () => {
+      this.questTrackerVisible = !this.questTrackerVisible;
+      this.updateHUD();
+      this.refreshQuestJournalUi();
     });
     pauseRestartBtn.addEventListener('click', () => {
       this.pausePendingConfirm = 'restart';
@@ -2257,19 +2733,21 @@ class ProjectAftermathGame {
       hidePauseConfirm();
       this.sound.unlock();
       if (action === 'restart') {
-        this.startNewGame();
+        void this.launchMatchWithLoadingScreen();
       } else if (action === 'mainmenu') {
         this.returnToMainMenu();
       }
     });
     restartBtn.addEventListener('click', () => {
+      if (this.startInProgress) return;
       this.sound.unlock();
-      this.startNewGame();
+      void this.launchMatchWithLoadingScreen();
     });
     gameoverMainMenuBtn?.addEventListener('click', () => {
       this.returnToMainMenu();
     });
     titleSettingsBtn.addEventListener('click', () => this.openSettings('title', 'graphics'));
+    titlePresetPillBtn?.addEventListener('click', () => this.openSettings('title', 'graphics'));
     titleControlsBtn?.addEventListener('click', () => this.openSettings('title', 'controls'));
     titleCreditsBtn?.addEventListener('click', () => {
       creditsPanel?.classList.toggle('visible');
@@ -2310,8 +2788,46 @@ class ProjectAftermathGame {
     // Settings tab switches
     this.elTabBtnControls.addEventListener('click', () => this.setSettingsTab('controls'));
     this.elTabBtnAudio.addEventListener('click', () => this.setSettingsTab('audio'));
+    this.elTabBtnSubtitles?.addEventListener('click', () => this.setSettingsTab('subtitles'));
     this.elTabBtnGraphics.addEventListener('click', () => this.setSettingsTab('graphics'));
     this.elTabBtnMobile.addEventListener('click', () => this.setSettingsTab('mobile'));
+
+    // Subtitle Settings controls (persisted immediately)
+    this.elOptSubEnabled?.addEventListener('click', () => {
+      const next = !this.settings.subtitles.enabled;
+      this.settings.subtitles.enabled = next;
+      this.settings.subtitlesEnabled = next;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+      this.renderSettingsUI();
+    });
+    this.elOptSubSize?.addEventListener('change', () => {
+      if (!this.elOptSubSize) return;
+      this.settings.subtitles.size = this.elOptSubSize.value as SubtitleSize;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+      this.renderSubtitleSettingsUI();
+    });
+    this.elOptSubSpeakers?.addEventListener('click', () => {
+      this.settings.subtitles.showSpeakerNames = !this.settings.subtitles.showSpeakerNames;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+      this.renderSubtitleSettingsUI();
+    });
+    this.elOptSubBg?.addEventListener('change', () => {
+      if (!this.elOptSubBg) return;
+      this.settings.subtitles.background = this.elOptSubBg.value as SubtitleBackground;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+      this.renderSubtitleSettingsUI();
+    });
+    this.elOptSubPos?.addEventListener('change', () => {
+      if (!this.elOptSubPos) return;
+      this.settings.subtitles.position = this.elOptSubPos.value as SubtitlePosition;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+      this.renderSubtitleSettingsUI();
+    });
 
     // Mobile Controls Settings bindings
     document.getElementById('btn-mob-open-editor')?.addEventListener('click', () => {
@@ -2503,6 +3019,23 @@ class ProjectAftermathGame {
       this.applySettings();
       savePlayerSettings(this.settings);
     });
+    this.elOptDialogueVol?.addEventListener('input', () => {
+      if (!this.elOptDialogueVol) return;
+      this.settings.dialogueVolume = Number(this.elOptDialogueVol.value);
+      if (this.elValDialogueVol) {
+        this.elValDialogueVol.textContent = `${Math.round(this.settings.dialogueVolume * 100)}%`;
+      }
+      this.applySettings();
+      savePlayerSettings(this.settings);
+    });
+    this.elOptSubtitles?.addEventListener('click', () => {
+      const next = !this.settings.subtitles.enabled;
+      this.settings.subtitles.enabled = next;
+      this.settings.subtitlesEnabled = next;
+      this.applySettings();
+      savePlayerSettings(this.settings);
+      this.renderSettingsUI();
+    });
     this.elOptMuteAudio.addEventListener('click', () => {
       this.settings.muted = !this.settings.muted;
       this.applySettings();
@@ -2622,12 +3155,22 @@ class ProjectAftermathGame {
       }
     }, { passive: true });
 
+    this.bindQuestHintAndFreqModal();
     window.addEventListener('keydown', (e) => {
       const code = e.code;
 
       if (this.devController.isRebindingShortcut()) {
         e.preventDefault();
         this.devController.handleShortcutRebindKey(code);
+        return;
+      }
+
+      if (this.cinematicDirector?.isActive()) {
+        if (code === 'Space' || code === 'Enter' || code === 'Escape') {
+          e.preventDefault();
+          this.cinematicDirector.requestSkip('local');
+          this.syncCinematicOverlayDom();
+        }
         return;
       }
 
@@ -2685,7 +3228,13 @@ class ProjectAftermathGame {
       }
 
       if (code === 'Escape') {
-        if (this.mobileCtrl?.isEditorOpen()) {
+        if (this.documentViewerOpen) {
+          this.closeDocumentViewer();
+        } else if (this.questJournalOpen) {
+          this.closeQuestJournal();
+        } else if (this.bbFreqModalOpen) {
+          this.closeBlackboxFreqModal();
+        } else if (this.mobileCtrl?.isEditorOpen()) {
           this.mobileCtrl.closeHudEditor(false);
         } else if (this.devPanelOpen) {
           this.toggleDeveloperPanel(false);
@@ -2699,13 +3248,36 @@ class ProjectAftermathGame {
         return;
       }
 
-      if (this.screen !== 'playing' || this.settingsOpen || this.devPanelOpen) return;
-
-      // Optional Quest Tracker toggle (J) & Deploy Crafted Buildable Equipment (B)
-      if (code === 'KeyJ') {
-        this.questTrackerVisible = !this.questTrackerVisible;
-        this.showToast(this.questTrackerVisible ? 'QUEST TRACKER ENABLED' : 'QUEST TRACKER HIDDEN');
+      if (this.documentViewerOpen && this.matchesAction(code, 'interact')) {
+        e.preventDefault();
+        this.closeDocumentViewer();
         return;
+      }
+
+      if (this.questJournalOpen && code === 'KeyJ') {
+        e.preventDefault();
+        this.closeQuestJournal();
+        return;
+      }
+
+      if (this.screen !== 'playing' || this.settingsOpen || this.devPanelOpen || this.questJournalOpen || this.documentViewerOpen) return;
+
+      // Polished Quest Journal toggle (J), Progressive 3-Tier Hint cycle (H), & Deploy Crafted Buildable Equipment (B)
+      if (code === 'KeyJ') {
+        e.preventDefault();
+        this.openQuestJournal(false);
+        return;
+      }
+      if (code === 'KeyH') {
+        this.cycleQuestHintTier();
+        return;
+      }
+      if (code === 'KeyT' && this.blackboxState.stage === 2 && !this.blackboxState.frequencyCalibrated) {
+        const fc = this.facility.blackbox.freqConsole;
+        if (Math.hypot(this.playerX - fc.x, this.playerZ - fc.z) <= 3.8) {
+          this.openBlackboxFreqModal();
+          return;
+        }
       }
       if (code === 'KeyB' && !this.downed && !this.devFlightMode && !this.devNoclipMode && this.buildableMgr) {
         if (this.tryDeployBuildableInFront()) {
@@ -2879,12 +3451,105 @@ class ProjectAftermathGame {
     return Boolean(this.getStatsFor(cur).dualWield);
   }
 
-  private startNewGame(): void {
+  /**
+   * Phase 6.7.14: Dedicated Atmospheric Loading Screen & Staged Initialization.
+   * Spreads heavy match-start work across frames and warms WebGL2 shaders/materials
+   * so pressing Start transitions smoothly into gameplay without first-frame stutter.
+   */
+  private async launchMatchWithLoadingScreen(): Promise<void> {
+    if (!this.ready || this.startInProgress) return;
+    this.startInProgress = true;
+    this.questJournalOpen = false;
+    this.elQuestJournal?.classList.remove('visible');
+    this.elTitle.classList.remove('visible');
+    this.elPause.classList.remove('visible');
+    this.elSettings.classList.remove('visible');
+    this.elGameOver.classList.remove('visible');
+    this.elHud.classList.remove('visible');
+
+    const tasks = [
+      {
+        id: 'nav_colliders',
+        label: 'CALIBRATING SECTOR COLLIDERS & NAVIGATION GRID',
+        weight: 20,
+        run: () => {
+          this.openDoors = new Set<string>();
+          this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
+        },
+      },
+      {
+        id: 'weapons_arms',
+        label: 'PREPARING ARSENAL & VIEWMODEL ASSETS',
+        weight: 20,
+        run: () => {
+          this.loadout = [createWeaponInstance('m9_pistol')];
+          this.activeSlot = 0;
+          this.meleeWeaponId = 'combat_knife';
+          this.rebuildViewmodel();
+          this.rebuildMeleeModel();
+        },
+      },
+      ...(!this.loadingCtrl.isShadersWarmed()
+        ? [
+            {
+              id: 'shader_warmup',
+              label: 'COMPILING WEBGL2 SHADERS & FACILITY MATERIALS',
+              weight: 40,
+              run: async () => {
+                this.camera.position.set(0, 1.65, 3.6);
+                this.camera.rotation.set(0, 0, 0, 'YXZ');
+                this.camera.updateMatrixWorld(true);
+                await this.graphicsPipeline.warmupShaders();
+                this.loadingCtrl.markShadersWarmed();
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'containment_init',
+        label: 'INITIALIZING CONTAINMENT SECTORS & ROUND 1',
+        weight: 20,
+        run: () => {
+          this.startNewGame(true);
+        },
+      },
+    ];
+
+    try {
+      await this.loadingCtrl.runStagedLoad({
+        mapName: 'SITE 09 // UNDERGROUND RESEARCH FACILITY',
+        modeLabel: this.gameMode === 'coop' ? 'CO-OP SURVIVAL PROTOCOL' : 'SOLO SURVIVAL PROTOCOL',
+        preset: this.settings.graphics.preset,
+        tasks,
+        onShowDialogue: (entry) => {
+          this.captionCtrl.show(entry);
+          this.sound.playDialogueVoiceCadence(
+            entry.speaker === 'THORNE' || entry.speaker === 'VANCE' || entry.speaker === 'JULIAN'
+              ? entry.speaker
+              : 'SYSTEM'
+          );
+        },
+        onFramePaint: () => {
+          this.graphicsPipeline?.render();
+        },
+      });
+    } finally {
+      this.startInProgress = false;
+    }
+  }
+
+  private startNewGame(fromStagedLoader = false): void {
     this.screen = 'playing';
     this.settingsOpen = false;
+    this.questJournalOpen = false;
+    this.elQuestJournal?.classList.remove('visible');
     this.rebindingAction = null;
     this.scoreboardVisible = false;
     this.activeInputs.clear();
+    if (!fromStagedLoader) {
+      this.loadingCtrl.forceHide();
+      this.captionCtrl.clear();
+    }
     this.points = 500;
     this.totalPointsEarned = 500;
     this.resetPointsFeedback();
@@ -2983,9 +3648,17 @@ class ProjectAftermathGame {
     this.xr9WorkbenchMgr.resetAll();
     this.xr9QuestMgr?.resetAll();
     this.genesisMgr?.reset();
+    this.facility?.subLevelZero?.environmentalReactions.resetAll();
+    this.worldStorytelling?.resetForNewMatch();
+    this.documentViewerOpen = false;
+    this.documentViewerOpenedFromJournal = false;
+    renderDocumentViewerDom(null);
     this.overloadedCtrl?.reset();
     this.ascendantCtrl?.reset();
     this.finalChoiceCtrl?.resetForNewMatch();
+    this.cinematicDirector?.forceStopAndResetForNewMatch();
+    this.cinematicEnvFrame = null;
+    this.elCineOverlay?.classList.remove('visible');
     this.elFinalChoiceOverlay?.classList.remove('visible');
     this.elFinalCineOverlay?.classList.remove('visible');
     this.facility?.julian?.relocateToPosition(
@@ -3042,8 +3715,10 @@ class ProjectAftermathGame {
     this.meleeAnimTimer = 0;
     this.meleeHitPending = false;
     this.meleePivot.visible = false;
-    this.rebuildViewmodel();
-    this.rebuildMeleeModel();
+    if (!fromStagedLoader) {
+      this.rebuildViewmodel();
+      this.rebuildMeleeModel();
+    }
     this.refreshKeybindLabels();
 
     // Reset facility doors, windows, power, data cores, ordnance locker, overclock station
@@ -3173,6 +3848,10 @@ class ProjectAftermathGame {
 
   private returnToMainMenu(): void {
     this.settingsOpen = false;
+    this.questJournalOpen = false;
+    this.elQuestJournal?.classList.remove('visible');
+    this.loadingCtrl.forceHide();
+    this.captionCtrl.clear();
     this.rebindingAction = null;
     this.devPanelOpen = false;
     this.pausePendingConfirm = null;
@@ -3201,7 +3880,10 @@ class ProjectAftermathGame {
   private pauseGame(): void {
     if (this.screen !== 'playing') return;
     this.screen = 'paused';
+    this.questJournalOpen = false;
+    this.elQuestJournal?.classList.remove('visible');
     this.sound.setPaused(true);
+    this.worldStorytelling?.setPaused(true);
     if (window.game) window.game.state.audio = this.sound.getAudioState();
     this.devPanelOpen = false;
     this.elDevPanel.classList.remove('visible');
@@ -3219,11 +3901,14 @@ class ProjectAftermathGame {
   private resumeGame(): void {
     if (this.screen !== 'paused') return;
     this.settingsOpen = false;
+    this.questJournalOpen = false;
+    this.elQuestJournal?.classList.remove('visible');
     this.rebindingAction = null;
     this.devPanelOpen = false;
     this.elDevPanel.classList.remove('visible');
     this.screen = 'playing';
     this.sound.setPaused(false);
+    this.worldStorytelling?.setPaused(false);
     if (window.game) window.game.state.audio = this.sound.getAudioState();
     this.elPause.classList.remove('visible');
     this.elSettings.classList.remove('visible');
@@ -3432,7 +4117,10 @@ class ProjectAftermathGame {
   ): void {
     const show = Boolean(beat);
     this.elFinalCineOverlay?.classList.toggle('visible', show);
-    if (!beat) return;
+    if (!beat) {
+      this.captionCtrl.clear('ending');
+      return;
+    }
 
     const snap = this.finalChoiceCtrl.getSnapshot();
     if (this.elFcCineTitle) this.elFcCineTitle.textContent = beat.title;
@@ -3440,6 +4128,14 @@ class ProjectAftermathGame {
     if (this.elFcCineMeta) this.elFcCineMeta.textContent = beat.meta || `STAGE ${index + 1} / ${total}`;
     if (this.elFcCineSpeaker) this.elFcCineSpeaker.textContent = beat.speaker;
     if (this.elFcCineDialogue) this.elFcCineDialogue.textContent = beat.dialogue;
+    this.captionCtrl.show({
+      id: `fc_ending_${index}_${beat.visualMode}`,
+      speaker: normalizeSpeakerId(beat.speaker),
+      speakerName: beat.speaker,
+      text: beat.dialogue,
+      context: 'ending',
+      priority: 3,
+    });
     if (this.elFcCineCode) {
       this.elFcCineCode.textContent =
         snap.selectedOutcome === 'complete_story'
@@ -3505,32 +4201,436 @@ class ProjectAftermathGame {
     return pkg;
   }
 
+  // =========================================================================
+  // PHASE 6.7.13: ORIGINAL IN-ENGINE CINEMATIC DIRECTOR INTEGRATION
+  // =========================================================================
+  private initCinematicDirector(): void {
+    this.cinematicDirector = new CinematicDirector({
+      onStart: (seq) => {
+        this.devController?.log('info', 'CINEMATIC', `Started sequence ${seq.id} (${seq.durationSec}s).`);
+        this.mobileCtrl?.clearAllInputs();
+        this.activeInputs.clear();
+        this.adsOverride = false;
+        this.viewmodelPivot.visible = false;
+        this.elHud.classList.remove('visible');
+        this.renderGenesisDialogue(null);
+        this.elEchoLog.classList.remove('visible');
+        this.elFinalCineOverlay?.classList.remove('visible');
+        this.elCineOverlay?.classList.add('visible');
+        if (this.elCineQuestTag) this.elCineQuestTag.textContent = seq.questTag;
+        if (this.elCineTitle) this.elCineTitle.textContent = seq.title;
+        this.syncCinematicOverlayDom();
+      },
+      onComplete: (seqId, skipped) => {
+        this.handleInEngineCinematicComplete(seqId, skipped);
+      },
+      onAudioCue: (cue) => {
+        this.sound.playCinematicCue(cue);
+      },
+      onDialogueChange: (line) => {
+        this.renderCinematicSubtitle(line);
+        if (line) {
+          this.sound.playDialogueVoiceCadence(line.speaker);
+          if (this.facility?.julian) {
+            if (line.speaker === 'JULIAN') {
+              this.facility.julian.setDialogueState(true, line.julianMood ?? 'determined');
+              this.facility.julian.triggerDialogueGesture(line.julianMood ?? 'determined');
+            } else if (line.julianMood) {
+              this.facility.julian.setDialogueState(false, line.julianMood);
+            }
+          }
+          if (this.normalThorneCtrl && line.speaker === 'THORNE' && this.normalThorneCtrl.group.visible) {
+            this.normalThorneCtrl.setDialogueState(true, line.thorneMood ?? 'analytical');
+            this.normalThorneCtrl.triggerDialogueGesture(line.thorneMood ?? 'analytical');
+          }
+        } else {
+          this.facility?.julian?.setDialogueState(false, 'composed');
+          this.normalThorneCtrl?.setDialogueState(false, 'composed');
+        }
+      },
+      onEnvironmentFrame: (env) => {
+        this.applyCinematicEnvironmentFrame(env);
+      },
+    });
+    this.cinematicDirector.setGraphicsPreset(this.settings.graphics.preset);
+    this.elCineSkipBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cinematicDirector?.requestSkip('local');
+      this.syncCinematicOverlayDom();
+    });
+  }
+
+  private startInEngineCinematic(id: CinematicSequenceId, allowReplay = false): boolean {
+    if (!this.cinematicDirector || this.screen !== 'playing') return false;
+    this.cinematicDirector.setGraphicsPreset(this.settings.graphics.preset);
+    return this.cinematicDirector.playSequence(
+      id,
+      {
+        cameraPos: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+        cameraQuat: {
+          x: this.camera.quaternion.x,
+          y: this.camera.quaternion.y,
+          z: this.camera.quaternion.z,
+          w: this.camera.quaternion.w,
+        },
+        cameraFov: this.settings.fov,
+        wasPointerLocked: Boolean(this.controls?.isLocked),
+        viewmodelVisible: this.viewmodelPivot.visible,
+        hudVisible: this.elHud.classList.contains('visible'),
+      },
+      { allowReplay }
+    );
+  }
+
+  private renderCinematicSubtitle(line: CinematicDialogueLine | null): void {
+    if (!line || !this.settings.subtitles.enabled) {
+      this.captionCtrl.clear('cinematic');
+      this.elCineSubPlate?.classList.add('hidden');
+      return;
+    }
+    this.captionCtrl.show({
+      id: line.id,
+      speaker: normalizeSpeakerId(line.speaker),
+      speakerName: line.speakerLabel,
+      text: line.text,
+      context: 'cinematic',
+      priority: 3,
+    });
+    if (this.elCineDlgSpeaker) this.elCineDlgSpeaker.textContent = line.speakerLabel;
+    if (this.elCineDlgText) this.elCineDlgText.textContent = line.text;
+    if (this.elCineDlgMeta) this.elCineDlgMeta.textContent = line.meta;
+  }
+
+  private syncCinematicOverlayDom(): void {
+    if (!this.cinematicDirector) return;
+    const snap = this.cinematicDirector.getSnapshot();
+    this.elCineOverlay?.classList.toggle('visible', snap.active);
+    if (!snap.active) return;
+    if (this.elCineBanner) this.elCineBanner.textContent = snap.bannerText;
+    if (this.elCineProgressFill) {
+      this.elCineProgressFill.style.width = `${Math.round(snap.progress * 100)}%`;
+    }
+    if (this.elCineCutVeil) {
+      this.elCineCutVeil.style.opacity = String(snap.cutFadeAlpha);
+    }
+    if (this.elCineSkipBtn) {
+      const isTouch = this.mobileCtrl?.isActive() ?? false;
+      if (snap.skipVote.mode === 'coop') {
+        this.elCineSkipBtn.textContent = `VOTE SKIP (${snap.skipVote.votes.length}/${snap.skipVote.requiredVotes})`;
+      } else {
+        this.elCineSkipBtn.textContent = isTouch ? 'SKIP' : 'SKIP [SPACE]';
+      }
+    }
+    if (this.elCineSkipVote) {
+      const showVote = snap.skipVote.mode === 'coop' && snap.skipVote.voteActive;
+      this.elCineSkipVote.classList.toggle('visible', showVote);
+      if (showVote) {
+        this.elCineSkipVote.textContent = `SKIP VOTE: ${snap.skipVote.votes.length}/${snap.skipVote.requiredVotes} (${snap.skipVote.timeoutRemainingSec.toFixed(1)}s)`;
+      }
+    }
+  }
+
+  private applyCinematicEnvironmentFrame(env: CinematicEnvironmentFrame): void {
+    this.cinematicEnvFrame = env.active ? env : null;
+    if (!env.active) {
+      if (this.jianCinematicCtrl) this.jianCinematicCtrl.group.visible = false;
+      return;
+    }
+    const t = performance.now() * 0.001;
+    const slz = this.facility?.subLevelZero;
+    if (slz) {
+      if (env.containmentMode) {
+        slz.setContainmentEnergyVisual(env.containmentMode, 0.8, t);
+      }
+      if (env.sanctumPylonMode) {
+        slz.setSanctumPylonVisual(env.sanctumPylonMode, 0.9, t);
+      }
+      if (env.sanctumDoorProgress !== null) {
+        slz.setSanctumDoorProgress(env.sanctumDoorProgress);
+      }
+    }
+
+    // Phase 6.7.17: Drive approved Jian Loca full-body model ONLY when explicitly directed (Ending A finale)
+    if (this.jianCinematicCtrl) {
+      if (env.jianFrame && env.jianFrame.visible) {
+        this.jianCinematicCtrl.group.visible = true;
+        this.jianCinematicCtrl.syncFromPlayerMotion(
+          {
+            position: { x: env.jianFrame.x, y: env.jianFrame.y, z: env.jianFrame.z },
+            yaw: env.jianFrame.yaw,
+            pitch: 0,
+            speed: env.jianFrame.speed,
+            stance: env.jianFrame.stance,
+            sprinting: false,
+            grounded: true,
+          },
+          0.016
+        );
+      } else {
+        this.jianCinematicCtrl.group.visible = false;
+      }
+    }
+
+    const seqId = this.cinematicDirector?.getActiveSequenceId();
+    const preset = this.settings.graphics.preset;
+
+    // Phase 6.7.17: Ensure Julian is cleanly staged at Starting Lab Safe Room for both Ending cinematics (including isolated DevMode replays)
+    if (
+      (seqId === 'genesis_ending_complete_story' || seqId === 'genesis_ending_continue_survival') &&
+      this.facility?.julian
+    ) {
+      const jPos = this.facility.julian.group.position;
+      const distFromSafeRoom = Math.hypot(jPos.x - JULIAN_SAFE_ROOM_POS.x, jPos.z - JULIAN_SAFE_ROOM_POS.z);
+      if (distFromSafeRoom > 0.5) {
+        if (!this.cineSavedJulianPos && !this.finalChoiceCtrl?.isOutcomeCommitted()) {
+          this.cineSavedJulianPos = {
+            x: jPos.x,
+            y: jPos.y,
+            z: jPos.z,
+            yaw: this.facility.julian.group.rotation.y,
+          };
+        }
+        this.facility.julian.relocateToPosition(
+          JULIAN_SAFE_ROOM_POS.x,
+          JULIAN_SAFE_ROOM_POS.y,
+          JULIAN_SAFE_ROOM_POS.z,
+          JULIAN_SAFE_ROOM_POS.yaw
+        );
+      }
+    }
+
+    // Phase 6.7.15 & 6.7.16: Continuous Vance Cell A breach, glass fracture/shatter & X-09 extraction animation
+    if (seqId === 'genesis_vance_cell_breach_transform' && env.vanceBreachFrame && this.facility?.vance) {
+      const vb = env.vanceBreachFrame;
+      this.facility.vance.setOverloadedBossMode(vb.phase !== 'confined');
+      this.facility.vance.updateOverloadedBossState({
+        dt: 0.016,
+        x: vb.x,
+        y: vb.y,
+        z: vb.z,
+        yaw: vb.yaw,
+        pose: vb.phase === 'emerging' ? 'instability' : 'transforming',
+        poseProgress: vb.shotProgress,
+        energyIntensity: vb.energy,
+        instabilityActive: vb.phase === 'extracting' || vb.phase === 'emerging',
+        hitFlash: vb.phase === 'failing' ? 0.25 : 0,
+      });
+      slz?.environmentalReactions.updateCellABreach(vb.phase, vb.shotProgress, t, preset, {
+        x: vb.x,
+        y: vb.y,
+        z: vb.z,
+      });
+    }
+
+    // Phase 6.7.17: Character continuity — guarantee normal Dr. Aris Thorne is visible (and ASCENDANT hidden) during Thorne Reveal
+    if (seqId === 'genesis_vance_aftermath_to_sanctum') {
+      if (this.normalThorneCtrl) this.normalThorneCtrl.group.visible = true;
+      if (this.ascendantModelCtrl) this.ascendantModelCtrl.setVisible(false);
+    }
+
+    // Phase 6.7.16 & 6.7.17: Continuous X-12 apparatus activation & normal Thorne -> ASCENDANT continuity across all Sanctum cinematics
+    if (seqId === 'genesis_thorne_x12_transform') {
+      const isTransformBeat = env.thorneTransformReveal && env.ascendantPose === 'transforming';
+      const isHandoffBeat = env.thorneTransformReveal && env.ascendantPose === 'shield_channel';
+      // Cross-reveal at midpoint of Beat 2 while refraction lens & harmonic lattice peak (zero opaque smoke!)
+      const showAscendant = isHandoffBeat || (isTransformBeat && env.thorneTransformProgress >= 0.36);
+
+      if (this.normalThorneCtrl) {
+        this.normalThorneCtrl.group.visible = !showAscendant;
+      }
+      if (this.ascendantModelCtrl) {
+        this.ascendantModelCtrl.setVisible(showAscendant);
+        if (showAscendant) {
+          this.ascendantModelCtrl.updateVisualState({
+            dt: 0.016,
+            x: ASCENDANT_SPAWN_POS.x,
+            y: ASCENDANT_SPAWN_POS.y,
+            z: ASCENDANT_SPAWN_POS.z,
+            yaw: -Math.PI / 2,
+            pose: env.ascendantPose ?? 'transforming',
+            poseProgress: env.thorneTransformProgress,
+            energyIntensity: 0.85 + env.thorneTransformProgress * 0.55,
+            shieldActive: env.ascendantPose === 'shield_channel',
+            shieldIntegrityRatio: 1.0,
+            tetheredToPylon: false,
+            coreExposed: env.ascendantPose === 'transforming',
+            hitFlash: 0,
+          });
+        }
+      }
+      slz?.environmentalReactions.updateThorneX12Apparatus(
+        isHandoffBeat ? 'active_combat' : isTransformBeat ? 'transforming' : 'prepare',
+        env.thorneTransformProgress,
+        t,
+        preset
+      );
+    } else if (
+      (seqId === 'genesis_ascendant_purge_reveal' || seqId === 'genesis_ending_complete_story') &&
+      env.thorneTransformReveal &&
+      env.ascendantPose
+    ) {
+      if (this.normalThorneCtrl) this.normalThorneCtrl.group.visible = false;
+      if (this.ascendantModelCtrl) {
+        this.ascendantModelCtrl.setVisible(true);
+        this.ascendantModelCtrl.updateVisualState({
+          dt: 0.016,
+          x: ASCENDANT_SPAWN_POS.x,
+          y: ASCENDANT_SPAWN_POS.y,
+          z: ASCENDANT_SPAWN_POS.z,
+          yaw: -Math.PI / 2,
+          pose: env.ascendantPose,
+          poseProgress: env.thorneTransformProgress,
+          energyIntensity: env.ascendantPose === 'defeated' ? 0.12 : 0.95,
+          shieldActive: false,
+          shieldIntegrityRatio: 0,
+          tetheredToPylon: env.ascendantPose === 'tethered',
+          coreExposed: env.ascendantPose === 'core_exposed',
+          hitFlash: 0,
+        });
+      }
+      slz?.environmentalReactions.updateThorneX12Apparatus(
+        env.sanctumPylonMode === 'stabilized' ? 'stabilized' : 'active_combat',
+        env.thorneTransformProgress,
+        t,
+        preset
+      );
+    } else if (slz) {
+      slz.environmentalReactions.updateThorneX12Apparatus(
+        env.sanctumPylonMode === 'stabilized'
+          ? 'stabilized'
+          : env.sanctumPylonMode === 'tethered' || env.sanctumPylonMode === 'ascendant_charge'
+            ? 'prepare'
+            : 'idle',
+        0.5,
+        t,
+        preset
+      );
+    }
+  }
+
+  private handleInEngineCinematicComplete(seqId: CinematicSequenceId, skipped: boolean): void {
+    this.devController?.log('info', 'CINEMATIC', `Completed ${seqId} (skipped=${skipped}).`);
+    this.cinematicEnvFrame = null;
+    if (this.jianCinematicCtrl) {
+      this.jianCinematicCtrl.group.visible = false;
+    }
+    if (this.elCineCutVeil) {
+      this.elCineCutVeil.style.opacity = '0';
+    }
+    if (this.cineSavedJulianPos && !this.finalChoiceCtrl?.isOutcomeCommitted() && this.facility?.julian) {
+      this.facility.julian.relocateToPosition(
+        this.cineSavedJulianPos.x,
+        this.cineSavedJulianPos.y,
+        this.cineSavedJulianPos.z,
+        this.cineSavedJulianPos.yaw
+      );
+    }
+    this.cineSavedJulianPos = null;
+    this.captionCtrl.clear('cinematic');
+    this.elCineOverlay?.classList.remove('visible');
+    this.elCineSubPlate?.classList.add('hidden');
+
+    // Restore exact saved camera, FOV, viewmodel, and HUD state for non-ending cinematics
+    const saved = this.cinematicDirector?.getSavedControlState();
+    const isEnding = seqId === 'genesis_ending_complete_story' || seqId === 'genesis_ending_continue_survival';
+    if (!isEnding && saved) {
+      this.camera.position.set(saved.cameraPos.x, saved.cameraPos.y, saved.cameraPos.z);
+      this.camera.quaternion.set(saved.cameraQuat.x, saved.cameraQuat.y, saved.cameraQuat.z, saved.cameraQuat.w);
+      this.camera.fov = saved.cameraFov;
+      this.camera.updateProjectionMatrix();
+      this.viewmodelPivot.visible = saved.viewmodelVisible;
+      if (this.screen === 'playing') {
+        this.elHud.classList.add('visible');
+      }
+      if (saved.wasPointerLocked && !this.mobileCtrl?.isActive()) {
+        this.safeLockPointer();
+      }
+    } else if (!isEnding) {
+      this.viewmodelPivot.visible = true;
+      if (this.screen === 'playing') this.elHud.classList.add('visible');
+    }
+
+    // Guarantee required quest/boss progression side effects ALWAYS complete (never softlocked by skip!)
+    const nowSec = performance.now() * 0.001;
+    if (seqId === 'genesis_vance_cell_breach_transform') {
+      this.facility?.subLevelZero?.environmentalReactions.updateCellABreach('breached', 1, nowSec, this.settings.graphics.preset);
+      if (this.overloadedCtrl?.getStage() === 'transforming') {
+        this.overloadedCtrl.finishTransformationNow();
+      }
+      this.showToast('VANCE — THE OVERLOADED ENGAGED! STRIKE EXPOSED CONTAINMENT NODES');
+    } else if (seqId === 'genesis_vance_aftermath_to_sanctum') {
+      this.openDoors.add(SANCTUM_DOOR_ID);
+      this.facility?.subLevelZero?.setSanctumUnlocked(true);
+      this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
+      this.showToast('OBSERVATION SANCTUM OPEN — ENTER SANCTUM & ENGAGE OVERRIDE CONSOLE');
+    } else if (seqId === 'genesis_thorne_x12_transform') {
+      this.facility?.subLevelZero?.environmentalReactions.updateThorneX12Apparatus('active_combat', 1, nowSec, this.settings.graphics.preset);
+      this.ascendantCtrl?.finishTransformationNow();
+      this.showToast('DR. ARIS THORNE — ASCENDANT ENGAGED! PHASE A — KINETIC SHIELD');
+    } else if (seqId === 'genesis_ascendant_purge_reveal') {
+      this.showToast('EMERGENCY PURGE — ACTIVATE BOTH PURGE RELAYS OR STRIKE EXPOSED CORE!');
+    } else if (seqId === 'genesis_ending_complete_story') {
+      this.facility?.subLevelZero?.setSanctumDoorProgress(0);
+      this.facility?.subLevelZero?.environmentalReactions.updateThorneX12Apparatus('stabilized', 1, nowSec, this.settings.graphics.preset);
+      this.viewmodelPivot.visible = true;
+      if (this.finalChoiceCtrl?.isOutcomeCommitted()) {
+        this.finalChoiceCtrl.finishCinematicNow();
+        this.handleFinalChoiceCinematicFinished('complete_story');
+      } else if (saved) {
+        this.camera.position.set(saved.cameraPos.x, saved.cameraPos.y, saved.cameraPos.z);
+        this.camera.quaternion.set(saved.cameraQuat.x, saved.cameraQuat.y, saved.cameraQuat.z, saved.cameraQuat.w);
+        this.camera.fov = saved.cameraFov;
+        this.camera.updateProjectionMatrix();
+        if (this.screen === 'playing') this.elHud.classList.add('visible');
+      }
+    } else if (seqId === 'genesis_ending_continue_survival') {
+      this.facility?.subLevelZero?.setSanctumDoorProgress(0);
+      this.facility?.subLevelZero?.environmentalReactions.updateThorneX12Apparatus('stabilized', 1, nowSec, this.settings.graphics.preset);
+      this.viewmodelPivot.visible = true;
+      this.camera.fov = this.settings.fov;
+      this.camera.updateProjectionMatrix();
+      if (this.finalChoiceCtrl?.isOutcomeCommitted()) {
+        this.finalChoiceCtrl.finishCinematicNow();
+        this.handleFinalChoiceCinematicFinished('continue_survival');
+      } else if (saved) {
+        this.camera.position.set(saved.cameraPos.x, saved.cameraPos.y, saved.cameraPos.z);
+        this.camera.quaternion.set(saved.cameraQuat.x, saved.cameraQuat.y, saved.cameraQuat.z, saved.cameraQuat.w);
+        if (this.screen === 'playing') this.elHud.classList.add('visible');
+      }
+    }
+    this.updateHUD();
+  }
+
   private handleFinalChoiceOutcomeCommitted(outcome: FinalChoiceOutcome): void {
     this.elFinalChoiceOverlay?.classList.remove('visible');
+    this.elFinalCineOverlay?.classList.remove('visible');
     const pkg = this.applyLocalFinalChoiceRewards();
 
     // Keep Pylon calm & stabilized
     this.facility?.subLevelZero?.setSanctumPylonVisual('stabilized', 0, performance.now() * 0.001);
     this.facility?.subLevelZero?.setContainmentEnergyVisual('restored', 0, performance.now() * 0.001);
 
+    // Stage Julian cleanly at upper Starting Lab Safe Room for both endings (emergence / watch) without altering his model
+    this.facility?.julian?.relocateToPosition(
+      JULIAN_SAFE_ROOM_POS.x,
+      JULIAN_SAFE_ROOM_POS.y,
+      JULIAN_SAFE_ROOM_POS.z,
+      JULIAN_SAFE_ROOM_POS.yaw
+    );
+
     if (outcome === 'continue_survival') {
-      // Relocate Julian to the designated Safe Room (Starting Lab) without modifying his model
-      this.facility?.julian?.relocateToPosition(
-        JULIAN_SAFE_ROOM_POS.x,
-        JULIAN_SAFE_ROOM_POS.y,
-        JULIAN_SAFE_ROOM_POS.z,
-        JULIAN_SAFE_ROOM_POS.yaw
-      );
       if (pkg && !pkg.alreadyRewarded) {
         const rewardNote = pkg.grantMaxAmmo
           ? `+${pkg.totalBonusPoints.toLocaleString('en-US')} PTS + MAX AMMO (4-PERK BONUS)`
           : `+${pkg.totalBonusPoints.toLocaleString('en-US')} PTS + ${pkg.grantedStims.length} BIO-STIM${pkg.grantedStims.length === 1 ? '' : 'S'}`;
         this.showToast(`EMERGENCY OVERRIDE ACTIVE • ${rewardNote}`);
       }
+      this.startInEngineCinematic('genesis_ending_continue_survival', true);
     } else {
       if (pkg && !pkg.alreadyRewarded) {
         this.showToast(`PROTOCOL: GENESIS: COMPLETED • +${pkg.totalBonusPoints.toLocaleString('en-US')} BONUS PTS`);
       }
+      this.startInEngineCinematic('genesis_ending_complete_story', true);
     }
     this.refreshGenesisLoreUi();
     this.updateHUD();
@@ -3995,21 +5095,30 @@ class ProjectAftermathGame {
   }
 
   private tryStartInspectWeapon(): boolean {
+    const mobileActive = this.mobileCtrl?.isActive() ?? false;
+    const holdingObjective =
+      this.lastMobileInteraction.visible &&
+      this.lastMobileInteraction.holdMode &&
+      (this.isActionHeld('interact') || (mobileActive && this.mobileCtrl.interactHeld));
     if (
       this.screen !== 'playing' ||
       this.downed ||
+      this.lastStandActive ||
       this.diving ||
       this.reloading ||
       this.meleeAnimTimer > 0 ||
       this.grenadeAnimTimer > 0 ||
       this.cookingFrag ||
+      this.adsOverride ||
+      this.adsBlend > 0.15 ||
+      holdingObjective ||
       !this.loadout[this.activeSlot]
     ) {
       return false;
     }
-    this.inspectTimer = this.inspectDuration;
-    this.adsOverride = false;
     const activeW = this.loadout[this.activeSlot];
+    this.inspectDuration = getWeaponInspectDuration(activeW.id);
+    this.inspectTimer = this.inspectDuration;
     if (activeW && isXr9Weapon(activeW.id)) {
       this.sound.playXr9Inspect();
     }
@@ -4081,7 +5190,7 @@ class ProjectAftermathGame {
     this.actionCycleTimer = 0;
     this.slideBlowback = 0;
     if (this.downed && this.lastStandActive) {
-      this.viewmodelMesh = buildDualPistolMesh(this.lastStandExplosive, true);
+      this.viewmodelMesh = buildDualPistolMesh(this.lastStandExplosive, false);
       this.viewmodelPivot.add(this.viewmodelMesh);
       this.muzzleFlashMesh.visible = false;
       return;
@@ -4091,7 +5200,7 @@ class ProjectAftermathGame {
       this.muzzleFlashMesh.visible = false;
       return;
     }
-    this.viewmodelMesh = buildWeaponMesh(inst.id, inst.overclocked, true, this.settings.graphics.preset);
+    this.viewmodelMesh = buildWeaponMesh(inst.id, inst.overclocked, false, this.settings.graphics.preset);
     this.viewmodelPivot.add(this.viewmodelMesh);
     const muzzleZById: Record<WeaponId, number> = {
       m9_pistol: -0.24,
@@ -4696,9 +5805,10 @@ class ProjectAftermathGame {
       return this.fireDualWieldHand(hand, zeroSpread);
     }
     const emptyResult = { fired: false, hits: [], totalDamage: 0, pelletCount: 0, blockedByWall: false };
-    // Strictly prevent shooting while reloading, mid-dive, meleeing, cooking/throwing a grenade, or unarmed
+    // Strictly prevent shooting while reloading, inspecting, mid-dive, meleeing, cooking/throwing a grenade, or unarmed
     if (
       this.reloading ||
+      this.inspectTimer > 0 ||
       this.diving ||
       (!isBurstFollowup && this.fireCooldown > 0) ||
       this.meleeAnimTimer > 0 ||
@@ -4707,7 +5817,6 @@ class ProjectAftermathGame {
     ) {
       return emptyResult;
     }
-    this.inspectTimer = 0;
     const inst = this.loadout[this.activeSlot];
     if (!inst) return emptyResult;
     const stats = this.getStatsFor(inst);
@@ -8765,7 +9874,9 @@ class ProjectAftermathGame {
               this.maxHealth = 250;
               this.health = 250;
             }
+            stim.powerPulse = 1.0;
             this.sound.playStimPurchase(stim.id);
+            this.sound.playBioStimDispense(stim.id);
             this.showToast(`${stim.shortName}: ${stim.description.toUpperCase()}`);
           },
         };
@@ -9063,7 +10174,7 @@ class ProjectAftermathGame {
           }), undefined, 'bb_freq_console');
         }
         consider('bb_freq_submit', fc.submitPos.x, fc.submitPos.z, 2.5, () => ({
-          promptHtml: `<span class="key-cap">F</span> TRANSMIT CALIBRATION <span class="cost-tag">[${bb.dialInputs.join('-')}]</span>`,
+          promptHtml: `<span class="key-cap">F</span> TRANSMIT CALIBRATION <span class="cost-tag">[${bb.dialInputs.join('-')} • T: TERMINAL]</span>`,
           canTrigger: true,
           onTrigger: () => this.submitBlackboxFrequency(),
         }), undefined, 'bb_freq_console');
@@ -9239,6 +10350,38 @@ class ProjectAftermathGame {
             if (!res.success && res.reason !== 'debrief_playing') this.sound.playError();
           },
         }));
+
+        // Phase 6.7.16: 3 Optional Chimera-0 / X-12 Investigation Logs (non-mandatory lore discovery)
+        for (const log of GENESIS_INVESTIGATION_LOGS) {
+          if (Math.abs(this.playerY - 1.65 - log.y) > 2.2) continue;
+          consider(log.id, log.x, log.z, 2.2, () => ({
+            promptHtml: `<span class="key-cap">F</span> PLAY ${log.title} <span class="cost-tag">[${log.locationLabel}]</span>`,
+            canTrigger: true,
+            onTrigger: () => {
+              const res = this.genesisMgr.interactInvestigationLog(log.id);
+              if (res.log) {
+                this.sound.playEchoClue();
+                if (res.discovered) {
+                  this.showToast(
+                    `INVESTIGATION LOG DISCOVERED (${this.genesisMgr.getDiscoveredInvestigationLogCount()}/${GENESIS_INVESTIGATION_LOGS.length}): ${res.log.title}`
+                  );
+                }
+              }
+            },
+          }));
+        }
+
+        // Phase 6.7.16: Stage 7 Observation Sanctum threshold proximity taunt (after Vance aftermath)
+        if (
+          this.genesisMgr.getStage() === 7 &&
+          this.playerX >= 29.0 &&
+          this.playerX <= 33.8 &&
+          this.playerZ >= -94.8 &&
+          this.playerZ <= -91.0 &&
+          this.playerY < -4.0
+        ) {
+          this.genesisMgr.triggerSanctumApproachTaunt();
+        }
       }
 
       const stageInfo = this.genesisMgr.getEncounterConsolePromptInfo();
@@ -9961,6 +11104,37 @@ class ProjectAftermathGame {
       );
     }
 
+    // Phase 6.7.18: Optional Audio Logs & Classified Documents (only considered when no critical gameplay prompt is closer)
+    if (!best && this.worldStorytelling && !this.documentViewerOpen) {
+      const ws = this.worldStorytelling;
+      const activeLog = ws.getActiveAudioLog();
+      for (const log of ws.getAudioStations()) {
+        consider(`audiolog_${log.id}`, log.x, log.z, 2.35, () => {
+          const isThisPlaying = activeLog?.id === log.id;
+          return {
+            promptHtml: isThisPlaying
+              ? `<span class="key-cap">F</span> STOP RECORDING — ${log.code}`
+              : `<span class="key-cap">F</span> PLAY AUDIO LOG — ${log.code} (${log.speakerName})`,
+            canTrigger: true,
+            onTrigger: () => {
+              this.sound.unlock();
+              ws.interactWithAudioLog(log.id);
+            },
+          };
+        });
+      }
+      for (const doc of ws.getDocuments()) {
+        consider(`doc_${doc.id}`, doc.x, doc.z, 2.35, () => ({
+          promptHtml: `<span class="key-cap">F</span> READ RECORD — ${doc.code}`,
+          canTrigger: true,
+          onTrigger: () => {
+            this.sound.unlock();
+            ws.interactWithDocument(doc.id);
+          },
+        }));
+      }
+    }
+
     if (best !== null) {
       const chosen = best as InteractionChoice;
       const keyLabel = formatBindingCode(this.settings.keybinds.interact);
@@ -10049,21 +11223,25 @@ class ProjectAftermathGame {
   }
 
   private renderGenesisDialogue(beat: GenesisDialogueBeat | null): void {
-    if (!this.elGenesisDlgBox) return;
-    this.elGenesisDlgBox.classList.remove('speaker-julian', 'speaker-thorne', 'speaker-system');
     if (!beat) {
-      this.elGenesisDlgBox.classList.remove('visible');
+      this.captionCtrl.clear('gameplay');
+      this.elGenesisDlgBox?.classList.remove('visible');
       return;
     }
     this.elEchoLog.classList.remove('visible');
     this.echoLogTimer = 0;
-    if (beat.speaker === 'JULIAN') this.elGenesisDlgBox.classList.add('speaker-julian');
-    else if (beat.speaker === 'THORNE') this.elGenesisDlgBox.classList.add('speaker-thorne');
-    else if (beat.speaker === 'SYSTEM') this.elGenesisDlgBox.classList.add('speaker-system');
+    this.captionCtrl.show({
+      id: beat.id,
+      speaker: normalizeSpeakerId(beat.speaker),
+      speakerName: beat.speakerLabel,
+      text: beat.text,
+      context: 'gameplay',
+      priority: 2,
+    });
     if (this.elGenesisDlgSpeaker) this.elGenesisDlgSpeaker.textContent = beat.speakerLabel;
     if (this.elGenesisDlgText) this.elGenesisDlgText.textContent = beat.text;
     if (this.elGenesisDlgMeta) this.elGenesisDlgMeta.textContent = beat.meta;
-    this.elGenesisDlgBox.classList.add('visible');
+    this.sound.playDialogueVoiceCadence(beat.speaker);
   }
 
   private teleportToGenesisTerminal(): { x: number; y: number; z: number } {
@@ -10132,6 +11310,7 @@ class ProjectAftermathGame {
         false
       );
       this.showToast('PROJECT ECHO ACTIVATED (0/3 CLUES)');
+      this.startInEngineCinematic('echo_intro');
     }
     this.updateHUD();
   }
@@ -10199,6 +11378,9 @@ class ProjectAftermathGame {
       true
     );
     this.showToast('PROJECT ECHO COMPLETED • +500 BONUS POINTS');
+    if (!forceAllClues) {
+      this.startInEngineCinematic('echo_complete');
+    }
     this.updateHUD();
   }
 
@@ -10392,6 +11574,9 @@ class ProjectAftermathGame {
       false
     );
     this.showToast('SECONDARY CARRIER LOCKED — CHECK RESEARCH ARCHIVES MEZZANINE');
+    if (!forcePrereqs) {
+      this.startInEngineCinematic('blackbox_intro');
+    }
     this.syncBlackboxVisuals();
     this.updateHUD();
     return true;
@@ -10497,8 +11682,109 @@ class ProjectAftermathGame {
     this.sound.playDialError();
     this.showToast('FREQUENCY MISMATCH — DIAL INPUT RESET');
     this.syncBlackboxVisuals();
+    this.syncBlackboxFreqModalUI('MISMATCH DETECTED — INPUT DIALS RESET');
     this.updateHUD();
     return false;
+  }
+
+  private getActiveQuestHintBundle() {
+    return resolveActiveQuestHint({
+      powerOn: this.powerOn,
+      echoStarted: this.echoStarted,
+      echoCompleted: this.echoCompleted,
+      echoCluesFoundIds: Array.from(this.echoCluesFound),
+      blackbox: this.blackboxState,
+      genesis: this.genesisMgr ? this.genesisMgr.getSnapshot({
+        powerOn: this.powerOn,
+        easyEchoCompleted: this.echoCompleted,
+        mediumBlackboxCompleted: this.blackboxState.completed,
+        currentRound: this.round,
+      }) : null,
+      vanceDefeated: this.overloadedCtrl?.isDefeatedPermanently() ?? false,
+      thorneDefeated: this.ascendantCtrl?.isDefeatedPermanently() ?? false,
+    });
+  }
+
+  private cycleQuestHintTier(): QuestHintTier {
+    const next = ((this.questHintTier + 1) % 4) as QuestHintTier;
+    return this.setQuestHintTier(next);
+  }
+
+  private setQuestHintTier(tier: QuestHintTier): QuestHintTier {
+    this.questHintTier = tier;
+    if (tier > 0) {
+      this.questTrackerVisible = true;
+    }
+    this.updateHUD();
+    return this.questHintTier;
+  }
+
+  private bindQuestHintAndFreqModal(): void {
+    this.elQuestHintBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cycleQuestHintTier();
+    });
+    this.elBbFreqCloseBtn?.addEventListener('click', () => {
+      this.closeBlackboxFreqModal();
+    });
+    this.elBbFreqSubmitBtn?.addEventListener('click', () => {
+      const ok = this.submitBlackboxFrequency();
+      if (ok) {
+        this.closeBlackboxFreqModal();
+      }
+    });
+    this.elBbFreqModal?.querySelectorAll<HTMLButtonElement>('[data-bb-dial]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.bbDial ?? '0');
+        const delta = Number(btn.dataset.bbDelta ?? '1');
+        const bb = this.blackboxState;
+        if (bb.stage !== 2 || bb.frequencyCalibrated || idx < 0 || idx > 2) return;
+        let v = bb.dialInputs[idx] + delta;
+        if (v > 9) v = 1;
+        if (v < 1) v = 9;
+        bb.dialInputs[idx] = v;
+        this.blackboxDialErrorTimer = 0;
+        this.sound.playDialClick(v);
+        this.syncBlackboxVisuals();
+        this.syncBlackboxFreqModalUI();
+        this.updateHUD();
+      });
+    });
+  }
+
+  private openBlackboxFreqModal(): void {
+    if (!this.elBbFreqModal) return;
+    this.bbFreqModalOpen = true;
+    this.elBbFreqModal.classList.add('visible');
+    if (document.pointerLockElement) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore in headless/mobile environments
+      }
+    }
+    this.syncBlackboxFreqModalUI();
+  }
+
+  private closeBlackboxFreqModal(): void {
+    if (!this.elBbFreqModal) return;
+    this.bbFreqModalOpen = false;
+    this.elBbFreqModal.classList.remove('visible');
+  }
+
+  private syncBlackboxFreqModalUI(statusOverride?: string): void {
+    const bb = this.blackboxState;
+    for (let i = 0; i < 3; i++) {
+      const el = document.getElementById(`bb-freq-val-${i}`);
+      if (el) el.textContent = String(bb.dialInputs[i]);
+    }
+    if (this.elBbFreqStatus) {
+      this.elBbFreqStatus.textContent =
+        statusOverride ??
+        (bb.frequencyCalibrated
+          ? 'SIGNAL LOCKED // CONTAINMENT VALVES ARMED'
+          : `CURRENT INPUT: ${bb.dialInputs.join('-')} • GAUGES READ: ${bb.gaugesInspected.length}/3`);
+    }
   }
 
   private activateBlackboxValve(valveId: BlackboxValveId): boolean {
@@ -10681,6 +11967,7 @@ class ProjectAftermathGame {
           true
         );
         this.showToast('UPLOAD COMPLETE — RETURN TO RESEARCH WING TERMINAL');
+        this.startInEngineCinematic('blackbox_upload_reveal');
         this.syncBlackboxVisuals();
         this.updateHUD();
       }
@@ -10768,6 +12055,9 @@ class ProjectAftermathGame {
       true
     );
     this.showToast(`BLACKBOX: DECRYPTED • ${rewardText}`);
+    if (!forceFromDev) {
+      this.startInEngineCinematic('blackbox_complete');
+    }
     this.syncBlackboxVisuals();
     this.updateHUD();
   }
@@ -10980,20 +12270,45 @@ class ProjectAftermathGame {
   private stepSimulation(dt: number): void {
     if (!this.ready) return;
 
-    // Title screen slow atmospheric camera pan inside Starting Lab
-    if (this.screen === 'title') {
+    this.captionCtrl.update(dt);
+
+    // Title screen slow atmospheric camera pan inside Starting Lab framing corridor & lighting
+    if (this.screen === 'title' || this.loadingCtrl.isActive()) {
+      this.viewmodelPivot.visible = false;
       this.titleTime += dt;
       this.camera.position.set(
-        Math.sin(this.titleTime * 0.25) * 2.2,
-        1.75 + Math.sin(this.titleTime * 0.5) * 0.08,
-        3.6 + Math.cos(this.titleTime * 0.2) * 0.8
+        Math.sin(this.titleTime * 0.18) * 2.4,
+        1.82 + Math.sin(this.titleTime * 0.36) * 0.07,
+        3.9 + Math.cos(this.titleTime * 0.14) * 0.9
       );
-      this.camera.lookAt(0, 1.5, -6.5);
+      this.camera.lookAt(Math.sin(this.titleTime * 0.12) * 0.7, 1.48, -6.8);
       this.updateAtmosphere(dt);
       return;
     }
 
-    if (this.screen !== 'playing' || this.devPanelOpen) return;
+    if (this.screen !== 'playing' || this.devPanelOpen || this.questJournalOpen) return;
+    if (!this.cinematicDirector?.isActive()) {
+      this.viewmodelPivot.visible = true;
+    }
+
+    // Phase 6.7.13: Noninteractive in-engine cinematic sequence playback
+    // Locks player movement/weapons/interactions and pauses combat damage until completion or skip.
+    if (this.cinematicDirector?.isActive()) {
+      this.cinematicDirector.update(dt, this.camera);
+      this.syncCinematicOverlayDom();
+      this.updateAtmosphere(dt);
+      if (this.facility?.julian) {
+        this.facility.julian.update(dt, this.camera.position.x, this.camera.position.y, this.camera.position.z);
+      }
+      if (this.facility?.vance && !this.facility.vance.isOverloadedBossMode()) {
+        this.facility.vance.update(dt, this.camera.position.x, this.camera.position.y, this.camera.position.z);
+      }
+      if (this.normalThorneCtrl && this.normalThorneCtrl.group.visible) {
+        this.normalThorneCtrl.update(dt, this.camera.position.x, this.camera.position.y, this.camera.position.z);
+      }
+      this.interactPressedThisFrame = false;
+      return;
+    }
 
     this.timeSurvived += dt;
     if (this.echoLogTimer > 0) {
@@ -11132,6 +12447,9 @@ class ProjectAftermathGame {
     const refZ = this.camera.position.z;
     const curZone = this.facility.getZoneAt(refX, refZ);
     this.sound.updateZoneAmbience(curZone, this.powerOn, dt);
+    if (this.screen === 'playing') {
+      this.worldStorytelling?.update(dt, curZone, this.round, this.cinematicDirector?.isActive() ?? false);
+    }
 
     // Phase 4.1: Continuous global lighting, doorway/exterior blending, light-leak prevention & exposure adaptation
     if (this.lightingCtrl) {
@@ -11148,6 +12466,31 @@ class ProjectAftermathGame {
           this.scene.fog.color.lerp(this.genesisAlarmFogColor, blend);
         }
         this.facility.hemiLight.color.lerp(this.genesisAlarmFogColor, blend * 0.45);
+      }
+    }
+    // Phase 6.7.13: ASCENDANT phase-specific environmental mood (Phase A -> B -> C -> 25% Purge)
+    if (this.ascendantCtrl && this.screen === 'playing') {
+      const ascAtmo = this.ascendantCtrl.getPhaseAtmosphereState();
+      if (ascAtmo.active && ascAtmo.intensity > 0.01) {
+        const scale = isPotato ? 0.55 : 1.0;
+        this.cineFogTintColor.setHex(ascAtmo.fogTintHex);
+        this.cineTintColor.setHex(ascAtmo.lightTintHex);
+        if (this.scene.fog instanceof THREE.FogExp2) {
+          this.scene.fog.color.lerp(this.cineFogTintColor, ascAtmo.intensity * scale);
+        }
+        this.facility.hemiLight.color.lerp(this.cineTintColor, ascAtmo.intensity * 0.48 * scale);
+      }
+    }
+    // Phase 6.7.13: Active in-engine cinematic scripted lighting/fog modulation
+    if (this.cinematicEnvFrame?.active) {
+      const scale = isPotato ? 0.5 : 1.0;
+      if (this.cinematicEnvFrame.fogTintHex !== null && this.scene.fog instanceof THREE.FogExp2) {
+        this.cineFogTintColor.setHex(this.cinematicEnvFrame.fogTintHex);
+        this.scene.fog.color.lerp(this.cineFogTintColor, this.cinematicEnvFrame.fogBlend * scale);
+      }
+      if (this.cinematicEnvFrame.lightingTintHex !== null) {
+        this.cineTintColor.setHex(this.cinematicEnvFrame.lightingTintHex);
+        this.facility.hemiLight.color.lerp(this.cineTintColor, this.cinematicEnvFrame.lightingBlend * scale);
       }
     }
     const extBlend = this.lightingCtrl ? this.lightingCtrl.getExteriorBlend() : curZone === 'exterior' ? 1 : 0;
@@ -11985,8 +13328,16 @@ class ProjectAftermathGame {
       }
       this.elInteract.classList.add('visible');
       if (interaction.holdMode && interactHeld) {
+        if (this.inspectTimer > 0) this.inspectTimer = 0;
+        if (this.interactGestureTimer <= 0 && interaction.canTrigger) {
+          this.interactGestureTimer = this.interactGestureDuration;
+        }
         interaction.onTrigger();
       } else if (!interaction.holdMode && this.interactPressedThisFrame) {
+        if (this.inspectTimer > 0) this.inspectTimer = 0;
+        if (interaction.canTrigger) {
+          this.interactGestureTimer = this.interactGestureDuration;
+        }
         interaction.onTrigger();
       }
     } else {
@@ -11995,6 +13346,10 @@ class ProjectAftermathGame {
     }
 
     // Handle ADS, dynamic ADS sensitivity & custom FOV (with subtle speed boost FOV during Tactical Dive)
+    if (isAds && this.inspectTimer > 0) {
+      this.inspectTimer = 0;
+      this.inspectBlend = 0;
+    }
     const wantAds = isAds && !this.reloading && !this.diving && this.meleeAnimTimer <= 0 && this.grenadeAnimTimer <= 0 && !this.cookingFrag;
     const adsRate = activeInst ? getWeaponHandlingProfile(activeInst.id).adsSpeed : 13;
     this.adsBlend = THREE.MathUtils.lerp(this.adsBlend, wantAds ? 1 : 0, Math.min(1, dt * adsRate));
@@ -12227,11 +13582,26 @@ class ProjectAftermathGame {
     }
 
     if (this.inspectTimer > 0) {
-      this.inspectTimer = Math.max(0, this.inspectTimer - dt);
+      if (this.isSprintingForward() || this.reloading || this.diving || this.meleeAnimTimer > 0 || this.grenadeAnimTimer > 0) {
+        this.inspectTimer = 0;
+      } else {
+        this.inspectTimer = Math.max(0, this.inspectTimer - dt);
+      }
+    }
+    const wantInspect = this.inspectTimer > 0 && !this.reloading && !this.downed && this.adsBlend < 0.05;
+    if (this.adsBlend > 0.05) {
+      this.inspectBlend = 0;
+    } else {
+      this.inspectBlend = THREE.MathUtils.lerp(
+        this.inspectBlend,
+        wantInspect ? 1 : 0,
+        Math.min(1, dt * (wantInspect ? 12 : 18))
+      );
     }
 
-    // Viewmodel positioning & procedural animations (Phase 5.2 + 6.3: idle breathing, sprint low-ready,
-    // weapon draw, category-tuned recoil recovery, airborne/landing inertia, multi-phase reload, ADS, dive, dual-wield)
+    // Viewmodel positioning & procedural animations (Phase 5.2 + 6.3 + Jian Loca Phase 2:
+    // idle breathing, sprint low-ready, weapon draw, category-tuned recoil recovery,
+    // airborne/landing inertia, family-differentiated reload & inspect, physical ammo sync, ADS, dive, dual-wield)
     const activeWInst = this.loadout[this.activeSlot] ?? null;
     const handling = activeWInst ? getWeaponHandlingProfile(activeWInst.id) : null;
     const recZ = handling ? handling.recoilRecoverZ : 16;
@@ -12287,8 +13657,10 @@ class ProjectAftermathGame {
       return c * c * (3 - 2 * c);
     };
 
+    let inspectLeftHandTilt = 0;
+
     if (this.downed && this.lastStandActive) {
-      // Dedicated First-Person Last Stand Dual-Wield Animation (zero clipping, independent recoil & reload)
+      // Dedicated First-Person Last Stand Dual-Wield Animation (zero clipping, independent recoil, reload & ammo sync)
       const dualReloadEnv = this.reloading
         ? reloadProg < 0.18
           ? smooth01(reloadProg / 0.18)
@@ -12307,6 +13679,15 @@ class ProjectAftermathGame {
         Math.sin(this.protoAnimTime * 1.5) * 0.025 * (1 - dualReloadEnv)
       );
       if (this.viewmodelMesh) {
+        const dualAmmoReport = syncDualPistolPhysicalAmmo(
+          this.viewmodelMesh,
+          this.lastStandMag,
+          this.lastStandMagSize,
+          this.reloading
+        );
+        this.lastPhysicalAmmoReport = dualAmmoReport;
+        const emptyLockZ = dualAmmoReport.slideOrBoltLockedEmpty ? 0.032 : 0;
+
         const leftP = this.viewmodelMesh.getObjectByName('LeftPistol');
         const rightP = this.viewmodelMesh.getObjectByName('RightPistol');
         const leftM = this.viewmodelMesh.getObjectByName('LeftMuzzle');
@@ -12333,7 +13714,7 @@ class ProjectAftermathGame {
             0.07 + 0.48 * dualReloadEnv + this.lastStandLeftRecoil * 0.45
           );
           const lSlide = leftP.getObjectByName('WeaponSlide');
-          if (lSlide) lSlide.position.z = Math.min(0.038, this.lastStandLeftRecoil * 0.55);
+          if (lSlide) lSlide.position.z = Math.max(emptyLockZ, Math.min(0.038, this.lastStandLeftRecoil * 0.55));
           const lMag = leftP.getObjectByName('WeaponMag');
           if (lMag) lMag.position.y = -dualMagDrop * 0.11;
         }
@@ -12347,7 +13728,7 @@ class ProjectAftermathGame {
             -0.07 - 0.48 * dualReloadEnv - this.lastStandRightRecoil * 0.45
           );
           const rSlide = rightP.getObjectByName('WeaponSlide');
-          if (rSlide) rSlide.position.z = Math.min(0.038, this.lastStandRightRecoil * 0.55);
+          if (rSlide) rSlide.position.z = Math.max(emptyLockZ, Math.min(0.038, this.lastStandRightRecoil * 0.55));
           const rMag = rightP.getObjectByName('WeaponMag');
           if (rMag) rMag.position.y = -dualMagDrop * 0.11;
         }
@@ -12367,6 +13748,7 @@ class ProjectAftermathGame {
 
       const curInst = this.loadout[this.activeSlot] ?? null;
       const curDef = curInst ? WEAPON_DEFS[curInst.id] : null;
+      const curStats = curInst ? this.getStatsFor(curInst) : null;
       const opticCfg = curInst ? getWeaponOpticConfig(curInst.id) : null;
 
       // Category-tuned hip-fire rest posture (balanced screen presence, zero clipping)
@@ -12440,8 +13822,8 @@ class ProjectAftermathGame {
       const effectiveRecoilPitch = this.adsBlend > 0.5 ? this.recoilPitch * 0.62 : this.recoilPitch;
       const effectiveRecoilRoll = this.recoilRoll * (1 - this.adsBlend * 0.72);
 
-      // Snappy weapon draw transition (matches existing 0.20s swap cooldown — zero extra delay)
-      const drawT = this.weaponDrawTimer / this.weaponDrawDuration;
+      // Snappy weapon draw transition (matches existing swap cooldown — zero extra delay)
+      const drawT = this.weaponDrawTimer / Math.max(0.01, this.weaponDrawDuration);
       const drawEase = drawT * drawT;
       const drawY = -0.15 * drawEase;
       const drawZ = 0.05 * drawEase;
@@ -12459,59 +13841,28 @@ class ProjectAftermathGame {
       const sprintYaw = 0.38 * sprintFactor;
       const sprintRoll = 0.16 * sprintFactor;
 
-      // Smooth multi-phase reload envelope (replaces legacy hard boolean snap!)
-      const reloadEnv = this.reloading
-        ? reloadProg < 0.16
-          ? smooth01(reloadProg / 0.16)
-          : reloadProg > 0.84
-          ? smooth01((1 - reloadProg) / 0.16)
-          : 1.0
-        : 0;
-      // Subtle mechanical bump when magazine seats (around 0.68..0.76)
-      const magSeatBump =
-        this.reloading && !isVortex && reloadProg > 0.64 && reloadProg < 0.76
-          ? Math.sin(((reloadProg - 0.64) / 0.12) * Math.PI) * 0.014
-          : 0;
+      // Family-differentiated reload curves (Phase 2 overhaul)
+      const reloadPose = this.reloading
+        ? evaluateReloadAnimation(curInst?.id ?? null, Boolean(curInst?.overclocked), reloadProg)
+        : { dip: 0, pitch: 0, roll: 0, yaw: 0, magDrop: 0 };
+      const reloadDip = reloadPose.dip;
+      const reloadPitch = reloadPose.pitch;
+      const reloadRoll = reloadPose.roll;
+      const reloadYaw = reloadPose.yaw;
 
-      const reloadDip = this.reloading
-        ? isVortex
-          ? -0.075 * Math.sin(reloadProg * Math.PI)
-          : -0.105 * reloadEnv + magSeatBump
-        : 0;
-      const reloadPitch = this.reloading
-        ? isVortex
-          ? 0.18 * Math.sin(reloadProg * Math.PI)
-          : -0.30 * reloadEnv + magSeatBump * 2.5
-        : 0;
-      const reloadRoll = this.reloading
-        ? isVortex
-          ? (isVortexOc ? -0.68 : -0.52) * Math.sin(reloadProg * Math.PI)
-          : 0.34 * reloadEnv
-        : 0;
-      const reloadYaw =
-        this.reloading && isVortexOc
-          ? 0.38 * Math.sin(reloadProg * Math.PI * 2)
-          : this.reloading && !isVortex
-          ? 0.10 * reloadEnv
+      // Shared family + weapon-specific & XR-9 variant inspect choreography (Phase 2 overhaul)
+      const inspectIp =
+        this.inspectDuration > 0.05
+          ? THREE.MathUtils.clamp(1 - this.inspectTimer / this.inspectDuration, 0, 1)
           : 0;
-
-      // Weapon inspection animation curve (smoothly showcases side profile & details)
-      let inspectX = 0;
-      let inspectY = 0;
-      let inspectZ = 0;
-      let inspectRx = 0;
-      let inspectRy = 0;
-      let inspectRz = 0;
-      if (this.inspectTimer > 0 && !this.reloading) {
-        const ip = 1 - this.inspectTimer / this.inspectDuration;
-        const env = Math.sin(ip * Math.PI);
-        inspectX = -0.10 * env;
-        inspectY = 0.045 * env;
-        inspectZ = 0.06 * env;
-        inspectRx = 0.14 * env;
-        inspectRy = 0.72 * Math.sin(ip * Math.PI * 2) * env + 0.38 * env;
-        inspectRz = -0.34 * env;
-      }
+      const inspectPose = evaluateInspectAnimation(curInst?.id ?? null, inspectIp, this.inspectBlend);
+      const inspectX = inspectPose.x;
+      const inspectY = inspectPose.y;
+      const inspectZ = inspectPose.z;
+      const inspectRx = inspectPose.rx;
+      const inspectRy = inspectPose.ry;
+      const inspectRz = inspectPose.rz;
+      inspectLeftHandTilt = inspectPose.leftHandTilt;
 
       // Smooth Tactical Dive tuck & settle
       const diveSmooth = smooth01(this.diveAnimBlend);
@@ -12539,37 +13890,47 @@ class ProjectAftermathGame {
         reloadRoll + drawRoll + sprintRoll + effectiveRecoilRoll - actionTuck * 0.32 + stanceRoll * (1 - adsT) + diveRoll + specKick * 0.12 + inspectRz
       );
 
-      // Mechanical weapon part & prototype animations
-      if (this.viewmodelMesh) {
+      // Mechanical weapon part, physical ammo sync & prototype animations
+      if (this.viewmodelMesh && curInst && curStats) {
+        const ammoReport = syncWeaponPhysicalAmmo({
+          weaponMesh: this.viewmodelMesh,
+          weaponId: curInst.id,
+          mag: curInst.mag,
+          magSize: curStats.magSize,
+          reserve: curInst.reserve,
+          reloading: this.reloading,
+          reloadProgress: reloadProg,
+          actionCycleTimer: this.actionCycleTimer,
+          actionCycleDuration: this.actionCycleDuration,
+          overclocked: curInst.overclocked,
+          elapsed: this.protoAnimTime,
+          recoilOffset: this.recoilOffset,
+          inspectDetailPulse: inspectPose.detailPulse,
+        });
+        this.lastPhysicalAmmoReport = ammoReport;
+
         // 1. Magazine drop / re-insert animation during reload
         const magObj = this.viewmodelMesh.getObjectByName('WeaponMag');
         if (magObj) {
-          let magDrop = 0;
-          if (this.reloading && !isVortex) {
-            if (reloadProg >= 0.18 && reloadProg < 0.46) {
-              magDrop = smooth01((reloadProg - 0.18) / 0.28);
-            } else if (reloadProg >= 0.46 && reloadProg < 0.72) {
-              magDrop = 1 - smooth01((reloadProg - 0.46) / 0.26);
-            }
-          }
-          magObj.position.y = -magDrop * 0.14;
+          magObj.position.y = -reloadPose.magDrop * 0.14;
         }
 
-        // 2. Pistol slide blowback on fire & rack at end of reload
+        // 2. Pistol slide blowback on fire, empty slide lock-back, & rack at end of reload
         const slideObj = this.viewmodelMesh.getObjectByName('WeaponSlide');
         if (slideObj) {
           let rack = 0;
           if (this.reloading && reloadProg >= 0.76 && reloadProg < 0.92) {
             rack = Math.sin(((reloadProg - 0.76) / 0.16) * Math.PI);
           }
-          slideObj.position.z = Math.max(this.slideBlowback * 0.036, rack * 0.038);
+          const emptyLock = ammoReport.slideOrBoltLockedEmpty ? 0.032 : 0;
+          slideObj.position.z = Math.max(emptyLock, this.slideBlowback * 0.036, rack * 0.038);
         }
 
         // 3. Pump-action shotgun forend cycle after shot & during reload
         const pumpObj = this.viewmodelMesh.getObjectByName('PumpForend');
         if (pumpObj) {
           let pumpPull = 0;
-          if (this.actionCycleTimer > 0 && curInst?.id === 'breacher_shotgun') {
+          if (this.actionCycleTimer > 0 && curInst.id === 'breacher_shotgun') {
             const p = 1 - this.actionCycleTimer / Math.max(0.05, this.actionCycleDuration);
             if (p > 0.18 && p < 0.88) {
               pumpPull = Math.sin(((p - 0.18) / 0.70) * Math.PI);
@@ -12580,11 +13941,11 @@ class ProjectAftermathGame {
           pumpObj.position.z = pumpPull * 0.085;
         }
 
-        // 4. Bolt-action / charging handle reciprocation
+        // 4. Bolt-action / charging handle reciprocation + Valkyrie .50 chamber/bolt state
         const boltObj = this.viewmodelMesh.getObjectByName('BoltHandle');
         if (boltObj) {
-          if (curInst?.id === 'valkyrie_sniper') {
-            // Articulated bolt lift -> pull back -> push forward -> lock down
+          if (curInst.id === 'valkyrie_sniper') {
+            // Articulated bolt lift -> pull back -> push forward -> lock down (or open on empty)
             let lift = 0;
             let pull = 0;
             if (this.actionCycleTimer > 0) {
@@ -12604,6 +13965,10 @@ class ProjectAftermathGame {
               const p = (reloadProg - 0.76) / 0.18;
               lift = Math.sin(p * Math.PI);
               pull = Math.sin(p * Math.PI);
+            } else if (ammoReport.slideOrBoltLockedEmpty) {
+              // Empty chamber visual cue: bolt handle rests slightly unlocked
+              lift = 0.65;
+              pull = 0.35;
             }
             boltObj.rotation.z = lift * 0.92;
             boltObj.position.z = 0.048 + pull * 0.068;
@@ -12616,53 +13981,58 @@ class ProjectAftermathGame {
           }
         }
 
-        // 5. Prototype / experimental energy component animations (preserved)
-        const surge = 1 + this.recoilOffset * 18 + specKick * 4.5 + (this.reloading ? 2.5 : 0);
+        // 5. Prototype / experimental energy & XR-9 variant component animations
+        const inspectBoost = inspectPose.detailPulse;
+        const surge = 1 + this.recoilOffset * 18 + specKick * 4.5 + (this.reloading ? 2.5 : 0) + inspectBoost * 2.2;
         const core = this.viewmodelMesh.getObjectByName('ProtoCore');
-        const curIsXr9 = Boolean(curInst && isXr9Weapon(curInst.id));
+        const curIsXr9 = isXr9Weapon(curInst.id);
         if (core) {
           if (curIsXr9) {
-            // Protected Cold-War resonance core: variant-appropriate pulse, dims briefly during cell swap
+            // Protected Cold-War resonance core: variant-appropriate pulse, dims during cell swap or empty
+            const magFactor = curInst.mag > 0 ? 0.82 + 0.18 * (curInst.mag / Math.max(1, curStats.magSize)) : 0.42;
             const reloadDim = this.reloading && reloadProg > 0.22 && reloadProg < 0.72 ? 0.65 : 1.0;
-            if (curInst?.id === 'xr9_singularity') {
+            if (curInst.id === 'xr9_singularity') {
               core.rotation.y += dt * 2.8 * surge;
               core.rotation.x += dt * 1.9 * surge;
-              const pulse = (0.94 + Math.sin(this.protoAnimTime * 5.2) * 0.08 + this.recoilOffset * 2.4) * reloadDim;
+              const pulse = (0.94 + Math.sin(this.protoAnimTime * 5.2) * 0.08 + this.recoilOffset * 2.4 + inspectBoost * 0.12) * reloadDim * magFactor;
               core.scale.setScalar(pulse);
             } else {
-              const pulse = (0.94 + Math.sin(this.protoAnimTime * 4.2) * 0.05 + this.recoilOffset * 2.2) * reloadDim;
+              const pulse = (0.94 + Math.sin(this.protoAnimTime * 4.2) * 0.05 + this.recoilOffset * 2.2 + inspectBoost * 0.10) * reloadDim * magFactor;
               core.scale.set(pulse, 1.0, pulse);
             }
-          } else {
+          } else if (curInst.id !== 'singularity_rift' || curInst.mag > 0) {
             core.rotation.y += dt * 2.2 * surge;
             core.rotation.x += dt * 1.4 * surge;
-            const pulse = 1 + Math.sin(this.protoAnimTime * 5.0) * 0.08 + specKick * 0.35;
+            const pulse = 1 + Math.sin(this.protoAnimTime * 5.0) * 0.08 + specKick * 0.35 + inspectBoost * 0.12;
             core.scale.setScalar(pulse);
           }
         }
         const xr9Needle = this.viewmodelMesh.getObjectByName('Xr9GaugeNeedle');
-        if (xr9Needle && curInst && curIsXr9) {
+        if (xr9Needle && curIsXr9) {
           const vMeta = getXr9VariantMeta(curInst.id);
-          // Analog resonance meter needle reflects current cell charge + firing spike + subtle lab hum tremor
+          // Analog resonance meter needle reflects authoritative cell charge + firing spike + inspect diagnostic sweep
           const magRatio = THREE.MathUtils.clamp(curInst.mag / Math.max(1, vMeta.magSize), 0, 1);
           const reloadDrop = this.reloading && reloadProg > 0.20 && reloadProg < 0.72 ? 0 : 1;
           const jitter = Math.sin(this.protoAnimTime * 11.5) * 0.04;
-          const spike = Math.min(0.65, this.recoilOffset * 9.5);
+          const spike = Math.min(0.65, this.recoilOffset * 9.5 + inspectBoost * 0.22);
           const targetRotZ = 0.85 - (magRatio * reloadDrop * 1.35 + spike) + jitter;
           xr9Needle.rotation.z = THREE.MathUtils.lerp(xr9Needle.rotation.z, THREE.MathUtils.clamp(targetRotZ, -1.05, 0.95), Math.min(1, dt * 18));
         }
         const r1 = this.viewmodelMesh.getObjectByName('ProtoRing1');
         if (r1 && !curIsXr9) r1.rotation.z += dt * 2.6 * surge;
         const r2 = this.viewmodelMesh.getObjectByName('ProtoRing2');
-        if (r2) r2.rotation.z -= dt * 3.4 * surge;
+        if (r2) r2.rotation.z -= dt * (curInst.id === 'xr9_singularity' ? 4.4 : 3.4) * surge;
         const r3 = this.viewmodelMesh.getObjectByName('ProtoRing3');
-        if (r3) r3.rotation.z += dt * 4.2 * surge;
+        if (r3) r3.rotation.z += dt * (curInst.id === 'xr9_singularity' ? 5.2 : 4.2) * surge;
         const canL = this.viewmodelMesh.getObjectByName('ProtoCanL');
         const canR = this.viewmodelMesh.getObjectByName('ProtoCanR');
         if (canL && canR) {
-          const ventOffset = this.reloading ? Math.sin(this.protoAnimTime * 12) * 0.014 : specKick * 0.018;
-          canL.position.x = -0.062 - ventOffset;
-          canR.position.x = 0.062 + ventOffset;
+          const baseCanX = curInst.id === 'xr9_borealis' ? 0.044 : curInst.id === 'xr9_helios' ? 0.048 : 0.062;
+          const ventOffset = this.reloading
+            ? Math.sin(this.protoAnimTime * 12) * 0.012
+            : specKick * 0.018 + (curInst.id === 'xr9_helios' || curInst.id === 'xr9_borealis' ? inspectBoost * 0.006 : 0);
+          canL.position.x = -baseCanX - ventOffset;
+          canR.position.x = baseCanX + ventOffset;
         }
 
         // 6. Vortex Pulse Pistol Hinged Energy Chamber Reload Animation (preserved & smoothed)
@@ -12695,6 +14065,35 @@ class ProjectAftermathGame {
         }
       }
     }
+
+    if (this.interactGestureTimer > 0) {
+      this.interactGestureTimer = Math.max(0, this.interactGestureTimer - dt);
+    }
+    const activeWeaponInst = this.loadout[this.activeSlot] ?? null;
+    this.fpArmsCtrl.update({
+      dt,
+      camera: this.camera,
+      viewmodelPivot: this.viewmodelPivot,
+      viewmodelMesh: this.viewmodelMesh,
+      weaponId: activeWeaponInst ? activeWeaponInst.id : null,
+      overclocked: Boolean(activeWeaponInst?.overclocked),
+      dualWieldActive: Boolean(this.downed && this.lastStandActive),
+      adsBlend: this.adsBlend,
+      sprintBlend: this.sprintAnimBlend,
+      stance: this.stance,
+      reloading: this.reloading,
+      reloadProgress: reloadProg,
+      recoilOffset: this.recoilOffset,
+      recoilPitch: this.recoilPitch,
+      actionCycleTimer: this.actionCycleTimer,
+      actionCycleDuration: this.actionCycleDuration,
+      interactGestureTimer: this.interactGestureTimer,
+      interactGestureDuration: this.interactGestureDuration,
+      meleeActive: this.meleeAnimTimer > 0,
+      grenadeActive: this.grenadeAnimTimer > 0 || this.cookingFrag,
+      inspectLeftHandTilt,
+      elapsed: this.protoAnimTime,
+    });
 
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
@@ -13672,10 +15071,15 @@ class ProjectAftermathGame {
       this.elDevPerfBar.classList.remove('visible');
     }
 
-    // Optional subtle HUD quest tracker (press J to toggle; shows active PROJECT ECHO or BLACKBOX progress)
+    // Optional subtle HUD quest tracker (press J to toggle, H to cycle progressive 3-tier hints)
     const questStates = this.getQuestStates();
     const activeQuest = questStates.find((q) => q.discovered && !q.completed);
     const bb = this.blackboxState;
+    const hintBundle = this.getActiveQuestHintBundle();
+    if (hintBundle && hintBundle.stageKey !== this.lastHintStageKey) {
+      this.lastHintStageKey = hintBundle.stageKey;
+      this.questHintTier = 0;
+    }
     if (bb.started && !bb.completed && this.questTrackerVisible) {
       this.elQuestTracker.classList.add('visible');
       this.elQuestTitle.textContent = `PROJECT ECHO: BLACKBOX (STAGE ${bb.stage}/6)`;
@@ -13684,8 +15088,30 @@ class ProjectAftermathGame {
       this.elQuestTracker.classList.add('visible');
       this.elQuestTitle.textContent = `${activeQuest.title} (${activeQuest.progressCount}/${activeQuest.progressTarget})`;
       this.elQuestStep.textContent = activeQuest.statusLabel;
+    } else if (hintBundle && this.questHintTier > 0 && this.questTrackerVisible) {
+      this.elQuestTracker.classList.add('visible');
+      this.elQuestTitle.textContent = hintBundle.questLabel;
+      this.elQuestStep.textContent = 'INVESTIGATION ACTIVE';
     } else {
       this.elQuestTracker.classList.remove('visible');
+    }
+    if (this.elQuestHintTier && this.elQuestHintText && this.elQuestHintBtn) {
+      const hasHint = Boolean(hintBundle);
+      this.elQuestHintBtn.style.display = hasHint ? 'inline-block' : 'none';
+      const tierLabels = ['OFF', 'TIER 1 // CLUE', 'TIER 2 // GUIDE', 'TIER 3 // DIRECT'];
+      this.elQuestHintTier.textContent = hasHint ? tierLabels[this.questHintTier] : '';
+      if (hasHint && hintBundle && this.questHintTier > 0) {
+        this.elQuestHintText.textContent =
+          this.questHintTier === 1
+            ? hintBundle.tier1
+            : this.questHintTier === 2
+              ? hintBundle.tier2
+              : hintBundle.tier3;
+        this.elQuestHintText.classList.add('visible');
+      } else {
+        this.elQuestHintText.textContent = '';
+        this.elQuestHintText.classList.remove('visible');
+      }
     }
     const echoCount = this.echoCluesFound.size;
     const echoTotal = this.facility.projectEcho.clues.length;
@@ -13815,6 +15241,7 @@ class ProjectAftermathGame {
       protoSpecialLabel: protoLabel,
       deployableVisible: hasDeployable,
       deployableLabel: deployLabel,
+      inspecting: this.inspectTimer > 0,
       scoreboardVisible: this.scoreboardVisible,
       interaction,
     });
@@ -14111,6 +15538,12 @@ class ProjectAftermathGame {
         this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
         this.camera.updateMatrixWorld(true);
         this.updateHUD();
+      },
+      auditEasterEggs: () => auditEasterEggClearance(this.facility),
+      hints: {
+        getActive: () => ({ tier: this.questHintTier, bundle: this.getActiveQuestHintBundle() }),
+        cycleTier: () => this.cycleQuestHintTier(),
+        setTier: (tier: 0 | 1 | 2 | 3) => this.setQuestHintTier(tier),
       },
       setStance: (stance: PlayerStance) => {
         this.diving = false;
@@ -14610,6 +16043,51 @@ class ProjectAftermathGame {
         this.updateHUD();
         return ok;
       },
+      cancelInspect: () => {
+        this.inspectTimer = 0;
+        this.inspectBlend = 0;
+        this.updateHUD();
+      },
+      interruptReload: () => {
+        this.reloading = false;
+        this.reloadTimer = 0;
+        this.reloadMagSeatPlayed = false;
+        this.updateHUD();
+      },
+      getWeaponAnimationDiagnostics: () => {
+        const dualActive = Boolean(this.downed && this.lastStandActive);
+        const inst = this.loadout[this.activeSlot] ?? null;
+        const stats = inst ? this.getStatsFor(inst) : null;
+        const fam = inst ? getWeaponFamilyProfile(inst.id) : null;
+        const hudMag = dualActive ? this.lastStandMag : inst ? inst.mag : 0;
+        const hudMagSize = dualActive ? this.lastStandMagSize : stats ? stats.magSize : 0;
+        const hudReserve = dualActive ? this.lastStandReserve : inst ? inst.reserve : 0;
+        const hudReserveMax = dualActive ? (this.lastStandExplosive ? 24 : 32) : stats ? stats.reserveMax : 0;
+        const phys = this.lastPhysicalAmmoReport;
+        const hudModelSynced = Boolean(
+          phys &&
+            phys.synchronized &&
+            phys.authoritativeMag === hudMag &&
+            phys.authoritativeMagSize === hudMagSize
+        );
+        return {
+          weaponId: dualActive ? 'dual_pistols' : inst ? inst.id : 'none',
+          overclocked: dualActive ? this.lastStandExplosive : Boolean(inst?.overclocked),
+          dualWieldActive: dualActive,
+          family: dualActive ? 'pistol' : fam ? fam.family : 'none',
+          inspectLabel: dualActive ? 'Last Stand Dual Energy Pistols' : fam ? fam.inspectLabel : 'none',
+          inspecting: this.inspectTimer > 0,
+          inspectTimer: Number(this.inspectTimer.toFixed(3)),
+          inspectDuration: Number(this.inspectDuration.toFixed(3)),
+          inspectBlend: Number(this.inspectBlend.toFixed(3)),
+          reloading: this.reloading,
+          reloadTimer: Number(this.reloadTimer.toFixed(3)),
+          hudAmmo: { mag: hudMag, magSize: hudMagSize, reserve: hudReserve, reserveMax: hudReserveMax },
+          physicalAmmo: phys,
+          hudModelSynced,
+          fpArms: this.fpArmsCtrl.getDiagnostics(this.camera),
+        };
+      },
       xr9: {
         setComponentsReady: (ready: boolean, playerId = 'local') => {
           this.xr9WorkbenchMgr.setComponentsReady(playerId, ready);
@@ -14776,6 +16254,7 @@ class ProjectAftermathGame {
         },
         reset: () => {
           this.genesisMgr.reset();
+          this.facility?.subLevelZero?.environmentalReactions.resetAll();
           this.overloadedCtrl?.reset();
           this.openDoors.delete(SANCTUM_DOOR_ID);
           this.navGrid.setColliders(this.facility.colliders, this.openDoors, this.facility.getSurfaceHeightAt);
@@ -15014,6 +16493,112 @@ class ProjectAftermathGame {
         },
         getJulianState: () => this.facility?.julian?.getState() ?? null,
         validateSystem: () => runFinalChoiceValidation(),
+      },
+      cinematics: {
+        getState: () => this.cinematicDirector?.getSnapshot() ?? null,
+        play: (id: string, allowReplay = true) =>
+          this.startInEngineCinematic(id as CinematicSequenceId, allowReplay),
+        skip: (playerId = 'local') => this.cinematicDirector?.requestSkip(playerId) ?? null,
+        setRoster: (playerIds: string[], mode?: 'solo' | 'coop') => {
+          this.cinematicDirector?.setPlayerRoster(playerIds, mode);
+          return this.cinematicDirector?.getSnapshot() ?? null;
+        },
+        disconnect: (playerId: string) => this.cinematicDirector?.handlePlayerDisconnect(playerId) ?? null,
+        lateJoin: (playerId: string) => this.cinematicDirector?.handlePlayerLateJoin(playerId) ?? null,
+        setSubtitlesEnabled: (enabled: boolean) => {
+          const next = Boolean(enabled);
+          this.settings.subtitles.enabled = next;
+          this.settings.subtitlesEnabled = next;
+          this.applySettings();
+          savePlayerSettings(this.settings);
+          this.renderSettingsUI();
+          return this.settings.subtitles.enabled;
+        },
+        setDialogueVolume: (vol: number) => {
+          this.settings.dialogueVolume = Math.max(0, Math.min(1, vol));
+          this.applySettings();
+          return this.settings.dialogueVolume;
+        },
+        validateSystem: () => runCinematicSyncValidation(),
+      },
+      ui: {
+        getSubtitleSettings: () => ({ ...this.settings.subtitles }),
+        setSubtitleSettings: (partial: Partial<SubtitleSettings>) => {
+          if (typeof partial.enabled === 'boolean') {
+            this.settings.subtitles.enabled = partial.enabled;
+            this.settings.subtitlesEnabled = partial.enabled;
+          }
+          if (partial.size) this.settings.subtitles.size = partial.size;
+          if (typeof partial.showSpeakerNames === 'boolean') {
+            this.settings.subtitles.showSpeakerNames = partial.showSpeakerNames;
+          }
+          if (partial.background) this.settings.subtitles.background = partial.background;
+          if (partial.position) this.settings.subtitles.position = partial.position;
+          this.applySettings();
+          savePlayerSettings(this.settings);
+          this.renderSettingsUI();
+          return { ...this.settings.subtitles };
+        },
+        getCaptionState: () => this.captionCtrl.getSnapshot(),
+        showCaption: (entry: CaptionEntry) => {
+          this.captionCtrl.show(entry);
+          return this.captionCtrl.getSnapshot();
+        },
+        clearCaptions: () => {
+          this.captionCtrl.clear();
+          return this.captionCtrl.getSnapshot();
+        },
+        getLoadingState: () => this.loadingCtrl.getSnapshot(),
+        openQuestJournal: () => {
+          this.openQuestJournal(this.screen === 'paused');
+          return this.questJournalOpen;
+        },
+        closeQuestJournal: () => {
+          this.closeQuestJournal();
+          return this.questJournalOpen;
+        },
+        isQuestJournalOpen: () => this.questJournalOpen,
+        openSettings: (tab: 'controls' | 'graphics' | 'audio' | 'subtitles' | 'mobile' = 'graphics') => {
+          this.openSettings(this.screen === 'title' ? 'title' : 'paused', tab);
+          return this.settingsTab;
+        },
+        closeSettings: () => {
+          this.closeSettings();
+          return this.settingsOpen;
+        },
+      },
+      storytelling: {
+        getSnapshot: () => this.worldStorytelling?.getSnapshot() ?? null,
+        getAudioLogs: () => AUDIO_LOG_DEFS.map((l) => ({ id: l.id, code: l.code, zone: l.zone, speakerName: l.speakerName })),
+        getDocuments: () => FACILITY_DOCUMENT_DEFS.map((d) => ({ id: d.id, code: d.code, zone: d.zone, title: d.title })),
+        playAudioLog: (id: string) => this.worldStorytelling?.playAudioLog(id) ?? false,
+        stopAudioLog: () => this.worldStorytelling?.stopActiveAudioLog(true),
+        openDocument: (id: string) => {
+          const doc = this.worldStorytelling?.interactWithDocument(id);
+          return Boolean(doc);
+        },
+        closeDocument: () => {
+          this.closeDocumentViewer();
+          return !this.documentViewerOpen;
+        },
+        isDocumentViewerOpen: () => this.documentViewerOpen,
+        setJournalTab: (tab: DossierCategoryId) => {
+          this.questJournalTab = tab;
+          if (this.questJournalOpen) this.refreshQuestJournalUi();
+          return this.questJournalTab;
+        },
+        unlockAll: () => {
+          this.worldStorytelling?.unlockAllDiscoveriesDev();
+          return this.worldStorytelling?.getSnapshot() ?? null;
+        },
+        triggerEvent: (kind: EnvironmentalEventKind) => {
+          const curZone = this.facility.getZoneAt(this.playerX, this.playerZ);
+          return this.worldStorytelling?.triggerEnvironmentalEvent(kind, curZone, this.round, true) ?? null;
+        },
+        getDepartmentAmbience: () => {
+          const curZone = this.facility.getZoneAt(this.playerX, this.playerZ);
+          return this.sound.getDepartmentAmbientProfile(curZone);
+        },
       },
       getExteriorWeatherState: () => this.exteriorWeather?.getDebugState() ?? null,
       lighting: {
@@ -15311,6 +16896,8 @@ class ProjectAftermathGame {
         completeFinal: (force = false) => this.completeBlackboxFinalPlayback(force),
         jumpStage: (stage: number) => this.jumpBlackboxStageDev(stage),
         reset: () => this.resetBlackbox(false),
+        openFreqModal: () => this.openBlackboxFreqModal(),
+        closeFreqModal: () => this.closeBlackboxFreqModal(),
       },
       mobile: {
         isActive: () => this.mobileCtrl?.isActive() ?? false,
@@ -15554,6 +17141,18 @@ class ProjectAftermathGame {
           };
         },
         validateSystem: () => runHarvesterSystemValidation(),
+      },
+      jianLoca: {
+        getOperatorMetadata: () => ({ ...OPERATOR_CHARACTER_METADATA }),
+        getDiagnostics: () => this.fpArmsCtrl.getDiagnostics(this.camera),
+        setLod: (tier: 'ultra' | 'medium' | 'low' | 'potato') => {
+          this.fpArmsCtrl.setLodTier(tier);
+        },
+        triggerInteractGesture: () => {
+          this.interactGestureTimer = this.interactGestureDuration;
+        },
+        getGripProfile: (id: WeaponId) => getWeaponGripProfile(id),
+        getAllGripProfiles: () => ({ ...WEAPON_GRIP_PROFILES }),
       },
       getQuestStates: () => this.getQuestStates(),
       getProjectEchoState: () => this.getProjectEchoState(),
@@ -17428,6 +19027,7 @@ class ProjectAftermathGame {
       },
       resetProtocolGenesisDev: () => {
         this.genesisMgr.reset();
+        this.facility?.subLevelZero?.environmentalReactions.resetAll();
         this.renderGenesisDialogue(null);
         this.updateHUD();
       },
@@ -17860,6 +19460,7 @@ class ProjectAftermathGame {
       simulateRound: (round, forceSpecial = false) => this.simulateRound(round, forceSpecial),
       runAiNavigationCheck: () => this.runAiNavigationCheck(),
       runPreset: (presetId, selectedWeaponId, hordeCount) => this.runDevPreset(presetId, selectedWeaponId, hordeCount),
+      playCinematicDev: (id) => this.startInEngineCinematic(id, true),
     };
   }
 

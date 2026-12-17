@@ -1228,12 +1228,12 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
   // 8. UNDERGROUND POWER STATION (x: -24..-10, z: -31..-13)
   // ============================================================
   // Maintenance tool station tucked against west wall north of win_power_west (-18.0) & clear of wb_sweeper (-21.0, -13.32)
-  addToolPegboardStation('power_tool_station_w', -23.35, -15.4, Math.PI / 2);
+  addToolPegboardStation('power_tool_station_w', -23.35, -23.6, Math.PI / 2);
   // Overhead high-voltage busbar linking the two turbine generators (y=3.1m, non-blocking)
   const busBar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 4.6), hazardNosingMat);
   busBar.position.set(-17.0, 3.15, -22.75);
   scene.add(busBar);
-  addWallBulletinBoard(-23.68, 2.25, -22.2, Math.PI / 2, 'TURBINE GRID // MAINTENANCE SCHEMATIC', '#ffaa38');
+  addWallBulletinBoard(-10.28, 2.25, -26.2, -Math.PI / 2, 'TURBINE GRID // MAINTENANCE SCHEMATIC', '#ffaa38');
 
   // ============================================================
   // 9. RESEARCH WING (x: 10..24, z: -31..-13)

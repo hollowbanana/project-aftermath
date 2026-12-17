@@ -570,6 +570,35 @@ export class GraphicsPipelineController {
     }
   }
 
+  /**
+   * Pre-compiles active WebGL2 shader programs and primes shadow maps / EffectComposer
+   * passes during the loading screen so the first frames of gameplay do not hitch.
+   */
+  public async warmupShaders(): Promise<void> {
+    const gl = this.renderer.getContext();
+    if (!gl || gl.isContextLost()) return;
+    const prevTarget = this.renderer.getRenderTarget();
+    const usesOffscreen = Boolean(this.useComposer && this.composer);
+    try {
+      if (usesOffscreen && this.composer) {
+        this.renderer.setRenderTarget(this.composer.readBuffer);
+      }
+      if (typeof this.renderer.compileAsync === 'function') {
+        await this.renderer.compileAsync(this.scene, this.camera);
+      } else {
+        this.renderer.compile(this.scene, this.camera);
+      }
+      if (usesOffscreen) {
+        this.renderer.setRenderTarget(prevTarget);
+      }
+      this.render();
+    } catch {
+      if (usesOffscreen) {
+        this.renderer.setRenderTarget(prevTarget);
+      }
+    }
+  }
+
   public isPostProcessingActive(): boolean {
     return this.useComposer;
   }

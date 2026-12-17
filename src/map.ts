@@ -137,31 +137,115 @@ const ZONE_NAMES: Record<ZoneId, string> = {
   sublevel_zero: 'SUB-LEVEL ZERO — PROTOCOL GENESIS',
 };
 
-function makeSignTexture(title: string, subtitle: string, accentHex = '#e6a832'): THREE.CanvasTexture {
+function makeSignTexture(title: string, subtitle: string, accentHex = '#c89b3c'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 160;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#14171c';
-  ctx.fillRect(0, 0, 512, 160);
-  ctx.strokeStyle = accentHex;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(8, 8, 496, 144);
-  ctx.fillStyle = accentHex;
-  ctx.fillRect(14, 14, 484, 14);
 
-  ctx.fillStyle = '#eef2f5';
-  ctx.font = 'bold 38px sans-serif';
+  // Deterministic subtle weathering seed from title
+  let seed = 419;
+  for (let i = 0; i < title.length; i++) seed = (seed * 31 + title.charCodeAt(i)) % 9973;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Mute overly bright neon accents into grounded Cold-War institutional enamel tones
+  const mutedAccent = (() => {
+    const hex = accentHex.toLowerCase();
+    if (hex === '#a8ecff' || hex === '#8be8ff' || hex === '#b0f0ff') return '#5c9eb2';
+    if (hex === '#38d6f0' || hex === '#6cb8ff' || hex === '#58b8ff') return '#4b86a8';
+    if (hex === '#ffaa38' || hex === '#ff9e38' || hex === '#e6a832') return '#b8822e';
+    if (hex === '#ff5244' || hex === '#ff4433') return '#a8342a';
+    return accentHex;
+  })();
+
+  // Weathered Cold-War painted dark steel/slate enamel backing
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, 160);
+  bgGrad.addColorStop(0, '#22282d');
+  bgGrad.addColorStop(0.5, '#1b2025');
+  bgGrad.addColorStop(1, '#15191d');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 512, 160);
+
+  // Subtle brushed metal horizontal grain & aged patina
+  for (let y = 0; y < 160; y += 3) {
+    ctx.fillStyle = y % 6 === 0 ? 'rgba(255,255,255,0.018)' : 'rgba(0,0,0,0.035)';
+    ctx.fillRect(0, y, 512, 1);
+  }
+  for (let i = 0; i < 48; i++) {
+    const sx = rand() * 512;
+    const sy = rand() * 160;
+    const sw = 10 + rand() * 34;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(180,174,160,0.045)' : 'rgba(12,10,8,0.09)';
+    ctx.fillRect(sx, sy, sw, 1.5);
+  }
+
+  // Outer recessed steel bevel frame
+  ctx.strokeStyle = '#3b434b';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, 502, 150);
+  ctx.strokeStyle = '#0e1114';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(9, 9, 494, 142);
+
+  // Left institutional department color-code stripe & classification tag
+  ctx.fillStyle = mutedAccent;
+  ctx.fillRect(14, 14, 14, 132);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(28, 14, 3, 132);
+
+  // Top institutional facility header bar (FACILITY 09 // CHIMERA-0)
+  ctx.fillStyle = '#12161a';
+  ctx.fillRect(34, 14, 464, 24);
+  ctx.fillStyle = '#8b97a0';
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SITE-09 // COLD-WAR FACILITY OPS', 44, 26);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = mutedAccent;
+  ctx.fillText('CLASS-B', 488, 26);
+
+  // Thin industrial divider rule
+  ctx.fillStyle = 'rgba(180, 192, 200, 0.22)';
+  ctx.fillRect(34, 39, 464, 1.5);
+
+  // Main stenciled off-white/cream Cold-War industrial typography
+  ctx.fillStyle = '#e2dfd5';
+  ctx.font = 'bold 34px "Chakra Petch", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 256, 74, 468);
+  ctx.fillText(title, 266, 78, 434);
 
-  ctx.fillStyle = '#b4c0ca';
-  ctx.font = 'bold 24px monospace';
-  ctx.fillText(subtitle, 256, 122, 468);
+  // Lower recessed subtitle band
+  ctx.fillStyle = 'rgba(10, 13, 16, 0.55)';
+  ctx.fillRect(34, 108, 464, 34);
+  ctx.fillStyle = '#adb8bf';
+  ctx.font = 'bold 19px monospace';
+  ctx.fillText(subtitle, 266, 125, 434);
+
+  // 4 Physical corner mounting rivets
+  const rivets: Array<[number, number]> = [[20, 20], [492, 20], [20, 140], [492, 140]];
+  for (const [rx, ry] of rivets) {
+    ctx.fillStyle = '#0c0f12';
+    ctx.beginPath();
+    ctx.arc(rx + 1, ry + 1, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#5c6670';
+    ctx.beginPath();
+    ctx.arc(rx, ry, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8a959e';
+    ctx.beginPath();
+    ctx.arc(rx - 1.2, ry - 1.2, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -455,7 +539,24 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   // Load all GLB hero models in parallel (including Vance Subject 04 & Julian Subject 07 LODs at subterranean Y = -8.0m)
   const vanceController = new VanceCharacterController(new THREE.Vector3(29.1, -8.0, -70.6), Math.PI);
   const julianController = new JulianCharacterController(new THREE.Vector3(13.5, -8.0, -70.6), Math.PI);
-  const [zombieGlb, houndGlb, agileGlb, armoredGlb, lockerGlb, overclockGlb, stimGlb, genGlb] = await Promise.all([
+  const [
+    zombieGlb,
+    houndGlb,
+    agileGlb,
+    armoredGlb,
+    lockerGlb,
+    overclockGlb,
+    stimGlb,
+    genGlb,
+    stimVitalityGlb,
+    stimReloadGlb,
+    stimRapidFireGlb,
+    stimDefibGlb,
+    stimAdrenalineGlb,
+    stimHolsterGlb,
+    stimOpticsGlb,
+    stimBlastGlb,
+  ] = await Promise.all([
     loadGlb('assets/models/zombie.glb'),
     loadGlb('assets/models/ember_hound.glb'),
     loadGlb('assets/models/agile_subject.glb'),
@@ -464,9 +565,27 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     loadGlb('assets/models/overclock_station.glb'),
     loadGlb('assets/models/biostim_machine.glb'),
     loadGlb('assets/models/generator.glb'),
+    loadGlb('assets/models/biostim_vitality.glb'),
+    loadGlb('assets/models/biostim_reload_stim.glb'),
+    loadGlb('assets/models/biostim_rapid_fire.glb'),
+    loadGlb('assets/models/biostim_emergency_defib.glb'),
+    loadGlb('assets/models/biostim_adrenaline_surge.glb'),
+    loadGlb('assets/models/biostim_tactical_holster.glb'),
+    loadGlb('assets/models/biostim_precision_optics.glb'),
+    loadGlb('assets/models/biostim_blast_shield.glb'),
     vanceController.loadModels(gltfLoader),
     julianController.loadModels(gltfLoader),
   ]);
+  const bioStimGlbById: Record<string, THREE.Object3D | null> = {
+    vitality: stimVitalityGlb,
+    reload_stim: stimReloadGlb,
+    rapid_fire: stimRapidFireGlb,
+    emergency_defib: stimDefibGlb,
+    adrenaline_surge: stimAdrenalineGlb,
+    tactical_holster: stimHolsterGlb,
+    precision_optics: stimOpticsGlb,
+    blast_shield: stimBlastGlb,
+  };
 
   // Shared PBR Materials
   const wallColor = loadTileTexture(texLoader, 'assets/textures/concrete_wall.png', 1, 1, true);
@@ -1380,9 +1499,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   // South wall connects to Underground Loading Bay (1250 pts)
   addDoorWall('door_loading_power', 'POWER STATION', 1250, false, ['loading', 'power'], -24, -13, -10, -13, -17);
   addWindowWall('win_power_west', 'power', -24, -31, -24, -13, -18, 1, 0);
-  // North wall connects to Maintenance Tunnels (1500 pts) + window
+  // North wall connects to Maintenance Tunnels (1500 pts) + window (positioned at x=-11.7 so its interior shaft clears Stage 3 Gauge 3 at x=-14.2)
   addDoorWall('door_tunnels_power', 'MAINT. TUNNELS', 1500, false, ['power', 'tunnels'], -24, -31, -16.5, -31, -20.2);
-  addWindowWall('win_power_north', 'power', -16.5, -31, -10, -31, -13.2, 0, 1);
+  addWindowWall('win_power_north', 'power', -16.5, -31, -10, -31, -11.7, 0, 1);
   addDoorWall('door_testing_west', 'TESTING CHAMBER', 1500, true, ['power', 'testing'], -10, -31, -10, -21, -26);
 
   // --- ZONE 4: RESEARCH WING (x: 10..24, z: -31..-13) ---
@@ -1392,8 +1511,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addWindowWall('win_research_east', 'research', 24, -19, 24, -13, -16.0, -1, 0);
   addDoorWall('door_archives_research', 'RESEARCH ARCHIVES', 1500, false, ['research', 'archives'], 24, -31, 24, -19, -22.2);
   // North wall connects to Containment Wing (1750 pts, power req) + window
-  addDoorWall('door_containment_research', 'CONTAINMENT WING', 1750, true, ['research', 'containment'], 10, -31, 17.5, -31, 13.8);
-  addWindowWall('win_research_north', 'research', 17.5, -31, 24, -31, 20.8, 0, 1);
+  addDoorWall('door_containment_research', 'CONTAINMENT WING', 1750, true, ['research', 'containment'], 10, -31, 16.6, -31, 13.8);
+  addWindowWall('win_research_north', 'research', 16.6, -31, 24, -31, 18.2, 0, 1);
   addDoorWall('door_testing_east', 'TESTING CHAMBER', 2000, true, ['research', 'testing'], 10, -31, 10, -21, -26);
 
   // --- ZONE 5: CENTRAL TESTING CHAMBER (x: -10..10, z: -37..-21) ---
@@ -1860,69 +1979,68 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   };
 
   // ============================================================
-  // BIO-STIM DISPENSERS (8 Tactical Enhancement Dispensers)
+  // BIO-STIM DISPENSERS (8 Physically Modeled Cold-War Dispensers)
   // ============================================================
   const addBioStim = (def: BioStimDef) => {
     const root = new THREE.Group();
     root.position.set(def.x, 0, def.z);
     root.rotation.y = def.facing;
 
-    if (stimGlb) {
-      const clone = stimGlb.clone(true);
+    const machineGlb = bioStimGlbById[def.id] ?? stimGlb;
+    if (machineGlb) {
+      const clone = machineGlb.clone(true);
       clone.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           const m = child as THREE.Mesh;
-          if (Array.isArray(m.material)) {
-            m.material = m.material.map((mm) => {
-              const c = mm.clone() as THREE.MeshStandardMaterial;
-              if (c.name === 'StimGlow') {
-                c.color.setHex(def.color);
-                c.emissive.setHex(def.color);
-                c.emissiveIntensity = def.requiresPower ? 0.15 : 2.4;
-                def.glowMat = c;
-              } else if (c.name === 'StimBody') {
-                c.color.lerp(new THREE.Color(def.color), 0.18);
-              }
-              return c;
-            });
-          } else {
-            const c = m.material.clone() as THREE.MeshStandardMaterial;
+          m.castShadow = true;
+          m.receiveShadow = true;
+          const patchMat = (mm: THREE.Material): THREE.Material => {
+            const c = mm.clone() as THREE.MeshStandardMaterial;
             if (c.name === 'StimGlow') {
               c.color.setHex(def.color);
               c.emissive.setHex(def.color);
-              c.emissiveIntensity = def.requiresPower ? 0.15 : 2.4;
+              c.emissiveIntensity = def.requiresPower ? 0.18 : 2.1;
               def.glowMat = c;
-            } else if (c.name === 'StimBody') {
-              c.color.lerp(new THREE.Color(def.color), 0.18);
+            } else if (c.name === 'StimGlass') {
+              c.transparent = true;
+              c.opacity = 0.42;
+              c.roughness = 0.14;
+              c.metalness = 0.12;
             }
-            m.material = c;
+            return c;
+          };
+          if (Array.isArray(m.material)) {
+            m.material = m.material.map(patchMat);
+          } else if (m.material) {
+            m.material = patchMat(m.material);
           }
         }
       });
       root.add(clone);
     }
 
-    // Distinct glowing top beacon crown matching each dispenser's color
-    const crownMat = new THREE.MeshStandardMaterial({
-      color: def.color,
-      emissive: def.color,
-      emissiveIntensity: def.requiresPower ? 0.15 : 2.0,
-      roughness: 0.25,
-      metalness: 0.4,
-    });
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 0.56), crownMat);
-    crown.position.set(0, 2.34, 0);
-    root.add(crown);
+    // Physical riveted steel identification plate mounted cleanly on upper cabinet header
+    const plateBack = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.34, 0.045), trimMat);
+    plateBack.position.set(0, 2.02, 0.36);
+    root.add(plateBack);
 
+    const signTex = makeSignTexture(def.shortName, `${def.cost} PTS`, `#${def.color.toString(16).padStart(6, '0')}`);
     const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.18, 0.38),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(def.shortName, `${def.cost} PTS`, `#${def.color.toString(16).padStart(6, '0')}`) })
+      new THREE.PlaneGeometry(1.00, 0.29),
+      new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissiveMap: signTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: def.requiresPower ? 0.16 : 0.42,
+        roughness: 0.48,
+        metalness: 0.22,
+      })
     );
-    sign.position.set(0, 2.62, 0.44);
+    sign.position.set(0, 2.02, 0.386);
     root.add(sign);
 
-    const pt = new THREE.PointLight(def.color, def.requiresPower ? 0.2 : 3.8, 6.5, 1.8);
-    pt.position.set(0, 1.65, 0.92);
+    const pt = new THREE.PointLight(def.color, def.requiresPower ? 0.2 : 3.2, 6.2, 1.8);
+    pt.position.set(0, 1.55, 0.92);
     root.add(pt);
     def.root = root;
     def.disabled = false;
@@ -1932,10 +2050,10 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     scene.add(root);
     staticSolidMeshes.push(root);
 
-    // Orientation-aware solid AABB matching biostim_machine.glb (width ~1.24m, depth ~0.88m)
+    // Orientation-aware solid AABB matching distinct Cold-War Bio-Stim dispensers
     const isSideFacing = Math.abs(Math.sin(def.facing)) > 0.5;
-    const hx = isSideFacing ? 0.48 : 0.64;
-    const hz = isSideFacing ? 0.64 : 0.48;
+    const hx = isSideFacing ? 0.50 : 0.68;
+    const hz = isSideFacing ? 0.68 : 0.50;
     const col: AABB = {
       minX: def.x - hx,
       maxX: def.x + hx,
@@ -1980,7 +2098,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     zone: 'barracks',
   });
 
-  // 3. Adrenaline Surge (Military Barracks — south-west shoulder wall, facing north into Barracks)
+  // 3. Adrenaline Surge (Military Barracks — south-west wall, >3.8m clear of win_barracks_west)
   addBioStim({
     id: 'adrenaline_surge',
     name: 'Adrenaline Surge',
@@ -1989,8 +2107,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     cost: 2000,
     requiresPower: true,
     color: 0xf2e249,
-    x: -8.6,
-    z: -8.0,
+    x: -7.2,
+    z: -7.9,
     facing: Math.PI,
     zone: 'barracks',
   });
@@ -2040,7 +2158,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     zone: 'research',
   });
 
-  // 7. Precision Optics (Research Wing — north wall cleanly between Containment door & north window)
+  // 7. Precision Optics (Research Wing — north-east wall bay, 3.6m clear of win_research_north at x=18.2)
   addBioStim({
     id: 'precision_optics',
     name: 'Precision Optics',
@@ -2049,7 +2167,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     cost: 1500,
     requiresPower: true,
     color: 0xb85cff,
-    x: 17.6,
+    x: 21.8,
     z: -30.1,
     facing: 0,
     zone: 'research',
@@ -2386,8 +2504,9 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     staticSolidMeshes.push(base, tube, cap);
     colliders.push({ minX: x - 0.72, maxX: x + 0.72, minZ: z - 0.72, maxZ: z + 0.72, kind: 'machine', tag: id });
   };
-  addContainmentTube(15.2, -20.0, 'containment_tube_1');
-  addContainmentTube(15.2, -24.5, 'containment_tube_2');
+  // Repositioned flush along east Research Wing perimeter so central combat lane & sightlines stay unobstructed
+  addContainmentTube(22.4, -19.6, 'containment_tube_1');
+  addContainmentTube(22.4, -24.8, 'containment_tube_2');
 
   // Central Testing Chamber: glowing experimental reactor centerpiece (elevated ring + pedestal)
   const reactorPedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.65, 0.9, 16), trimMat);
@@ -3641,15 +3760,31 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
     scene.add(pipe);
   };
 
-  // Wall-mounted warning / sector identification sign (visual only)
+  // Wall-mounted Cold-War industrial enamel identification plate with physical steel backing frame
   const addWallSign = (x: number, y: number, z: number, facing: number, title: string, sub: string, accentHex: string) => {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    group.rotation.y = facing;
+
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.64, 0.036), trimMat);
+    frame.position.set(0, 0, -0.018);
+    group.add(frame);
+
+    const tex = makeSignTexture(title, sub, accentHex);
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(1.85, 0.58),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(title, sub, accentHex) })
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        emissiveMap: tex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.28,
+        roughness: 0.52,
+        metalness: 0.24,
+      })
     );
-    sign.position.set(x, y, z);
-    sign.rotation.y = facing;
-    scene.add(sign);
+    sign.position.set(0, 0, 0.004);
+    group.add(sign);
+    scene.add(group);
   };
 
   // ============================================================
@@ -4006,9 +4141,19 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addFloorMarking(0, -13.5, 5.2, 9.5, 0x6cb8ff, 0.26);
   addWallSign(3.2, 2.65, -7.28, Math.PI, 'MILITARY BARRACKS', 'QUARTERS & MESS HALL', '#6cb8ff');
 
-  // 3. Underground Loading Bay: freight shelving, cargo pallet stacks, drum cluster & floor bay markings
-  addPropBox(-22.2, 0.65, 5.2, 1.9, 1.3, 1.4, propSteelMat, true, 'loading_cargo_sw');
-  addPropBox(-20.0, 0.45, 5.4, 1.3, 0.9, 1.2, woodMat, true, 'loading_crate_sw2');
+  // 3. Underground Loading Bay: freight shelving, banded cargo containers, pallet stacks, drum cluster & floor bay markings
+  const addLoadingContainer = (x: number, z: number, w: number, h: number, d: number, mat: THREE.Material, id: string) => {
+    addPropBox(x, h * 0.5 + 0.08, z, w, h, d, mat, true, id);
+    const skid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.08, d + 0.06), trimMat);
+    skid.position.set(x, 0.04, z);
+    const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.08, h + 0.04, d + 0.04), trimMat);
+    strapL.position.set(x - w * 0.34, h * 0.5 + 0.08, z);
+    const strapR = strapL.clone();
+    strapR.position.x = x + w * 0.34;
+    scene.add(skid, strapL, strapR);
+  };
+  addLoadingContainer(-22.2, 5.2, 1.9, 1.22, 1.4, propSteelMat, 'loading_cargo_sw');
+  addLoadingContainer(-20.0, 5.4, 1.3, 0.84, 1.2, woodMat, 'loading_crate_sw2');
   addShelvingRack('loading_rack_e', -7.7, -4.2, -Math.PI / 2, 2.8, 2.25, true);
   addCargoPalletStack('loading_pallet_ne', -10.9, -7.4, Math.PI / 2, true);
   addBarrelCluster('loading_drums_s', -18.0, 5.4, 0x8f3e24, true);
@@ -4031,14 +4176,14 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addConduitPipe(-23.4, 3.75, -24.5, -17.0, 3.75, -24.5, 0.10);
   addLockerBank('power_transformer_sw', -23.35, 0, -20.5, Math.PI / 2, 1.3, 2.1, true);
   addElectricalCabinet('power_switchgear_e', -10.65, -22.2, -Math.PI / 2, true);
-  addBarrelCluster('power_coolant_ne', -11.4, -29.4, 0xc27b1a, true);
+  addBarrelCluster('power_coolant_ne', -14.6, -30.25, 0xc27b1a, true);
   addFloorMarking(-17.0, -22.75, 4.2, 7.6, 0xffaa2b, 0.38);
   addWallSign(-10.28, 2.75, -22.5, -Math.PI / 2, 'POWER STATION', 'HIGH VOLTAGE TURBINES', '#ffaa38');
 
   // 6. Research Wing: laboratory equipment desk, medical examination gurney & clean-room markings
   addWorkstation('research_console_e', 23.2, 0, -19.0, -Math.PI / 2, screenBlueMat, true);
   addLabEquipmentDesk('research_lab_desk_sw', 12.2, -14.8, Math.PI, true);
-  addMedicalGurney('research_gurney_ne', 22.4, -29.6, Math.PI / 2, true);
+  addMedicalGurney('research_gurney_ne', 22.6, -26.4, Math.PI / 2, true);
   addFloorMarking(15.2, -22.25, 3.0, 7.4, 0x6beeff, 0.32);
   addConduitPipe(15.2, 3.05, -20.0, 15.2, 4.15, -20.0, 0.11);
   addConduitPipe(15.2, 3.05, -24.5, 15.2, 4.15, -24.5, 0.11);
@@ -4059,7 +4204,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addContainmentTube(31.8, -33.6, 'containment_pod_se1');
   addMedicalGurney('containment_gurney_n', 23.5, -43.5, 0, true);
   addLabEquipmentDesk('containment_desk_se', 25.0, -46.15, 0, true);
-  addBarrelCluster('containment_drums_e', 32.2, -41.8, 0x3b8c6e, true);
+  addBarrelCluster('containment_drums_e', 32.6, -39.8, 0x3b8c6e, true);
   addFloorMarking(23.5, -40.0, 7.0, 5.2, 0x6beeff, 0.30);
   addWorkstation('containment_obs_console_1', 11.4, 1.60, -36.8, Math.PI / 2, screenBlueMat, true);
   addWorkstation('containment_obs_console_2', 13.8, 1.60, -35.2, Math.PI, screenAmberMat, true);

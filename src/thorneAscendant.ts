@@ -144,6 +144,8 @@ export interface AscendantCallbacks {
   onDialogueClear?: () => void;
   onAudioCue?: (cue: AscendantAudioCue) => void;
   onEncounterStageChanged?: (next: AscendantEncounterStage, prev: AscendantEncounterStage) => void;
+  onTransformationStarted?: () => void;
+  onFinalPurgeTriggered?: () => void;
   onAscendantDefeated?: () => void;
   onToast?: (msg: string) => void;
 }
@@ -171,14 +173,15 @@ export function computeAscendantMaxHealth(playerCount: number): number {
 export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
   const n = Math.max(1, Math.min(4, Math.floor(playerCount)));
   const maxHealth = computeAscendantMaxHealth(n);
-  const cdScale = n === 1 ? 1.0 : n === 2 ? 0.94 : n === 3 ? 0.89 : 0.84;
+  // Tighter co-op pacing scaling without unfair instant-kill bursts
+  const cdScale = n === 1 ? 1.0 : n === 2 ? 0.90 : n === 3 ? 0.82 : 0.76;
 
   return {
     id: THORNE_ASCENDANT_BOSS_ID,
     name: 'DR. ARIS THORNE — ASCENDANT',
     subtitle: 'CHIMERA-0 DIRECTOR // COMPOUND X-12 ASCENSION',
     maxHealth,
-    moveSpeed: 3.1,
+    moveSpeed: 3.55,
     collisionRadius: 0.62,
     collisionHeight: 1.88,
     chassisColor: 0x222c38,
@@ -189,22 +192,22 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
     isDevTestEntity: false,
     trainingDummy: false,
     damageResistance: {
-      baseResistance: 0.22,
-      armorMultiplier: 0.90,
+      baseResistance: 0.30,
+      armorMultiplier: 0.85,
       immuneToInstaKill: true,
-      chillResistance: 0.68,
+      chillResistance: 0.70,
       categoryMultipliers: {
         pistol: 1.0,
         smg: 1.0,
         ar: 1.04,
         shotgun: 1.06,
-        sniper: 1.22,
+        sniper: 1.24,
         lmg: 1.04,
         plasma: 1.12,
         cryo: 1.06,
         singularity: 1.12,
         vortex_pulse: 1.10,
-        resonance: 1.18,
+        resonance: 1.20,
         explosive: 1.12,
         melee: 1.05,
       },
@@ -216,7 +219,7 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         shape: 'sphere',
         offset: [0, 0.34, 0.28],
         size: [0.22, 0, 0],
-        damageMultiplier: 2.25,
+        damageMultiplier: 2.45,
         glowColor: 0x52f2ff,
       },
       {
@@ -225,7 +228,7 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         shape: 'sphere',
         offset: [0, 0.72, 0.04],
         size: [0.18, 0, 0],
-        damageMultiplier: 2.1,
+        damageMultiplier: 2.20,
         glowColor: 0x82f0ff,
       },
     ],
@@ -234,8 +237,8 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         index: 0,
         name: 'PHASE A — KINETIC SHIELD',
         healthThreshold: 1.0,
-        speedMultiplier: 0.95,
-        damageResistanceOverride: 0.22,
+        speedMultiplier: 1.04,
+        damageResistanceOverride: 0.30,
         movementMode: 'hold_and_range',
         auraColor: 0x4ae0ff,
         unlockedAttacks: ['kinetic_barrage', 'kinetic_pulse_slam'],
@@ -244,18 +247,18 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         index: 1,
         name: 'PHASE B — REACTOR SURGE',
         healthThreshold: 0.65,
-        speedMultiplier: 1.08,
-        damageResistanceOverride: 0.18,
+        speedMultiplier: 1.22,
+        damageResistanceOverride: 0.24,
         movementMode: 'strafe_pursue',
         auraColor: 0x72c8ff,
-        unlockedAttacks: ['reactor_surge', 'kinetic_barrage'],
+        unlockedAttacks: ['reactor_surge', 'kinetic_barrage', 'overload_sweep'],
       },
       {
         index: 2,
         name: 'PHASE C — X-12 OVERLOAD',
         healthThreshold: 0.30,
-        speedMultiplier: 1.22,
-        damageResistanceOverride: 0.12,
+        speedMultiplier: 1.38,
+        damageResistanceOverride: 0.18,
         movementMode: 'aggressive_rush',
         auraColor: 0x88f4ff,
         unlockedAttacks: ['reactor_surge', 'kinetic_barrage', 'ascendant_lunge', 'overload_sweep'],
@@ -266,17 +269,17 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         id: 'kinetic_barrage',
         name: 'X-12 KINETIC BARRAGE',
         kind: 'energy_barrage',
-        minRange: 2.2,
-        maxRange: 13.0,
+        minRange: 1.8,
+        maxRange: 14.0,
         requiresLineOfSight: true,
-        telegraphDuration: 1.05,
-        executionDuration: 0.45,
-        recoveryDuration: 0.95,
-        cooldown: Number((4.8 * cdScale).toFixed(2)),
-        damage: 24,
-        radius: 1.6,
-        projectileSpeed: 12.5,
-        projectileCount: 3,
+        telegraphDuration: 0.86,
+        executionDuration: 0.42,
+        recoveryDuration: 0.70,
+        cooldown: Number((3.4 * cdScale).toFixed(2)),
+        damage: 30,
+        radius: 1.7,
+        projectileSpeed: 15.8,
+        projectileCount: n >= 3 ? 5 : 4,
         telegraphColor: 0x54e8ff,
         soundKind: 'projectile',
       },
@@ -285,15 +288,15 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         name: 'KINETIC REPULSION PULSE',
         kind: 'ground_slam',
         minRange: 0,
-        maxRange: 4.5,
+        maxRange: 5.4,
         requiresLineOfSight: false,
         allowedPhases: [0],
-        telegraphDuration: 1.15,
-        executionDuration: 0.35,
-        recoveryDuration: 1.05,
-        cooldown: Number((6.4 * cdScale).toFixed(2)),
-        damage: 28,
-        radius: 3.6,
+        telegraphDuration: 0.94,
+        executionDuration: 0.32,
+        recoveryDuration: 0.76,
+        cooldown: Number((4.3 * cdScale).toFixed(2)),
+        damage: 36,
+        radius: 4.5,
         telegraphColor: 0x4ae0ff,
         soundKind: 'slam',
       },
@@ -302,22 +305,22 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         name: 'REACTOR SURGE',
         kind: 'ground_slam',
         minRange: 0,
-        maxRange: 8.5,
+        maxRange: 9.4,
         requiresLineOfSight: false,
         allowedPhases: [1, 2],
-        telegraphDuration: 1.20,
-        executionDuration: 0.36,
-        recoveryDuration: 1.05,
-        cooldown: Number((6.2 * cdScale).toFixed(2)),
-        damage: 32,
-        radius: 3.4,
+        telegraphDuration: 0.96,
+        executionDuration: 0.34,
+        recoveryDuration: 0.74,
+        cooldown: Number((4.1 * cdScale).toFixed(2)),
+        damage: 42,
+        radius: 4.3,
         telegraphColor: 0x6ce8ff,
         soundKind: 'slam',
         spawnHazardZone: {
-          radius: 3.0,
-          duration: 3.8,
-          tickDamage: 10,
-          tickInterval: 0.55,
+          radius: 3.7,
+          duration: 6.4,
+          tickDamage: 18,
+          tickInterval: 0.44,
           color: 0x42d8ff,
         },
       },
@@ -325,16 +328,16 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         id: 'ascendant_lunge',
         name: 'ASCENDANT VECTOR LUNGE',
         kind: 'charge_lunge',
-        minRange: 3.0,
-        maxRange: 11.0,
+        minRange: 2.5,
+        maxRange: 12.2,
         requiresLineOfSight: true,
         allowedPhases: [2],
-        telegraphDuration: 1.05,
-        executionDuration: 0.55,
-        recoveryDuration: 1.15,
-        cooldown: Number((6.0 * cdScale).toFixed(2)),
-        damage: 34,
-        radius: 6.5,
+        telegraphDuration: 0.86,
+        executionDuration: 0.48,
+        recoveryDuration: 0.78,
+        cooldown: Number((4.0 * cdScale).toFixed(2)),
+        damage: 46,
+        radius: 7.8,
         telegraphColor: 0x9cf8ff,
         soundKind: 'lunge',
       },
@@ -343,26 +346,26 @@ export function createThorneAscendantConfig(playerCount = 1): BossEntityConfig {
         name: 'X-12 OVERLOAD SWEEP',
         kind: 'sweeping_strike',
         minRange: 0,
-        maxRange: 4.2,
+        maxRange: 4.8,
         requiresLineOfSight: false,
-        allowedPhases: [2],
-        telegraphDuration: 0.95,
-        executionDuration: 0.40,
-        recoveryDuration: 0.95,
-        cooldown: Number((5.4 * cdScale).toFixed(2)),
-        damage: 30,
-        radius: 3.8,
+        allowedPhases: [1, 2],
+        telegraphDuration: 0.80,
+        executionDuration: 0.34,
+        recoveryDuration: 0.70,
+        cooldown: Number((3.7 * cdScale).toFixed(2)),
+        damage: 40,
+        radius: 4.4,
         telegraphColor: 0x62f2ff,
         soundKind: 'sweep',
       },
     ],
     animations: {
-      idleBobSpeed: 2.4,
-      walkCycleSpeed: 5.8,
-      turnSpeed: 6.2,
-      telegraphScalePulse: 0.025,
-      attackLungeTilt: 0.22,
-      staggerDuration: 0.55,
+      idleBobSpeed: 2.6,
+      walkCycleSpeed: 6.2,
+      turnSpeed: 6.8,
+      telegraphScalePulse: 0.028,
+      attackLungeTilt: 0.24,
+      staggerDuration: 0.50,
       defeatDuration: 2.8,
     },
     defeatBehavior: {
@@ -462,6 +465,71 @@ export const ASCENDANT_DEFEAT_BEATS: readonly GenesisDialogueBeat[] = [
     audioCue: 'intercom',
   },
 ];
+
+// Phase 6.7.13: Chapter-specific evolving boss dialogue (Calculated -> Deteriorating -> Desperate)
+export const ASCENDANT_PHASE_A_SHIELD_BREAK_BEAT: GenesisDialogueBeat = {
+  id: 'asc_phase_a_shield_break',
+  speaker: 'THORNE',
+  speakerLabel: 'DR. ARIS THORNE — ASCENDANT',
+  text: 'An unexpected harmonic disruption—noteworthy. Let us see whether you can exploit a six-second window before the barrier recalibrates.',
+  meta: 'PHASE A // KINETIC SHIELD DESTABILIZED',
+  durationSec: 4.4,
+  audioCue: 'thorne_static',
+};
+
+export const ASCENDANT_PHASE_B_BEATS: readonly GenesisDialogueBeat[] = [
+  {
+    id: 'asc_phase_b_01_thorne',
+    speaker: 'THORNE',
+    speakerLabel: 'DR. ARIS THORNE — ASCENDANT',
+    text: 'Enough observation! If you insist on sabotaging the barrier, I will route the Sanctum reactor floor straight through you!',
+    meta: 'PHASE B // REACTOR SURGE: THE FACILITY',
+    durationSec: 4.6,
+    audioCue: 'thorne_static',
+  },
+  {
+    id: 'asc_phase_b_02_julian',
+    speaker: 'JULIAN',
+    speakerLabel: 'JULIAN // CELL B — SUBJECT 07',
+    text: 'His composure is cracking—watch the floor conduits! He’s venting Reactor Surges and X-12 Overload Sweeps across the Sanctum. Stay mobile and keep pressure on his core!',
+    meta: 'TACTICAL CALLOUT // AVOID REACTOR SURGE ZONES',
+    durationSec: 4.8,
+    julianMood: 'urgent',
+    audioCue: 'intercom',
+  },
+];
+
+export const ASCENDANT_PHASE_C_BEATS: readonly GenesisDialogueBeat[] = [
+  {
+    id: 'asc_phase_c_01_thorne',
+    speaker: 'THORNE',
+    speakerLabel: 'DR. ARIS THORNE — ASCENDANT',
+    text: 'No—no, the lattice cannot destabilize now! I calibrated every milligram—I am the director of CHIMERA-0, I will not be erased in my own chamber!',
+    meta: 'PHASE C // X-12 OVERLOAD: THE MONSTER',
+    durationSec: 5.0,
+    audioCue: 'alarm',
+  },
+  {
+    id: 'asc_phase_c_02_julian',
+    speaker: 'JULIAN',
+    speakerLabel: 'JULIAN // CELL B — SUBJECT 07',
+    text: 'X-12 is overwhelming his harness! His movement and lunge cadence just spiked—read his wind-ups and punish his chest core after every rush!',
+    meta: 'CRITICAL PHASE // READ TELEGRAPHS & PUNISH',
+    durationSec: 4.6,
+    julianMood: 'urgent',
+    audioCue: 'intercom',
+  },
+];
+
+export const ASCENDANT_PURGE_OVERLOAD_BEAT: GenesisDialogueBeat = {
+  id: 'asc_purge_overload_thorne',
+  speaker: 'THORNE',
+  speakerLabel: 'DR. ARIS THORNE — ASCENDANT',
+  text: 'Argh—the purge relays inverted the pylon feed! My chest core—no, hold the containment—!',
+  meta: 'EMERGENCY PURGE OVERLOAD // CHEST CORE EXPOSED (4.0s)',
+  durationSec: 4.0,
+  audioCue: 'alarm',
+};
 
 // ============================================================================
 // DEDICATED 4-LOD ASCENDANT BOSS MODEL & VFX CONTROLLER
@@ -1020,8 +1088,10 @@ function savePersistentCompletionReady(ready: boolean): void {
 
 const TRANSFORM_DURATION_SEC = 7.5;
 const DEFEAT_ANIM_DURATION_SEC = 2.8;
-const SHIELD_VULNERABLE_DURATION_SEC = 6.5;
-const SHIELD_DISRUPTOR_COOLDOWN_SEC = 12.0;
+const SHIELD_VULNERABLE_DURATION_SEC = 6.0;
+const SHIELD_DISRUPTOR_COOLDOWN_SEC = 11.0;
+const SHIELD_REGEN_DELAY_SEC = 2.2;
+const SHIELD_REGEN_PER_SEC = 4.5;
 const FINAL_SEQUENCE_HP_THRESHOLD = 0.25;
 const CORE_WINDOW_DURATION_SEC = 4.0;
 const CORE_VENT_INTERVAL_SEC = 9.0;
@@ -1043,6 +1113,7 @@ export class ThorneAscendantController {
   private shieldIntegrity = 100;
   private shieldVulnerableSec = 0;
   private shieldDisruptorCooldownSec = 0;
+  private shieldRegenDelaySec = 0;
   private lastKnownPhaseIndex = 0;
 
   // Final 25% Vulnerability Sequence state
@@ -1060,6 +1131,9 @@ export class ThorneAscendantController {
   // Dialogue & completion state
   private preDialoguePlayed = false;
   private postDialoguePlayed = false;
+  private shieldBreakDialoguePlayed = false;
+  private phaseBDialoguePlayed = false;
+  private phaseCDialoguePlayed = false;
   private defeatedPermanently = false;
   private pylonStabilized = false;
   private facilityLightingRestored = false;
@@ -1198,8 +1272,12 @@ export class ThorneAscendantController {
     this.dialogueQueue = [];
     this.activeDialogue = null;
     this.activeDialogueTimer = 0;
+    this.shieldBreakDialoguePlayed = false;
+    this.phaseBDialoguePlayed = false;
+    this.phaseCDialoguePlayed = false;
     this.enqueueBeats(ASCENDANT_TRANSFORM_BEATS);
     this.callbacks.onAudioCue?.('transform');
+    this.callbacks.onTransformationStarted?.();
     this.callbacks.onToast?.('PROTOCOL: GENESIS — DR. ARIS THORNE INITIATING COMPOUND X-12 ASCENSION!');
     return {
       success: true,
@@ -1441,18 +1519,20 @@ export class ThorneAscendantController {
 
     // Phase A — Kinetic Shield handling
     if (phaseIdx === 0 && this.shieldActive) {
-      // Weapon pressure wears down shield integrity (Overclocked & XR-9 variants get bonus shield pressure)
+      // Weapon pressure wears down shield integrity (Overclocked & XR-9 variants get bonus shield pressure),
+      // while Sanctum Shield Disruptor provides an immediate tactical break.
       const pressureMult =
         input.weaponId && input.weaponId.startsWith('xr9_')
-          ? 1.25
+          ? 1.35
           : input.overclocked
-            ? 1.15
+            ? 1.20
             : 1.0;
-      const shieldWear = Math.max(2.5, (effectiveRaw / 24) * pressureMult);
+      const shieldWear = Math.max(2.0, (effectiveRaw / 34) * pressureMult);
       this.shieldIntegrity = Math.max(0, this.shieldIntegrity - shieldWear);
+      this.shieldRegenDelaySec = SHIELD_REGEN_DELAY_SEC;
       this.callbacks.onAudioCue?.('shield_hit');
-      // Shield absorbs 65% of body damage until broken
-      effectiveRaw = Math.max(1, Math.round(effectiveRaw * 0.35));
+      // Shield absorbs 80% of body damage until disrupted or overloaded
+      effectiveRaw = Math.max(1, Math.round(effectiveRaw * 0.20));
       effectiveWeakSpot = null;
       if (this.shieldIntegrity <= 0) {
         this.destabilizeKineticShield('WEAPON OVERLOAD');
@@ -1460,13 +1540,14 @@ export class ThorneAscendantController {
     }
 
     // Final 25% Vulnerability Sequence:
-    // - While tethered and NOT in exposed chest core window, body hits are resisted (45% damage)
+    // - While tethered and NOT in exposed chest core window, body hits are strongly resisted (30% damage)
+    //   to incentivize engaging both Emergency Purge Relays.
     // - During the 4-second exposed chest core window, chest core hits deal boosted vulnerability damage!
     if (this.finalSequenceActive) {
       if (this.coreWindowActive && effectiveWeakSpot === 'thorne_x12_chest_core') {
-        effectiveRaw = Math.round(effectiveRaw * 1.30); // Stacks with 2.25x weak-spot -> ~2.9x total
+        effectiveRaw = Math.round(effectiveRaw * 1.45); // Stacks with 2.35x weak-spot -> ~3.4x total
       } else if (!this.coreWindowActive && !(this.relays.nw.activated && this.relays.se.activated)) {
-        effectiveRaw = Math.max(1, Math.round(effectiveRaw * 0.45));
+        effectiveRaw = Math.max(1, Math.round(effectiveRaw * 0.30));
       }
     }
 
@@ -1532,9 +1613,65 @@ export class ThorneAscendantController {
 
     this.callbacks.onAudioCue?.('tether');
     this.openCoreVulnerabilityWindow(CORE_WINDOW_DURATION_SEC);
+    this.callbacks.onFinalPurgeTriggered?.();
     this.callbacks.onToast?.('THORNE TETHERED TO PYLON — ACTIVATE BOTH EMERGENCY PURGE RELAYS OR STRIKE EXPOSED CORE!');
     this.revision += 1;
     return true;
+  }
+
+  /**
+   * Returns current chapter-specific atmospheric tint for Phase A/B/C and Emergency Purge
+   * (zero extra PointLights — blends cleanly into scene fog & hemiLight on all 4 presets).
+   */
+  public getPhaseAtmosphereState(): {
+    active: boolean;
+    phaseCode: 'A' | 'B' | 'C' | 'PURGE';
+    fogTintHex: number;
+    lightTintHex: number;
+    intensity: number;
+  } {
+    if (this.stage !== 'active') {
+      return { active: false, phaseCode: 'A', fogTintHex: 0x0e1d26, lightTintHex: 0x4ae0ff, intensity: 0 };
+    }
+    if (this.finalSequenceActive) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 6.0);
+      return {
+        active: true,
+        phaseCode: 'PURGE',
+        fogTintHex: this.coreWindowActive ? 0x0c2c38 : 0x2a1014,
+        lightTintHex: this.coreWindowActive ? 0x72f4ff : 0xff5a3c,
+        intensity: 0.24 + pulse * 0.14,
+      };
+    }
+    const boss = this.bossMgr.getActiveBoss();
+    const pIdx = boss ? boss.phaseMgr.getCurrentPhaseIndex() : this.lastKnownPhaseIndex;
+    if (pIdx >= 2) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 4.8);
+      return {
+        active: true,
+        phaseCode: 'C',
+        fogTintHex: 0x1a142c,
+        lightTintHex: 0x9cf8ff,
+        intensity: 0.22 + pulse * 0.12,
+      };
+    }
+    if (pIdx === 1) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.2);
+      return {
+        active: true,
+        phaseCode: 'B',
+        fogTintHex: 0x0c2230,
+        lightTintHex: 0x62d8ff,
+        intensity: 0.18 + pulse * 0.08,
+      };
+    }
+    return {
+      active: true,
+      phaseCode: 'A',
+      fogTintHex: 0x0d1c26,
+      lightTintHex: 0x4ae0ff,
+      intensity: 0.12,
+    };
   }
 
   /**
@@ -1658,13 +1795,29 @@ export class ThorneAscendantController {
           this.shieldActive = false;
           this.shieldIntegrity = 0;
         }
+        if (phaseIdx === 1 && !this.phaseBDialoguePlayed) {
+          this.phaseBDialoguePlayed = true;
+          this.enqueueBeats(ASCENDANT_PHASE_B_BEATS);
+          this.callbacks.onToast?.('PHASE B — REACTOR SURGE: THE FACILITY');
+        } else if (phaseIdx >= 2 && !this.phaseCDialoguePlayed) {
+          this.phaseCDialoguePlayed = true;
+          this.enqueueBeats(ASCENDANT_PHASE_C_BEATS);
+          this.callbacks.onToast?.('PHASE C — X-12 OVERLOAD: THE MONSTER');
+        }
         this.callbacks.onAudioCue?.('phase_shift');
         this.revision += 1;
       }
 
-      // Tick Phase A Kinetic Shield cooldown & recovery
+      // Tick Phase A Kinetic Shield cooldown, regeneration & recovery
       if (this.shieldDisruptorCooldownSec > 0) {
         this.shieldDisruptorCooldownSec = Math.max(0, this.shieldDisruptorCooldownSec - step);
+      }
+      if (phaseIdx === 0 && this.shieldActive && this.shieldIntegrity < 100) {
+        if (this.shieldRegenDelaySec > 0) {
+          this.shieldRegenDelaySec = Math.max(0, this.shieldRegenDelaySec - step);
+        } else {
+          this.shieldIntegrity = Math.min(100, this.shieldIntegrity + SHIELD_REGEN_PER_SEC * 1.25 * step);
+        }
       }
       if (phaseIdx === 0 && !this.shieldActive) {
         this.shieldVulnerableSec -= step;
@@ -1672,7 +1825,23 @@ export class ThorneAscendantController {
           this.shieldActive = true;
           this.shieldIntegrity = 100;
           this.shieldVulnerableSec = 0;
+          this.shieldRegenDelaySec = 0;
           this.revision += 1;
+        }
+      }
+
+      // Phase B & C combo follow-up pressure (Reactor Surge -> Kinetic Barrage; Vector Lunge -> Overload Sweep)
+      const comboAtkState = boss.attackCtrl.getState();
+      const comboActiveAtk = boss.attackCtrl.getActiveAttack();
+      if (comboAtkState === 'recovery' && comboActiveAtk && phaseIdx >= 1 && !this.finalSequenceActive) {
+        if (comboActiveAtk.id === 'reactor_surge' && (boss as any)._lastComboId !== `b_${Math.floor(this.elapsed * 0.5)}`) {
+          (boss as any)._lastComboId = `b_${Math.floor(this.elapsed * 0.5)}`;
+          if (phaseIdx >= 2) {
+            boss.attackCtrl.forceTriggerAttack('kinetic_barrage', boss, (this.bossMgr as unknown as { ctx: any }).ctx);
+          }
+        } else if (comboActiveAtk.id === 'ascendant_lunge' && (boss as any)._lastComboId !== `c_${Math.floor(this.elapsed * 0.5)}`) {
+          (boss as any)._lastComboId = `c_${Math.floor(this.elapsed * 0.5)}`;
+          boss.attackCtrl.forceTriggerAttack('overload_sweep', boss, (this.bossMgr as unknown as { ctx: any }).ctx);
         }
       }
 

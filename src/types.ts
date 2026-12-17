@@ -352,6 +352,7 @@ export type MobileControlId =
   | 'special'
   | 'proto_special'
   | 'deployable'
+  | 'inspect'
   | 'pause'
   | 'scoreboard';
 
@@ -382,6 +383,18 @@ export interface MobileSettings {
   customLayout: Partial<Record<MobileControlId, MobileControlLayoutItem>>;
 }
 
+export type SubtitleSize = 'small' | 'medium' | 'large';
+export type SubtitleBackground = 'off' | 'subtle' | 'strong';
+export type SubtitlePosition = 'default' | 'higher';
+
+export interface SubtitleSettings {
+  enabled: boolean;
+  size: SubtitleSize;
+  showSpeakerNames: boolean;
+  background: SubtitleBackground;
+  position: SubtitlePosition;
+}
+
 export interface PlayerSettings {
   sensitivity: number;
   adsSensitivity: number;
@@ -389,6 +402,9 @@ export interface PlayerSettings {
   fov: number;
   masterVolume: number;
   ambientVolume: number;
+  dialogueVolume: number;
+  subtitlesEnabled: boolean;
+  subtitles: SubtitleSettings;
   muted: boolean;
   keybinds: KeybindConfig;
   graphics: GraphicsSettings;
@@ -1019,6 +1035,12 @@ export interface GameHandle {
   setAudioVolumes?(master?: number, ambient?: number): void;
   teleportToZone?(zone: ZoneId): void;
   setPlayerPose?(x: number, z: number, yaw?: number, pitch?: number): void;
+  auditEasterEggs?(): unknown;
+  hints?: {
+    getActive: () => unknown;
+    cycleTier: () => number;
+    setTier: (tier: 0 | 1 | 2 | 3) => number;
+  };
   setStance?(stance: PlayerStance): void;
   triggerDive?(): boolean;
   grantStim?(id: StimId): boolean;
@@ -1163,6 +1185,9 @@ export interface GameHandle {
     allowInLocker?: boolean
   ): void;
   inspectWeapon?(): boolean;
+  cancelInspect?(): void;
+  interruptReload?(): void;
+  getWeaponAnimationDiagnostics?(): Record<string, unknown>;
   xr9?: {
     setComponentsReady(ready: boolean, playerId?: string): void;
     equipVariant(variant: 'base' | 'borealis' | 'voltaic' | 'helios' | 'singularity'): WeaponId;
@@ -1285,6 +1310,30 @@ export interface GameHandle {
     getJulianState(): unknown;
     validateSystem(): { passed: boolean; checks: Record<string, boolean>; perkSlotResults: unknown; coopVotingResults: unknown; notes: string[] };
   };
+  cinematics?: {
+    getState(): unknown;
+    play(id: string, allowReplay?: boolean): boolean;
+    skip(playerId?: string): unknown;
+    setRoster(playerIds: string[], mode?: 'solo' | 'coop'): unknown;
+    disconnect(playerId: string): unknown;
+    lateJoin(playerId: string): unknown;
+    setSubtitlesEnabled(enabled: boolean): boolean;
+    setDialogueVolume(vol: number): number;
+    validateSystem(): { passed: boolean; checks: Record<string, boolean>; notes: string[] };
+  };
+  ui?: {
+    getSubtitleSettings(): SubtitleSettings;
+    setSubtitleSettings(partial: Partial<SubtitleSettings>): SubtitleSettings;
+    getCaptionState(): unknown;
+    showCaption(entry: unknown): unknown;
+    clearCaptions(): unknown;
+    getLoadingState(): unknown;
+    openQuestJournal(): boolean;
+    closeQuestJournal(): boolean;
+    isQuestJournalOpen(): boolean;
+    openSettings(tab?: 'controls' | 'graphics' | 'audio' | 'subtitles' | 'mobile'): string;
+    closeSettings(): boolean;
+  };
   grantDefibCharge?(count?: number): number;
   setDefibCharges?(count: number): number;
   resetDefibLimit?(): void;
@@ -1352,6 +1401,7 @@ export interface GameHandle {
   updateGraphicsSettings?(partial: Partial<GraphicsSettings>): GraphicsSettings;
   autoDetectGraphics?(): HardwareDetectionResult;
   verifyGameplayIntegrity?(): GameplayIntegrityReport;
+  storytelling?: Record<string, unknown>;
   getExteriorWeatherState?(): {
     visible: boolean;
     particleQuality: ParticleQuality;
@@ -1547,6 +1597,8 @@ export interface GameHandle {
     completeFinal: (force?: boolean) => void;
     jumpStage: (stage: number) => void;
     reset: () => void;
+    openFreqModal?: () => void;
+    closeFreqModal?: () => void;
   };
   mobile?: {
     isActive: () => boolean;
@@ -1618,6 +1670,20 @@ export interface GameHandle {
       distanceOffset?: number
     ) => { id: number; type: string; spawnSource: string; x: number; z: number };
     validateSystem: () => unknown;
+  };
+  jianLoca?: {
+    getOperatorMetadata: () => {
+      id: string;
+      name: string;
+      role: string;
+      officialTitle: string;
+      lodTiers: readonly string[];
+    };
+    getDiagnostics: () => unknown;
+    setLod: (tier: 'ultra' | 'medium' | 'low' | 'potato') => void;
+    triggerInteractGesture: () => void;
+    getGripProfile: (id: WeaponId) => unknown;
+    getAllGripProfiles: () => Record<string, unknown>;
   };
 }
 

@@ -41,6 +41,17 @@ import {
   LightingDebugVisFlags,
   LightingTelemetry,
 } from './lighting';
+import {
+  CustomDevPreset,
+  deleteCustomPreset,
+  DEV_SCENARIO_PRESETS,
+  loadCustomPresets,
+  PRESET_CATEGORIES,
+  PresetCategoryId,
+  PresetHistoryEntry,
+  saveCustomPreset,
+} from './devPresets';
+import type { CinematicSequenceId } from './cinematicSystem';
 
 export type DevTabId = 'weapons' | 'zombies' | 'balancing' | 'rounds' | 'player' | 'map' | 'mapdebug' | 'quests' | 'graphics' | 'diagnostics' | 'presets' | string;
 
@@ -440,8 +451,9 @@ export interface DevBridge {
     notes: string[];
   };
 
-  // Presets
+  // Presets & Isolated Cinematic Replay
   runPreset(presetId: string, selectedWeaponId: WeaponId, hordeCount: number): void;
+  playCinematicDev?: (id: CinematicSequenceId) => boolean;
 }
 
 const ALL_STIM_LIST: Array<{ id: StimId; name: string; desc: string; color: string }> = [
@@ -500,8 +512,15 @@ export class DevModeController {
   private zombieCustomArmor = '';
   private lastSpawnConfig: { type: DevEnemyType; count: number; location: DevSpawnLocation; customHp?: number; customArmor?: number } | null = null;
 
-  // Persistent Horde preset count
+  // Phase 6.7.15 Addendum: Test Preset & Scenario Library state (strictly isolated)
   private presetHordeCount = 15;
+  private presetStartRound = 10;
+  private presetCategory: PresetCategoryId = 'all';
+  private presetSearch = '';
+  private activePresetName: string | null = null;
+  private activePresetSummary = '';
+  private presetHistory: PresetHistoryEntry[] = [];
+  private customPresets: CustomDevPreset[] = loadCustomPresets();
 
   // Rolling Diagnostics Log
   private logs: DiagnosticEntry[] = [];
@@ -2903,57 +2922,292 @@ export class DevModeController {
   }
 
   // =========================================================================
-  // TAB 8: QUICK TESTING PRESETS
+  // TAB 8: PHASE 6.7.15 ADDENDUM — TEST PRESET & SCENARIO LIBRARY
   // =========================================================================
+  private recordPresetHistory(presetId: string, presetName: string, category: string, summary: string): void {
+    const now = new Date();
+    const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    this.activePresetName = presetName;
+    this.activePresetSummary = summary;
+    this.presetHistory.unshift({ presetId, presetName, category, timestamp, summary });
+    if (this.presetHistory.length > 15) this.presetHistory.length = 15;
+  }
+
   private renderPresetsTab(): void {
     const wrap = document.createElement('div');
     wrap.className = 'dev-section-stack';
 
-    const cfgCard = document.createElement('div');
-    cfgCard.className = 'dev-card';
-    cfgCard.innerHTML = `
-      <div class="dev-card-title">QUICK TESTING PRESETS (USES REAL GAMEPLAY SYSTEMS)</div>
-      <div class="dev-row-wrap" style="margin-bottom:10px;">
-        <label class="dev-inline-field">WEAPON TEST TARGET
+    const diag = this.bridge.getDiagnosticsSnapshot();
+    const bossState = this.bridge.getBossState();
+
+    // 1. Active Test Session & Isolation Status Banner + Diagnostics Summary
+    const statusCard = document.createElement('div');
+    statusCard.className = 'dev-card';
+    statusCard.innerHTML = `
+      <div class="dev-card-title">TEST PRESET &amp; SCENARIO LIBRARY (${DEV_SCENARIO_PRESETS.length} PRESETS • ISOLATED DEV SESSION)</div>
+      <div class="dev-grid-2" style="margin-bottom:8px;">
+        <div class="dd-cell">
+          <b>ACTIVE TEST PRESET</b>
+          <span>${this.activePresetName ? `${this.activePresetName}` : 'NONE (BASELINE)'}</span>
+        </div>
+        <div class="dd-cell">
+          <b>ISOLATION STATUS</b>
+          <span>ISOLATED SANDBOX • NORMAL SAVES &amp; EE RECORDS PROTECTED</span>
+        </div>
+        <div class="dd-cell">
+          <b>LIVE DIAGNOSTICS</b>
+          <span>${Math.round(diag.fps)} FPS (${diag.frameMs.toFixed(1)}ms) • Enemies: ${diag.zombiesAlive} (Stuck: ${diag.zombiesStuck}) • Zone: ${diag.zone}</span>
+        </div>
+        <div class="dd-cell">
+          <b>BOSS / LAST RESULT</b>
+          <span>${bossState.active ? `${bossState.name} (${Math.round(bossState.healthRatio * 100)}%)` : (this.activePresetSummary || 'Ready')}</span>
+        </div>
+      </div>
+      <div class="dev-row-wrap">
+        <button class="dev-btn danger" id="dp-reset-session">ONE-CLICK RESET TEST SESSION</button>
+        <button class="dev-btn" id="dp-run-nav-audit">AI NAV CHECK</button>
+        <button class="dev-btn" id="dp-run-map-audit">MAP CLEARANCE AUDIT</button>
+      </div>
+    `;
+    wrap.appendChild(statusCard);
+
+    // 2. Search, Category Navigation & Configurable Parameters
+    const filterCard = document.createElement('div');
+    filterCard.className = 'dev-card';
+    filterCard.innerHTML = `
+      <div class="dev-row-wrap" style="margin-bottom:8px;">
+        <input type="text" id="dp-search" class="dev-input" placeholder="Search presets by name, system, boss, Easter Egg, or category..." value="${this.presetSearch}">
+      </div>
+      <div class="dev-chip-row" id="dp-cat-chips" style="margin-bottom:8px;"></div>
+      <div class="dev-row-wrap">
+        <label class="dev-inline-field">START ROUND <input type="number" id="dp-preset-round" min="1" max="100" value="${this.presetStartRound}"></label>
+        <label class="dev-inline-field">ENEMY COUNT <input type="number" id="dp-preset-horde" min="1" max="36" value="${this.presetHordeCount}"></label>
+        <label class="dev-inline-field">TARGET WEAPON
           <select id="dp-preset-weapon" class="dev-select">
             ${ALL_WEAPON_IDS.map((id) => `<option value="${id}" ${this.selectedWeaponId === id ? 'selected' : ''}>${WEAPON_DEFS[id].name}</option>`).join('')}
           </select>
         </label>
-        <label class="dev-inline-field">HORDE COUNT <input type="number" id="dp-preset-horde" min="5" max="30" value="${this.presetHordeCount}"></label>
       </div>
+    `;
+    wrap.appendChild(filterCard);
+
+    // 3. Preset Library Grid (Filtered)
+    const listCard = document.createElement('div');
+    listCard.className = 'dev-card';
+    listCard.innerHTML = `
+      <div class="dev-card-title" id="dp-list-title">SCENARIO PRESETS</div>
       <div class="dev-preset-grid" id="dp-preset-grid"></div>
     `;
-    wrap.appendChild(cfgCard);
+    wrap.appendChild(listCard);
+
+    // 4. Save Custom Preset Card
+    const customCard = document.createElement('div');
+    customCard.className = 'dev-card';
+    customCard.innerHTML = `
+      <div class="dev-card-title">SAVE CUSTOM PERSONAL TEST PRESET (DEV-ONLY ISOLATED)</div>
+      <div class="dev-row-wrap" style="margin-bottom:6px;">
+        <input type="text" id="dp-custom-name" class="dev-input" placeholder="Custom preset name (e.g. Sub-Level Zero XR-9 Test)">
+        <button class="dev-btn accent" id="dp-custom-save">SAVE CURRENT CONFIG</button>
+      </div>
+      <div style="font-size:11px;opacity:0.75;">Captures current Round, Enemy Count, Target Weapon, Power, Doors, and Bio-Stim state into an isolated personal test preset.</div>
+    `;
+    wrap.appendChild(customCard);
+
+    // 5. Recent Test History
+    const histCard = document.createElement('div');
+    histCard.className = 'dev-card';
+    histCard.innerHTML = `
+      <div class="dev-card-title">RECENT TEST HISTORY (${this.presetHistory.length})</div>
+      <div id="dp-history-list" style="display:flex;flex-direction:column;gap:4px;font-size:11px;">
+        ${
+          this.presetHistory.length === 0
+            ? '<span style="opacity:0.65;">No presets executed in this test session yet.</span>'
+            : this.presetHistory
+                .map(
+                  (h) =>
+                    `<div style="padding:4px 6px;background:rgba(255,255,255,0.04);border-left:2px solid #48d6ff;"><strong>[${h.timestamp}] ${h.presetName}</strong> (${h.category.toUpperCase()}) — ${h.summary}</div>`
+                )
+                .join('')
+        }
+      </div>
+    `;
+    wrap.appendChild(histCard);
+
     this.bodyEl.appendChild(wrap);
 
-    const presets: Array<{ id: string; title: string; desc: string }> = [
-      { id: 'dual_wield_test', title: 'Dual-Wield Explosive Test', desc: 'Triggers Emergency Protocol with Overclocked Explosive Dual Pistols (LMB=Left, RMB=Right) + targets.' },
-      { id: 'special_enemies_test', title: 'Special Enemies Test', desc: 'Spawns 1 Armored Containment Unit + 2 Agile Test Subjects ahead with full loadout.' },
-      { id: 'quest_easy_test', title: 'Easy Quest Preset (Vortex)', desc: 'Unlocks path & prepares Project Vortex Recovery (5 stages) for instant testing.' },
-      { id: 'quest_medium_test', title: 'Medium Quest Preset (Cryo)', desc: 'Powers facility & prepares Thermal Purge Protocol (8 stages) for Cryo-Vortex Projector.' },
-      { id: 'traps_buildables_test', title: 'Traps & Buildables Test', desc: 'Powers facility, unlocks all 16 sectors, grants 20,000 pts, crafts all 3 buildables, teleports to Reactor.' },
-      { id: 'weapon_test', title: 'Weapon Test', desc: 'Equips selected weapon with full ammo & pauses round progression.' },
-      { id: 'vortex_pulse_test', title: 'Vortex Pulse Pistol Test', desc: 'Equips Vortex Pulse Pistol (slot 1) + Overdrive (slot 2) and spawns a zombie group.' },
-      { id: 'prototype_test', title: 'Prototype Weapon Test', desc: 'Grants Tactical Holster + all Experimental Prototypes & full ammo.' },
-      { id: 'headshot_test', title: 'Headshot Test', desc: 'Spawns a clean horizontal row of 5 standard zombies with AI paused for headshot calibration.' },
-      { id: 'horde_test', title: 'Horde Test', desc: 'Spawns a live horde of mixed normal + sprinter zombies with active AI.' },
-      { id: 'ember_hound_test', title: 'Ember Hound Test', desc: 'Immediately initiates a real Ember Hound special round and queues a lightning strike.' },
-    ];
+    // Bind top action buttons
+    document.getElementById('dp-reset-session')?.addEventListener('click', () => {
+      this.bridge.resetTestSession();
+      this.activePresetName = null;
+      this.activePresetSummary = 'Test session reset cleanly.';
+      this.log('info', 'PRESET', 'Reset isolated test session to clean baseline.');
+      this.renderActiveTab();
+    });
+    document.getElementById('dp-run-nav-audit')?.addEventListener('click', () => {
+      const rep = this.bridge.runAiNavigationCheck();
+      const msg = `AI Nav Check: ${rep.totalAlive} alive, ${rep.stuckCount} stuck, ${rep.invalidGeometryCount} geometry issues.`;
+      this.recordPresetHistory('quick_nav_audit', 'AI Navigation Check', 'ai_nav', msg);
+      this.log('info', 'AI_NAV', msg);
+      this.renderActiveTab();
+    });
+    document.getElementById('dp-run-map-audit')?.addEventListener('click', () => {
+      const rep = this.bridge.runMapValidation();
+      const msg = `Map Clearance Audit: ${rep.errors === 0 ? 'PASS' : 'ISSUES'} (${rep.stats.sectorsReachable}/${rep.stats.sectorsAudited} sectors, ${rep.errors} errors).`;
+      this.recordPresetHistory('quick_map_audit', 'Map Clearance Audit', 'environment', msg);
+      this.log('info', 'MAP_AUDIT', msg);
+      this.renderActiveTab();
+    });
 
-    const grid = document.getElementById('dp-preset-grid')!;
-    for (const p of presets) {
-      const btn = document.createElement('button');
-      btn.className = 'dev-preset-btn';
-      btn.innerHTML = `<strong>${p.title}</strong><span>${p.desc}</span>`;
-      btn.addEventListener('click', () => {
-        this.selectedWeaponId = (document.getElementById('dp-preset-weapon') as HTMLSelectElement).value as WeaponId;
-        this.presetHordeCount = Math.max(5, Math.min(30, parseInt((document.getElementById('dp-preset-horde') as HTMLInputElement).value, 10) || 15));
-        this.bridge.runPreset(p.id, this.selectedWeaponId, this.presetHordeCount);
-        this.log('info', 'PRESET', `Executed preset: ${p.title}`);
-        this.bridge.closeDevPanel();
+    const readCfg = () => {
+      const roundIn = document.getElementById('dp-preset-round') as HTMLInputElement | null;
+      const hordeIn = document.getElementById('dp-preset-horde') as HTMLInputElement | null;
+      const wpnSel = document.getElementById('dp-preset-weapon') as HTMLSelectElement | null;
+      this.presetStartRound = Math.max(1, Math.min(100, parseInt(roundIn?.value || '10', 10) || 10));
+      this.presetHordeCount = Math.max(1, Math.min(36, parseInt(hordeIn?.value || '15', 10) || 15));
+      if (wpnSel) this.selectedWeaponId = wpnSel.value as WeaponId;
+      return { round: this.presetStartRound, enemyCount: this.presetHordeCount, weaponId: this.selectedWeaponId };
+    };
+
+    const renderFilteredList = () => {
+      const grid = document.getElementById('dp-preset-grid');
+      const titleEl = document.getElementById('dp-list-title');
+      if (!grid) return;
+      grid.innerHTML = '';
+      const q = this.presetSearch.trim().toLowerCase();
+
+      if (this.presetCategory === 'custom') {
+        this.customPresets = loadCustomPresets();
+        const filteredCustom = this.customPresets.filter(
+          (cp) => !q || cp.name.toLowerCase().includes(q) || cp.description.toLowerCase().includes(q)
+        );
+        if (titleEl) titleEl.textContent = `CUSTOM PERSONAL PRESETS (${filteredCustom.length})`;
+        if (filteredCustom.length === 0) {
+          grid.innerHTML = '<div style="opacity:0.7;font-size:12px;">No saved custom presets yet. Use the form below to save one.</div>';
+          return;
+        }
+        for (const cp of filteredCustom) {
+          const card = document.createElement('div');
+          card.className = 'dev-preset-btn';
+          card.style.cursor = 'default';
+          card.innerHTML = `
+            <strong>${cp.name}</strong>
+            <span>${cp.description}</span>
+            <span style="font-size:10px;opacity:0.75;">Round ${cp.round} • ${cp.weaponId} (${cp.overclocked ? 'OC' : 'Base'}) • Power ${cp.powerOn ? 'ON' : 'OFF'}</span>
+            <div class="dev-row-wrap" style="margin-top:6px;">
+              <button class="dev-btn sm accent" data-run-custom="${cp.id}">RUN</button>
+              <button class="dev-btn sm danger" data-del-custom="${cp.id}">DELETE</button>
+            </div>
+          `;
+          card.querySelector('[data-run-custom]')?.addEventListener('click', () => {
+            this.bridge.setPower(cp.powerOn);
+            if (cp.unlockAllDoors) this.bridge.unlockAllDoors();
+            if (cp.grantAllStims) this.bridge.grantAllStims();
+            this.bridge.equipWeapon(cp.weaponId, cp.overclocked);
+            this.bridge.startRound(cp.round);
+            if (cp.teleportTo) this.bridge.teleportToLocation(cp.teleportTo);
+            const sum = `Applied custom preset "${cp.name}" (R${cp.round}, ${cp.weaponId}).`;
+            this.recordPresetHistory(cp.id, cp.name, 'custom', sum);
+            this.log('info', 'PRESET', sum);
+            this.bridge.closeDevPanel();
+          });
+          card.querySelector('[data-del-custom]')?.addEventListener('click', () => {
+            this.customPresets = deleteCustomPreset(cp.id);
+            renderFilteredList();
+          });
+          grid.appendChild(card);
+        }
+        return;
+      }
+
+      const filtered = DEV_SCENARIO_PRESETS.filter((p) => {
+        if (this.presetCategory !== 'all' && p.category !== this.presetCategory) return false;
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q) ||
+          p.modifies.some((m) => m.toLowerCase().includes(q))
+        );
       });
-      grid.appendChild(btn);
+
+      if (titleEl) titleEl.textContent = `SCENARIO PRESETS (${filtered.length} MATCHING)`;
+      for (const p of filtered) {
+        const btn = document.createElement('button');
+        btn.className = 'dev-preset-btn';
+        const activeMark = this.activePresetName === p.name ? ' [ACTIVE]' : '';
+        const simBadge = p.simulatedProfileLabel ? ` • ${p.simulatedProfileLabel}` : '';
+        btn.innerHTML = `
+          <strong>${p.name}${activeMark}</strong>
+          <span>${p.description}</span>
+          <span style="font-size:10px;opacity:0.78;color:#7fd4ea;">Modifies: ${p.modifies.join(', ')} • ${p.startingConditions}${simBadge}</span>
+        `;
+        btn.addEventListener('click', () => {
+          const cfg = readCfg();
+          const summary = p.run(this.bridge, cfg);
+          this.recordPresetHistory(p.id, p.name, p.category, summary);
+          this.log('info', 'PRESET', `[${p.category.toUpperCase()}] ${p.name}: ${summary}`);
+          if (p.category === 'cinematics' || p.category === 'boss' || p.category === 'gameplay' || p.category === 'weapons') {
+            this.bridge.closeDevPanel();
+          } else {
+            this.renderActiveTab();
+          }
+        });
+        grid.appendChild(btn);
+      }
+    };
+
+    // Category chips
+    const chipsEl = document.getElementById('dp-cat-chips');
+    if (chipsEl) {
+      for (const cat of PRESET_CATEGORIES) {
+        const chip = document.createElement('button');
+        chip.className = 'dev-chip' + (this.presetCategory === cat.id ? ' active' : '');
+        chip.textContent = cat.label;
+        chip.addEventListener('click', () => {
+          this.presetCategory = cat.id;
+          chipsEl.querySelectorAll('.dev-chip').forEach((c) => c.classList.remove('active'));
+          chip.classList.add('active');
+          renderFilteredList();
+        });
+        chipsEl.appendChild(chip);
+      }
     }
+
+    // Search input
+    document.getElementById('dp-search')?.addEventListener('input', (e) => {
+      this.presetSearch = (e.target as HTMLInputElement).value;
+      renderFilteredList();
+    });
+
+    // Save custom preset button
+    document.getElementById('dp-custom-save')?.addEventListener('click', () => {
+      const nameInput = document.getElementById('dp-custom-name') as HTMLInputElement | null;
+      const cfg = readCfg();
+      const eq = this.bridge.getEquippedWeapon();
+      const player = this.bridge.getPlayerState();
+      const name = (nameInput?.value || '').trim() || `Custom Preset R${cfg.round}`;
+      const created: CustomDevPreset = {
+        id: `custom_${Date.now()}`,
+        name,
+        description: `Saved dev configuration (${eq?.id ?? cfg.weaponId}, Round ${cfg.round}, ${player.stims.length} stims).`,
+        round: cfg.round,
+        enemyCount: cfg.enemyCount,
+        weaponId: eq?.id ?? cfg.weaponId,
+        overclocked: Boolean(eq?.overclocked),
+        powerOn: this.bridge.isPowerOn(),
+        unlockAllDoors: true,
+        grantAllStims: player.stims.length >= 4,
+        teleportTo: 'lab',
+        createdAt: new Date().toISOString(),
+      };
+      this.customPresets = saveCustomPreset(created);
+      if (nameInput) nameInput.value = '';
+      this.log('info', 'PRESET', `Saved custom dev preset "${name}".`);
+      this.presetCategory = 'custom';
+      this.renderActiveTab();
+    });
+
+    renderFilteredList();
   }
 
   // =========================================================================

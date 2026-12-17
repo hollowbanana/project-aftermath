@@ -290,7 +290,7 @@ export function buildXr9UpgradeInfrastructure(
   // =========================================================================
   const canisterSpecs: Array<{ id: string; zone: ZoneId; x: number; z: number; label: string }> = [
     { id: 'helios_canister_1', zone: 'loading', x: -21.8, z: -4.8, label: 'Loading Bay Thermal Canister' },
-    { id: 'helios_canister_2', zone: 'exterior', x: -16.2, z: 22.0, label: 'Exterior Grounds West Thermal Canister' },
+    { id: 'helios_canister_2', zone: 'exterior', x: -12.2, z: 22.0, label: 'Exterior Grounds West Thermal Canister' },
     { id: 'helios_canister_3', zone: 'exterior', x: 15.8, z: 28.0, label: 'Exterior Grounds East Thermal Canister' },
   ];
   for (const spec of canisterSpecs) {
@@ -368,7 +368,7 @@ export function buildXr9UpgradeInfrastructure(
   //    - Overclock Station Shear Core (x1)
   // =========================================================================
   const sensorSpecs: Array<{ id: string; x: number; z: number }> = [
-    { id: 'singularity_sensor_1', x: 38.6, z: -15.2 },
+    { id: 'singularity_sensor_1', x: 38.6, z: -17.4 },
     { id: 'singularity_sensor_2', x: 38.6, z: -28.4 },
     { id: 'singularity_sensor_3', x: 26.2, z: -29.8 },
   ];

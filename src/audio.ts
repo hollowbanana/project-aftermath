@@ -12,17 +12,28 @@ export class SoundEngine {
   private paused = false;
   private masterVolume = 1.0;
   private ambientVolume = 0.75;
+  private dialogueVolume = 0.9;
   private ambientBaseVolume = 0.22;
+  private dialogueDuckFactor = 1.0;
   private zoneAmbienceTimer = 2.5;
   private lastAmbienceZone: ZoneId | null = null;
 
+  public setDialogueDucking(active: boolean): void {
+    this.dialogueDuckFactor = active ? 0.55 : 1.0;
+    this.syncAudioVolumes();
+  }
+
   private computeTargetAmbientVolume(): number {
     if (this.muted) return 0;
-    return Math.max(0, Math.min(1, this.ambientBaseVolume * this.ambientVolume * this.masterVolume));
+    return Math.max(
+      0,
+      Math.min(1, this.ambientBaseVolume * this.ambientVolume * this.masterVolume * this.dialogueDuckFactor)
+    );
   }
 
   private syncAudioVolumes(): void {
     const effMaster = this.muted ? 0 : this.masterVolume;
+    const effDlg = this.muted ? 0 : this.dialogueVolume * this.masterVolume;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(effMaster, this.ctx.currentTime, 0.02);
     }
@@ -32,11 +43,11 @@ export class SoundEngine {
     }
     if (this.voHoundStart) {
       this.voHoundStart.muted = this.muted;
-      this.voHoundStart.volume = Math.max(0, Math.min(1, 0.72 * effMaster));
+      this.voHoundStart.volume = Math.max(0, Math.min(1, 0.72 * effDlg));
     }
     if (this.voHoundClear) {
       this.voHoundClear.muted = this.muted;
-      this.voHoundClear.volume = Math.max(0, Math.min(1, 0.72 * effMaster));
+      this.voHoundClear.volume = Math.max(0, Math.min(1, 0.72 * effDlg));
     }
   }
 
@@ -77,6 +88,15 @@ export class SoundEngine {
 
   public getAmbientVolume(): number {
     return this.ambientVolume;
+  }
+
+  public setDialogueVolume(vol: number): void {
+    this.dialogueVolume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.9));
+    this.syncAudioVolumes();
+  }
+
+  public getDialogueVolume(): number {
+    return this.dialogueVolume;
   }
 
   public setPaused(paused: boolean): void {
@@ -1542,22 +1562,232 @@ export class SoundEngine {
     this.playTone(freq * 0.92, freq * 0.64, 0.30, 'sine', 0.005 * ambScale, 0.50);
   }
 
+  public getDepartmentAmbientProfile(zone: ZoneId): {
+    id: 'research_wing' | 'military_barracks' | 'power_station' | 'testing_chamber' | 'sublevel_zero' | 'logistics' | 'exterior';
+    label: string;
+    description: string;
+  } {
+    switch (zone) {
+      case 'lab':
+      case 'research':
+      case 'archives':
+      case 'aux_research':
+        return {
+          id: 'research_wing',
+          label: 'RESEARCH WING',
+          description: 'Clean-room ventilation, electrical instrumentation hum, distant lab machinery',
+        };
+      case 'barracks':
+      case 'ops':
+      case 'security_annex':
+        return {
+          id: 'military_barracks',
+          label: 'MILITARY OPERATIONS & BARRACKS',
+          description: 'Restrained radio static, distant muffled PA chimes, quarters ventilation',
+        };
+      case 'power':
+      case 'reactor':
+      case 'tunnels':
+      case 'service_tunnel':
+        return {
+          id: 'power_station',
+          label: 'POWER & REACTOR COMPLEX',
+          description: '60Hz/120Hz electrical transformer hum, turbine cadence, pressurized coolant lines',
+        };
+      case 'testing':
+        return {
+          id: 'testing_chamber',
+          label: 'CENTRAL TESTING CHAMBER',
+          description: 'Experimental emitter harmonics, subtle resonant field hum',
+        };
+      case 'sublevel_zero':
+      case 'containment':
+        return {
+          id: 'sublevel_zero',
+          label: 'SUB-LEVEL ZERO & CONTAINMENT',
+          description: 'Subdued deep subterranean mechanical thrum, containment lock hum, structural creaks',
+        };
+      case 'exterior':
+        return {
+          id: 'exterior',
+          label: 'SURFACE COMPOUND',
+          description: 'Open-air night wind, distant perimeter beacon',
+        };
+      default:
+        return {
+          id: 'logistics',
+          label: 'LOGISTICS & FREIGHT',
+          description: 'Industrial freight bay ventilation, distant overhead crane resonance',
+        };
+    }
+  }
+
+  private playPannedNoise(
+    duration: number,
+    filterFreq: number,
+    filterType: BiquadFilterType,
+    gainVal: number,
+    pan = 0,
+    delay = 0
+  ): void {
+    const ctx = this.ensureCtx();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(filterFreq, now);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0.0005, gainVal), now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + duration);
+    src.connect(filter).connect(gain);
+    if (typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.02) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+      gain.connect(panner).connect(this.getOutputNode(ctx));
+    } else {
+      gain.connect(this.getOutputNode(ctx));
+    }
+    src.start(now);
+    src.stop(now + duration + 0.03);
+  }
+
+  private playPannedTone(
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    type: OscillatorType,
+    gainVal: number,
+    pan = 0,
+    delay = 0
+  ): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0.0005, gainVal), now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + duration);
+    osc.connect(gain);
+    if (typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.02) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+      gain.connect(panner).connect(this.getOutputNode(ctx));
+    } else {
+      gain.connect(this.getOutputNode(ctx));
+    }
+    osc.start(now);
+    osc.stop(now + duration + 0.03);
+  }
+
   /**
-   * Subtle, zone-specific environmental audio cues layered softly over
-   * `ambient_bunker.mp3` (metallic creaks, distant facility echoes,
-   * electrical hums, lab HVAC, and exterior night wind).
+   * Phase 6.7.18: Tactile Cold-War cassette / reel-to-reel deck click for Audio Logs.
+   */
+  public playTapeClick(start: boolean): void {
+    const vol = Math.max(0.2, Math.min(1, this.dialogueVolume));
+    if (start) {
+      this.playNoise(0.045, 2400, 'bandpass', 0.12 * vol);
+      this.playTone(340, 210, 0.055, 'triangle', 0.11 * vol, 0.01);
+      this.playNoise(0.14, 1500, 'bandpass', 0.04 * vol, 0.05);
+    } else {
+      this.playNoise(0.035, 1900, 'bandpass', 0.10 * vol);
+      this.playTone(220, 140, 0.045, 'triangle', 0.09 * vol);
+    }
+  }
+
+  /**
+   * Phase 6.7.18: Crisp manila folder / paper rustle when opening or closing a Classified Document.
+   */
+  public playPaperRustle(): void {
+    this.playNoise(0.09, 2600, 'bandpass', 0.09);
+    this.playNoise(0.07, 1600, 'highpass', 0.06, 0.04);
+  }
+
+  /**
+   * Phase 6.7.18: Restrained, spatialized environmental event SFX (never overpowers combat or dialogue).
+   */
+  public playSpatialEnvironmentalCue(
+    kind:
+      | 'distant_machinery'
+      | 'fluorescent_flicker'
+      | 'emergency_indicator'
+      | 'pa_radio_fragment'
+      | 'display_state_shift'
+      | 'sealed_bulkhead_knock',
+    pan = 0,
+    intensity = 1.0
+  ): void {
+    if (!this.unlocked || this.muted || this.paused) return;
+    const scale = Math.max(0, Math.min(1, this.ambientVolume * this.dialogueDuckFactor * intensity));
+    if (scale <= 0.01) return;
+
+    switch (kind) {
+      case 'distant_machinery':
+        // Distant industrial pump / turbine spin-up & mechanical clank
+        this.playPannedTone(58, 92, 1.85, 'sawtooth', 0.022 * scale, pan);
+        this.playPannedNoise(1.4, 340, 'lowpass', 0.026 * scale, pan, 0.15);
+        this.playPannedTone(140, 74, 0.24, 'triangle', 0.024 * scale, pan, 1.55);
+        break;
+      case 'fluorescent_flicker':
+        // Subtle 120Hz ballast buzz & starter snap
+        this.playPannedTone(120, 118, 0.18, 'sawtooth', 0.015 * scale, pan);
+        this.playPannedNoise(0.045, 3200, 'bandpass', 0.018 * scale, pan, 0.04);
+        this.playPannedTone(120, 122, 0.14, 'sawtooth', 0.013 * scale, pan, 0.22);
+        break;
+      case 'emergency_indicator':
+        // Muted industrial status relay click + soft low-priority amber pulse
+        this.playPannedTone(460, 440, 0.14, 'sine', 0.014 * scale, pan);
+        this.playPannedNoise(0.03, 2100, 'bandpass', 0.012 * scale, pan);
+        break;
+      case 'pa_radio_fragment':
+        // Distant hallway PA chime + brief muffled radio carrier squelch (strictly atmospheric)
+        this.playPannedNoise(0.26, 1750, 'bandpass', 0.020 * scale, pan);
+        this.playPannedTone(523.25, 523.25, 0.22, 'sine', 0.014 * scale, pan, 0.08);
+        this.playPannedTone(392.0, 392.0, 0.28, 'sine', 0.012 * scale, pan, 0.30);
+        this.playPannedNoise(0.18, 1300, 'bandpass', 0.014 * scale, pan, 0.56);
+        break;
+      case 'display_state_shift':
+        // Cold-War CRT degauss hum & subtle telemetry chirp
+        this.playPannedTone(180, 96, 0.28, 'triangle', 0.014 * scale, pan);
+        this.playPannedTone(980, 1180, 0.06, 'sine', 0.011 * scale, pan, 0.12);
+        break;
+      case 'sealed_bulkhead_knock':
+        // Three muffled heavy thuds behind a distant sealed bulkhead
+        this.playPannedTone(76, 36, 0.26, 'sine', 0.040 * scale, pan, 0.0);
+        this.playPannedNoise(0.14, 240, 'lowpass', 0.032 * scale, pan, 0.0);
+        this.playPannedTone(72, 34, 0.26, 'sine', 0.036 * scale, pan, 0.52);
+        this.playPannedNoise(0.14, 220, 'lowpass', 0.028 * scale, pan, 0.52);
+        this.playPannedTone(68, 32, 0.30, 'sine', 0.032 * scale, pan, 1.06);
+        break;
+    }
+  }
+
+  /**
+   * Subtle, department-specific environmental audio cues layered softly over
+   * `ambient_bunker.mp3`. Respects ambient volume, dialogue ducking, and prevents
+   * overlapping or stacking loops.
    */
   public updateZoneAmbience(zone: ZoneId, powerOn: boolean, dt: number): void {
     if (!this.unlocked || this.muted || this.paused) return;
 
-    // Keep bunker ambience softly mixed across all underground sectors and attenuated outdoors
+    const profile = this.getDepartmentAmbientProfile(zone);
     const isDeepUnderground =
+      profile.id === 'sublevel_zero' ||
       zone === 'tunnels' ||
       zone === 'service_tunnel' ||
-      zone === 'reactor' ||
-      zone === 'containment' ||
-      zone === 'sublevel_zero';
-    this.ambientBaseVolume = zone === 'exterior' ? 0.10 : isDeepUnderground ? 0.25 : 0.22;
+      zone === 'reactor';
+    this.ambientBaseVolume =
+      profile.id === 'exterior'
+        ? 0.09
+        : profile.id === 'sublevel_zero'
+          ? 0.24
+          : profile.id === 'power_station'
+            ? 0.23
+            : 0.20;
 
     if (this.ambientAudio) {
       if (this.ambientAudio.paused) {
@@ -1576,63 +1806,87 @@ export class SoundEngine {
 
     if (this.lastAmbienceZone !== zone) {
       this.lastAmbienceZone = zone;
-      this.zoneAmbienceTimer = Math.min(this.zoneAmbienceTimer, 1.8);
+      this.zoneAmbienceTimer = Math.min(this.zoneAmbienceTimer, 2.2);
     }
 
     this.zoneAmbienceTimer -= dt;
     if (this.zoneAmbienceTimer > 0) return;
 
-    // Schedule next subtle environmental cue 6.0 - 11.5 seconds later so combat SFX always dominate
-    this.zoneAmbienceTimer = 6.0 + Math.random() * 5.5;
-    const ambScale = this.ambientVolume;
+    // Schedule next subtle department cue 6.5 - 12.0 seconds later so combat & dialogue always dominate
+    this.zoneAmbienceTimer = 6.5 + Math.random() * 5.5;
+    const ambScale = this.ambientVolume * this.dialogueDuckFactor;
+    const pan = (Math.random() * 2 - 1) * 0.55;
 
-    if (zone === 'exterior') {
-      // Soft open-air night wind gust + distant perimeter beacon when unpowered
-      this.playNoise(1.35, 380, 'lowpass', 0.028 * ambScale);
+    if (profile.id === 'exterior') {
+      // Open-air night wind gust + distant perimeter beacon when unpowered
+      this.playPannedNoise(1.45, 360, 'lowpass', 0.026 * ambScale, pan);
       if (!powerOn && Math.random() < 0.35) {
-        this.playTone(520, 480, 0.32, 'sine', 0.014 * ambScale, 0.25);
+        this.playPannedTone(520, 480, 0.32, 'sine', 0.012 * ambScale, pan, 0.25);
       }
       return;
     }
 
-    // All underground sectors receive subtle metallic creaks & distant facility echoes
     const roll = Math.random();
-    if (roll < 0.30) {
-      this.playMetallicCreak(isDeepUnderground ? 1.15 : 0.95);
+    if (roll < 0.22) {
+      this.playMetallicCreak(isDeepUnderground ? 1.05 : 0.85);
       return;
     }
-    if (roll < 0.56) {
-      this.playFacilityEcho(isDeepUnderground ? 1.15 : 0.95);
+    if (roll < 0.38) {
+      this.playFacilityEcho(isDeepUnderground ? 1.05 : 0.85);
       return;
     }
 
-    if (zone === 'power' || zone === 'reactor' || zone === 'tunnels' || zone === 'service_tunnel') {
-      // Low 60Hz/120Hz electrical transformer hum or steam pipe hiss
-      if (powerOn && Math.random() < 0.65) {
-        this.playTone(60, 62, 1.4, 'sine', 0.024 * ambScale);
-        this.playTone(120, 118, 1.2, 'triangle', 0.012 * ambScale, 0.05);
-      } else {
-        this.playNoise(0.85, 1100, 'bandpass', 0.020 * ambScale);
-      }
-    } else if (
-      zone === 'lab' ||
-      zone === 'research' ||
-      zone === 'containment' ||
-      zone === 'archives' ||
-      zone === 'aux_research' ||
-      zone === 'testing' ||
-      zone === 'sublevel_zero'
-    ) {
-      // Clean-room ventilation airflow or subtle telemetry console blip
-      if (powerOn && Math.random() < 0.5) {
-        this.playTone(880, 880, 0.06, 'sine', 0.012 * ambScale);
-        this.playTone(1174, 1174, 0.05, 'sine', 0.010 * ambScale, 0.12);
-      } else {
-        this.playNoise(1.05, 620, 'bandpass', 0.018 * ambScale);
-      }
-    } else {
-      // Barracks / Ops / Security Annex / Warehouse / Loading Bay: ventilation draft
-      this.playNoise(0.95, 480, 'lowpass', 0.019 * ambScale);
+    switch (profile.id) {
+      case 'power_station':
+        // Electrical 60Hz/120Hz transformer hum, turbine pulse, or pressurized coolant hiss
+        if (powerOn && Math.random() < 0.65) {
+          this.playPannedTone(60, 61.5, 1.5, 'sine', 0.022 * ambScale, pan);
+          this.playPannedTone(120, 118, 1.3, 'triangle', 0.011 * ambScale, pan, 0.05);
+        } else {
+          this.playPannedNoise(0.95, 1080, 'bandpass', 0.018 * ambScale, pan);
+        }
+        break;
+      case 'research_wing':
+        // Clean-room HVAC airflow, delicate electrical instrument hum, or distant lab telemetry
+        if (powerOn && Math.random() < 0.52) {
+          this.playPannedTone(880, 880, 0.055, 'sine', 0.010 * ambScale, pan);
+          this.playPannedTone(1174, 1174, 0.045, 'sine', 0.008 * ambScale, pan, 0.14);
+          this.playPannedTone(180, 182, 0.9, 'sine', 0.008 * ambScale, -pan * 0.5);
+        } else {
+          this.playPannedNoise(1.15, 640, 'bandpass', 0.016 * ambScale, pan);
+        }
+        break;
+      case 'military_barracks':
+        // Restrained radio squelch static, distant muffled PA relay, or quarters ventilation
+        if (Math.random() < 0.45) {
+          this.playPannedNoise(0.28, 1850, 'bandpass', 0.014 * ambScale, pan);
+          this.playPannedTone(440, 420, 0.09, 'sine', 0.008 * ambScale, pan, 0.06);
+        } else {
+          this.playPannedNoise(1.05, 460, 'lowpass', 0.017 * ambScale, pan);
+        }
+        break;
+      case 'testing_chamber':
+        // Experimental apparatus harmonic hum & subtle resonant field shimmer
+        if (powerOn) {
+          this.playPannedTone(110, 114, 1.6, 'sine', 0.016 * ambScale, pan);
+          this.playPannedTone(220, 224, 1.2, 'triangle', 0.009 * ambScale, -pan, 0.15);
+        } else {
+          this.playPannedNoise(1.1, 540, 'bandpass', 0.015 * ambScale, pan);
+        }
+        break;
+      case 'sublevel_zero':
+        // Subdued deep mechanical containment thrum & distant structural groan
+        this.playPannedTone(52, 49, 1.8, 'sine', 0.022 * ambScale, pan);
+        if (powerOn) {
+          this.playPannedTone(156, 152, 1.1, 'triangle', 0.009 * ambScale, -pan * 0.6, 0.1);
+        } else {
+          this.playPannedNoise(1.2, 310, 'lowpass', 0.018 * ambScale, pan);
+        }
+        break;
+      default:
+        // Warehouse / Loading Bay: freight bay ventilation draft
+        this.playPannedNoise(1.0, 440, 'lowpass', 0.017 * ambScale, pan);
+        break;
     }
   }
 
@@ -1861,6 +2115,218 @@ export class SoundEngine {
         this.playTone(523.25, 659.25, 0.24, 'sine', 0.16, 0.12);
         this.playTone(783.99, 783.99, 0.30, 'sine', 0.14, 0.24);
         break;
+    }
+  }
+
+  // =========================================================================
+  // PHASE 6.7.13: ORIGINAL IN-ENGINE CINEMATIC MUSIC & SFX CUES
+  // =========================================================================
+  public playDialogueVoiceCadence(speaker: 'SYSTEM' | 'VANCE' | 'JULIAN' | 'THORNE'): void {
+    const vol = Math.max(0, Math.min(1, this.dialogueVolume));
+    if (vol <= 0.01) return;
+    switch (speaker) {
+      case 'THORNE':
+        // Cold clinical PA broadcast click + low resonant intercom hum
+        this.playNoise(0.06, 2200, 'bandpass', 0.07 * vol);
+        this.playTone(196.0, 185.0, 0.22, 'triangle', 0.08 * vol, 0.03);
+        break;
+      case 'JULIAN':
+        // Crisp containment cell B intercom chirp
+        this.playTone(523.25, 659.25, 0.09, 'sine', 0.09 * vol);
+        this.playNoise(0.04, 1800, 'bandpass', 0.05 * vol, 0.02);
+        break;
+      case 'VANCE':
+        // Gritty low-pass radio squelch
+        this.playNoise(0.07, 1100, 'bandpass', 0.09 * vol);
+        this.playTone(164.81, 146.83, 0.14, 'triangle', 0.07 * vol, 0.02);
+        break;
+      case 'SYSTEM':
+        // Cold-War mainframe dual-tone telemetry ping
+        this.playTone(783.99, 1046.5, 0.08, 'sine', 0.08 * vol);
+        break;
+    }
+  }
+
+  public playCinematicCue(
+    cue:
+      | 'echo_mystery_swell'
+      | 'echo_archive_chord'
+      | 'blackbox_carrier_pulse'
+      | 'blackbox_uplink_reveal'
+      | 'vance_cell_alarm'
+      | 'vance_cell_breach'
+      | 'vance_glass_shatter'
+      | 'vance_x09_extract'
+      | 'vance_overload_emerge'
+      | 'vance_aftermath_settle'
+      | 'thorne_intercom_override'
+      | 'sanctum_lockdown_release'
+      | 'sanctum_door_hydraulic'
+      | 'x12_infusion_charge'
+      | 'x12_spatial_refraction'
+      | 'x12_ascension_climax'
+      | 'purge_tether_alarm'
+      | 'ending_seal_bulkhead'
+      | 'ending_story_finale'
+      | 'ending_survival_override'
+  ): void {
+    const dlgScale = Math.max(0.35, Math.min(1.0, this.dialogueVolume));
+    switch (cue) {
+      case 'echo_mystery_swell':
+        this.playTone(110, 146.83, 1.3, 'sine', 0.11 * dlgScale);
+        this.playTone(220, 261.63, 1.1, 'triangle', 0.07 * dlgScale, 0.15);
+        this.playNoise(0.4, 950, 'bandpass', 0.06 * dlgScale, 0.05);
+        break;
+      case 'echo_archive_chord':
+        this.playTone(196.0, 196.0, 1.4, 'sine', 0.12 * dlgScale);
+        this.playTone(293.66, 293.66, 1.4, 'triangle', 0.09 * dlgScale, 0.12);
+        this.playTone(392.0, 440.0, 1.1, 'sine', 0.08 * dlgScale, 0.28);
+        break;
+      case 'blackbox_carrier_pulse':
+        this.playTone(329.63, 440, 0.22, 'triangle', 0.12 * dlgScale);
+        this.playNoise(0.28, 1600, 'bandpass', 0.09 * dlgScale, 0.08);
+        this.playTone(146.83, 110, 1.1, 'sawtooth', 0.07 * dlgScale, 0.15);
+        break;
+      case 'blackbox_uplink_reveal':
+        this.playTone(164.81, 329.63, 0.9, 'triangle', 0.12 * dlgScale);
+        this.playTone(493.88, 659.25, 0.7, 'sine', 0.10 * dlgScale, 0.22);
+        break;
+      case 'vance_cell_alarm':
+        // Containment Cell A pressure fault warning + relay chatter
+        this.playTone(440, 392, 0.24, 'square', 0.10 * dlgScale);
+        this.playTone(440, 392, 0.24, 'square', 0.10 * dlgScale, 0.42);
+        this.playTone(92.5, 82.41, 1.6, 'sawtooth', 0.09 * dlgScale, 0.05);
+        this.playNoise(0.45, 780, 'bandpass', 0.08 * dlgScale, 0.12);
+        break;
+      case 'vance_cell_breach':
+        // Reinforced glass stress crack + hydraulic lock failure
+        this.playNoise(0.16, 2800, 'highpass', 0.18 * dlgScale);
+        this.playNoise(0.75, 420, 'lowpass', 0.22 * dlgScale, 0.08);
+        this.playTone(130.81, 55.0, 0.95, 'sawtooth', 0.16 * dlgScale, 0.04);
+        this.playNoise(0.32, 1850, 'bandpass', 0.14 * dlgScale, 0.35);
+        break;
+      case 'vance_glass_shatter':
+        // Phase 6.7.16: Crystalline reinforced glass shatter + falling shard cascade + pressure vent
+        this.playNoise(0.22, 3400, 'highpass', 0.24 * dlgScale);
+        this.playNoise(0.45, 2200, 'bandpass', 0.18 * dlgScale, 0.06);
+        this.playTone(1760, 1174.66, 0.14, 'triangle', 0.09 * dlgScale, 0.04);
+        this.playTone(2349.32, 1567.98, 0.12, 'sine', 0.08 * dlgScale, 0.16);
+        this.playNoise(0.35, 3100, 'highpass', 0.11 * dlgScale, 0.32);
+        this.playNoise(0.85, 520, 'lowpass', 0.16 * dlgScale, 0.05);
+        break;
+      case 'vance_x09_extract':
+        // Unstable X-09 conduit energy draw & spatial refraction hum
+        this.playTone(73.42, 220.0, 2.2, 'sawtooth', 0.13 * dlgScale);
+        this.playTone(146.83, 440.0, 2.0, 'triangle', 0.11 * dlgScale, 0.20);
+        this.playNoise(1.4, 1100, 'bandpass', 0.11 * dlgScale, 0.15);
+        break;
+      case 'vance_overload_emerge':
+        // Deep resonant shockwave as THE OVERLOADED stabilizes in Testing Chamber
+        this.playTone(65.41, 48.99, 1.5, 'sawtooth', 0.19 * dlgScale);
+        this.playNoise(0.75, 620, 'lowpass', 0.21 * dlgScale, 0.04);
+        this.playTone(293.66, 146.83, 0.85, 'triangle', 0.13 * dlgScale, 0.18);
+        break;
+      case 'vance_aftermath_settle':
+        // Deep containment discharge winding down into solemn silence
+        this.playTone(146.83, 73.42, 1.8, 'sine', 0.14 * dlgScale);
+        this.playNoise(0.85, 420, 'lowpass', 0.11 * dlgScale, 0.05);
+        this.playTone(220.0, 196.0, 1.6, 'triangle', 0.07 * dlgScale, 0.55);
+        break;
+      case 'thorne_intercom_override':
+        // Sharp PA hijack static + ominous low Cold-War brass/synth drone
+        this.playNoise(0.18, 2400, 'bandpass', 0.14 * dlgScale);
+        this.playTone(98.0, 92.5, 1.9, 'sawtooth', 0.09 * dlgScale, 0.10);
+        this.playTone(146.83, 138.59, 1.7, 'triangle', 0.08 * dlgScale, 0.24);
+        break;
+      case 'sanctum_lockdown_release':
+        // Heavy solenoid bolt disengagement + warning klaxon drop
+        this.playNoise(0.22, 720, 'lowpass', 0.20 * dlgScale);
+        this.playTone(587.33, 440, 0.25, 'square', 0.09 * dlgScale, 0.06);
+        this.playTone(440, 293.66, 0.35, 'triangle', 0.11 * dlgScale, 0.28);
+        break;
+      case 'sanctum_door_hydraulic':
+        // Heavy sliding reinforced steel bulkhead hiss + rumble
+        this.playNoise(1.35, 360, 'lowpass', 0.19 * dlgScale);
+        this.playTone(82.41, 65.41, 1.4, 'sawtooth', 0.10 * dlgScale, 0.05);
+        this.playNoise(0.45, 1450, 'bandpass', 0.10 * dlgScale, 0.95);
+        break;
+      case 'x12_infusion_charge':
+        // Rising harmonic containment pylon charge
+        this.playTone(110, 330, 1.8, 'sawtooth', 0.12 * dlgScale);
+        this.playTone(220, 660, 1.6, 'triangle', 0.10 * dlgScale, 0.18);
+        this.playNoise(0.8, 1200, 'bandpass', 0.09 * dlgScale, 0.35);
+        break;
+      case 'x12_spatial_refraction':
+        // Phase 6.7.16: Articulated Pylon ring lock + spatial refraction harmonic shimmer
+        this.playTone(82.41, 164.81, 1.8, 'sawtooth', 0.13 * dlgScale);
+        this.playTone(329.63, 659.25, 1.5, 'sine', 0.12 * dlgScale, 0.12);
+        this.playTone(587.33, 1174.66, 1.2, 'triangle', 0.09 * dlgScale, 0.28);
+        this.playNoise(1.1, 1650, 'bandpass', 0.10 * dlgScale, 0.10);
+        break;
+      case 'x12_ascension_climax':
+        // Resonant X-12 transformation surge + kinetic shield ignition
+        this.playTone(65.41, 130.81, 1.5, 'sawtooth', 0.18 * dlgScale);
+        this.playNoise(0.65, 900, 'bandpass', 0.19 * dlgScale, 0.05);
+        this.playTone(440, 880, 0.65, 'sine', 0.14 * dlgScale, 0.20);
+        this.playTone(554.37, 1108.73, 0.70, 'triangle', 0.11 * dlgScale, 0.32);
+        break;
+      case 'purge_tether_alarm':
+        // Urgent dual-relay containment purge alert
+        this.playTone(110, 220, 0.55, 'sawtooth', 0.17 * dlgScale);
+        this.playTone(659.25, 493.88, 0.28, 'square', 0.10 * dlgScale, 0.08);
+        this.playTone(659.25, 880, 0.32, 'triangle', 0.12 * dlgScale, 0.36);
+        break;
+      case 'ending_seal_bulkhead':
+        this.playFinalChoiceCue('story_seal');
+        break;
+      case 'ending_story_finale':
+        this.playFinalChoiceCue('story_finale');
+        break;
+      case 'ending_survival_override':
+        this.playFinalChoiceCue('survival_override');
+        break;
+    }
+  }
+
+  /**
+   * Phase 6.7.15: Physical Bio-Stim dispenser machine activation & pressurized vial dispensing SFX.
+   * Restrained pneumatic valve hiss, mechanical relay latch, and distinct harmonic signature per Bio-Stim.
+   */
+  public playBioStimDispense(stimId: string): void {
+    // Mechanical relay click + pneumatic hiss
+    this.playNoise(0.08, 1900, 'bandpass', 0.14);
+    this.playNoise(0.24, 2400, 'highpass', 0.09, 0.07);
+    // Distinct understated industrial chime chord per machine
+    const baseFreqs: Record<string, [number, number, number]> = {
+      vitality: [220, 277.18, 329.63],
+      reload_stim: [293.66, 369.99, 440],
+      rapid_fire: [246.94, 329.63, 392],
+      emergency_defib: [329.63, 440, 523.25],
+      adrenaline_surge: [349.23, 440, 587.33],
+      tactical_holster: [261.63, 329.63, 392],
+      precision_optics: [392, 493.88, 587.33],
+      blast_shield: [196, 246.94, 293.66],
+    };
+    const [f1, f2, f3] = baseFreqs[stimId] ?? [261.63, 329.63, 392];
+    this.playTone(f1, f1 * 1.02, 0.22, 'triangle', 0.12, 0.08);
+    this.playTone(f2, f2 * 1.01, 0.26, 'sine', 0.11, 0.18);
+    this.playTone(f3, f3, 0.34, 'sine', 0.10, 0.29);
+    // Vial drop mechanical clunk
+    this.playTone(130, 82, 0.10, 'triangle', 0.13, 0.36);
+  }
+
+  /**
+   * Phase 6.7.15: Boss phase shift stinger (low sub-bass surge + industrial warning pulse).
+   */
+  public playBossPhaseStinger(boss: 'vance' | 'thorne'): void {
+    if (boss === 'vance') {
+      this.playTone(82.41, 55, 0.85, 'sawtooth', 0.18);
+      this.playNoise(0.42, 650, 'bandpass', 0.16, 0.04);
+      this.playTone(329.63, 220, 0.38, 'triangle', 0.12, 0.16);
+    } else {
+      this.playTone(110, 220, 0.72, 'sawtooth', 0.16);
+      this.playTone(440, 659.25, 0.48, 'sine', 0.12, 0.14);
+      this.playNoise(0.36, 1300, 'bandpass', 0.13, 0.08);
     }
   }
 }

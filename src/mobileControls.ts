@@ -55,6 +55,7 @@ export interface MobileHudSyncState {
   protoSpecialLabel: string;
   deployableVisible: boolean;
   deployableLabel: string;
+  inspecting: boolean;
   scoreboardVisible: boolean;
   interaction: MobileInteractionInfo;
 }
@@ -79,6 +80,7 @@ export interface MobileGameBridge {
   triggerSpecialGrenade: () => void;
   triggerProtoSpecial: () => void;
   triggerDeployBuildable: () => void;
+  triggerInspect: () => void;
   triggerPause: () => void;
   toggleScoreboard: () => void;
   toggleDevPanel: () => void;
@@ -105,6 +107,7 @@ export const MOBILE_CONTROL_META: Record<
   special: { label: 'Special Grenade', optional: true, defaultW: 46, defaultH: 46 },
   proto_special: { label: 'Proto Special', optional: true, defaultW: 48, defaultH: 48 },
   deployable: { label: 'Deployable', optional: true, defaultW: 48, defaultH: 48 },
+  inspect: { label: 'Inspect Weapon', optional: true, defaultW: 44, defaultH: 44 },
   pause: { label: 'Pause', optional: false, defaultW: 42, defaultH: 42 },
   scoreboard: { label: 'Scoreboard', optional: true, defaultW: 42, defaultH: 42 },
 };
@@ -130,6 +133,7 @@ export function getPresetMobileLayout(preset: 'simple' | 'advanced'): Record<Mob
       special: { x: 34, y: 87, scale: 0.94, opacity: 0.82, visible: true },
       proto_special: { x: 65, y: 43, scale: 0.92, opacity: 0.86, visible: true },
       deployable: { x: 34, y: 66, scale: 0.92, opacity: 0.86, visible: true },
+      inspect: { x: 65, y: 26, scale: 0.88, opacity: 0.76, visible: false },
       pause: { x: 95, y: 11, scale: 1.0, opacity: 0.84, visible: true },
       scoreboard: { x: 87, y: 11, scale: 1.0, opacity: 0.82, visible: true },
     };
@@ -152,6 +156,7 @@ export function getPresetMobileLayout(preset: 'simple' | 'advanced'): Record<Mob
     special: { x: 34, y: 87, scale: 0.92, opacity: 0.82, visible: true },
     proto_special: { x: 65, y: 42, scale: 0.92, opacity: 0.86, visible: true },
     deployable: { x: 34, y: 66, scale: 0.92, opacity: 0.86, visible: true },
+    inspect: { x: 65, y: 26, scale: 0.88, opacity: 0.78, visible: true },
     pause: { x: 95, y: 11, scale: 1.0, opacity: 0.84, visible: true },
     scoreboard: { x: 87, y: 11, scale: 1.0, opacity: 0.82, visible: true },
   };
@@ -622,6 +627,13 @@ export class MobileControlsController {
     this.bindButtonTouch(this.deployBtnEl, 'deployable', () => {
       this.bridge.triggerDeployBuildable();
       this.vibrate(14);
+    });
+
+    // Optional Weapon Inspect (repositionable & toggleable in Mobile HUD Editor)
+    const inspectBtn = this.createActionButton('inspect', 'INSP', 'mob-btn-round mob-btn-xs');
+    this.bindButtonTouch(inspectBtn, 'inspect', () => {
+      this.bridge.triggerInspect();
+      this.vibrate(8);
     });
 
     // Pause & Scoreboard
@@ -1198,6 +1210,13 @@ export class MobileControlsController {
     }
     if (statsBtn) {
       statsBtn.classList.toggle('active', state.scoreboardVisible);
+    }
+    const inspectBtn = this.controlEls.get('inspect');
+    if (inspectBtn) {
+      const layoutVisible = inspectBtn.dataset.layoutVisible !== '0';
+      const canShowInspect = layoutVisible && !state.dualWieldActive && !state.downed;
+      inspectBtn.style.display = canShowInspect ? 'flex' : 'none';
+      inspectBtn.classList.toggle('active', state.inspecting);
     }
 
     // Dev mode button

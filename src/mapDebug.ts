@@ -950,3 +950,446 @@ export class MapDebugVisualizer {
     return this.lastReport;
   }
 }
+
+export interface EasterEggObjectAuditItem {
+  id: string;
+  quest: 'PROJECT_ECHO' | 'BLACKBOX' | 'PROTOCOL_GENESIS' | 'XR9_UPGRADE';
+  label: string;
+  zone: ZoneId;
+  x: number;
+  y: number;
+  z: number;
+  approachX: number;
+  approachY: number;
+  approachZ: number;
+  insideForeignCollider: string | null;
+  approachBlockedBy: string | null;
+  losStandingClear: boolean;
+  losCrouchingClear: boolean;
+  losProneClear: boolean;
+  losBlockerTag: string | null;
+  issues: string[];
+}
+
+export interface EasterEggClearanceAuditReport {
+  totalInspected: number;
+  obstructedCount: number;
+  obstructedIds: string[];
+  items: EasterEggObjectAuditItem[];
+}
+
+export function auditEasterEggClearance(facility: FacilityMap): EasterEggClearanceAuditReport {
+  const items: EasterEggObjectAuditItem[] = [];
+  const raycaster = new THREE.Raycaster();
+  const solidTargets = facility.getSolidRaycastTargets();
+
+  const findColliderAt = (
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    ignoreTag?: string,
+    allowWallMount = false
+  ): string | null => {
+    for (const c of facility.colliders) {
+      if (ignoreTag && c.tag && (c.tag === ignoreTag || c.tag.includes(ignoreTag))) continue;
+      if (c.kind === 'door') continue;
+      if (allowWallMount && c.kind === 'wall') continue;
+      const minY = c.minY ?? -12;
+      const maxY = c.maxY ?? 6;
+      if (y < minY - 0.05 || y > maxY + 0.05) continue;
+      if (
+        x + radius > c.minX &&
+        x - radius < c.maxX &&
+        z + radius > c.minZ &&
+        z - radius < c.maxZ
+      ) {
+        return c.tag || `${c.kind}@(${c.minX.toFixed(1)},${c.minZ.toFixed(1)})`;
+      }
+    }
+    return null;
+  };
+
+  const checkLos = (
+    ox: number,
+    oy: number,
+    oz: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    ignoreOwnObject?: THREE.Object3D | null
+  ): { clear: boolean; blocker: string | null } => {
+    const origin = new THREE.Vector3(ox, oy, oz);
+    const target = new THREE.Vector3(tx, ty, tz);
+    const dir = target.clone().sub(origin);
+    const dist = dir.length();
+    if (dist < 0.08) return { clear: true, blocker: null };
+    dir.normalize();
+    raycaster.set(origin, dir);
+    raycaster.near = 0.05;
+    raycaster.far = Math.max(0.06, dist - 0.48);
+
+    const hits = raycaster.intersectObjects(solidTargets, true);
+    for (const h of hits) {
+      let cur: THREE.Object3D | null = h.object;
+      let isOwn = false;
+      while (cur) {
+        if (ignoreOwnObject && cur === ignoreOwnObject) {
+          isOwn = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (isOwn) continue;
+      return { clear: false, blocker: h.object.name || h.object.parent?.name || 'solid_mesh' };
+    }
+    return { clear: true, blocker: null };
+  };
+
+  const inspectObj = (cfg: {
+    id: string;
+    quest: EasterEggObjectAuditItem['quest'];
+    label: string;
+    zone: ZoneId;
+    x: number;
+    y: number;
+    z: number;
+    approachX: number;
+    approachZ: number;
+    baseFloorY?: number;
+    ignoreTag?: string;
+    ownObject?: THREE.Object3D | null;
+    wallMounted?: boolean;
+  }) => {
+    const floorY = cfg.baseFloorY ?? facility.getSurfaceHeightAt(cfg.approachX, cfg.approachZ);
+    const insideForeignCollider = findColliderAt(cfg.x, cfg.y, cfg.z, 0.12, cfg.ignoreTag, Boolean(cfg.wallMounted));
+    const approachBlockedBy = findColliderAt(cfg.approachX, floorY + 0.9, cfg.approachZ, 0.32, cfg.ignoreTag, false);
+    const losStand = checkLos(cfg.approachX, floorY + 1.65, cfg.approachZ, cfg.x, cfg.y, cfg.z, cfg.ownObject);
+    const losCrouch = checkLos(cfg.approachX, floorY + 1.10, cfg.approachZ, cfg.x, cfg.y, cfg.z, cfg.ownObject);
+    const losProne = checkLos(cfg.approachX, floorY + 0.55, cfg.approachZ, cfg.x, cfg.y, cfg.z, cfg.ownObject);
+
+    const issues: string[] = [];
+    if (insideForeignCollider) issues.push(`inside_collider:${insideForeignCollider}`);
+    if (approachBlockedBy) issues.push(`approach_blocked:${approachBlockedBy}`);
+    if (!losStand.clear) issues.push(`los_standing_blocked:${losStand.blocker}`);
+    if (!losCrouch.clear) issues.push(`los_crouching_blocked:${losCrouch.blocker}`);
+
+    items.push({
+      id: cfg.id,
+      quest: cfg.quest,
+      label: cfg.label,
+      zone: cfg.zone,
+      x: Number(cfg.x.toFixed(2)),
+      y: Number(cfg.y.toFixed(2)),
+      z: Number(cfg.z.toFixed(2)),
+      approachX: Number(cfg.approachX.toFixed(2)),
+      approachY: Number(floorY.toFixed(2)),
+      approachZ: Number(cfg.approachZ.toFixed(2)),
+      insideForeignCollider,
+      approachBlockedBy,
+      losStandingClear: losStand.clear,
+      losCrouchingClear: losCrouch.clear,
+      losProneClear: losProne.clear,
+      losBlockerTag: losStand.blocker || losCrouch.blocker || losProne.blocker,
+      issues,
+    });
+  };
+
+  // 1. PROJECT ECHO (Easy) — Terminal + 3 Clues
+  const et = facility.projectEcho.terminal;
+  inspectObj({
+    id: et.id,
+    quest: 'PROJECT_ECHO',
+    label: et.label,
+    zone: et.zone,
+    x: et.x,
+    y: et.y,
+    z: et.z + 0.35,
+    approachX: et.x,
+    approachZ: et.z + 1.5,
+    ignoreTag: 'echo_research_terminal',
+    ownObject: null,
+  });
+  for (const c of facility.projectEcho.clues) {
+    const deskTag =
+      c.id === 'echo_clue_research'
+        ? 'research_lab_desk_sw'
+        : c.id === 'echo_clue_barracks'
+          ? 'barracks_mess_se'
+          : `crate_${c.id}`;
+    inspectObj({
+      id: c.id,
+      quest: 'PROJECT_ECHO',
+      label: c.label,
+      zone: c.zone,
+      x: c.x,
+      y: c.y + 0.08,
+      z: c.z,
+      approachX: c.teleportPos.x,
+      approachZ: c.teleportPos.z,
+      ignoreTag: deskTag,
+      ownObject: c.mesh,
+    });
+  }
+
+  // 2. PROJECT ECHO: BLACKBOX (Medium) — Tapes, Tape Deck, Gauges, Freq Console, Valves, Upload Console
+  if (facility.blackbox) {
+    for (const t of facility.blackbox.tapes) {
+      inspectObj({
+        id: t.id,
+        quest: 'BLACKBOX',
+        label: t.label,
+        zone: t.zone,
+        x: t.x,
+        y: t.y + 0.08,
+        z: t.z,
+        approachX: t.teleportPos.x,
+        approachZ: t.teleportPos.z,
+        ignoreTag: `crate_${t.id}`,
+        ownObject: t.root,
+      });
+    }
+    const td = facility.blackbox.tapeDeck;
+    inspectObj({
+      id: td.id,
+      quest: 'BLACKBOX',
+      label: td.label,
+      zone: td.zone,
+      x: td.x,
+      y: td.y,
+      z: td.z,
+      approachX: td.teleportPos.x,
+      approachZ: td.teleportPos.z,
+      ignoreTag: 'bb_tape_deck',
+      ownObject: td.root,
+    });
+    for (const g of facility.blackbox.gauges) {
+      inspectObj({
+        id: g.id,
+        quest: 'BLACKBOX',
+        label: g.label,
+        zone: g.zone,
+        x: g.x,
+        y: g.y,
+        z: g.z,
+        approachX: g.teleportPos.x,
+        approachZ: g.teleportPos.z,
+        ownObject: g.root,
+        wallMounted: true,
+      });
+    }
+    const fc = facility.blackbox.freqConsole;
+    inspectObj({
+      id: fc.id,
+      quest: 'BLACKBOX',
+      label: fc.label,
+      zone: fc.zone,
+      x: fc.x,
+      y: fc.y,
+      z: fc.z,
+      approachX: fc.teleportPos.x,
+      approachZ: fc.teleportPos.z,
+      ignoreTag: 'bb_freq_console',
+      ownObject: fc.root,
+    });
+    for (const v of facility.blackbox.valves) {
+      inspectObj({
+        id: v.id,
+        quest: 'BLACKBOX',
+        label: v.label,
+        zone: v.zone,
+        x: v.x,
+        y: v.y,
+        z: v.z,
+        approachX: v.teleportPos.x,
+        approachZ: v.teleportPos.z,
+        ownObject: v.root,
+        wallMounted: true,
+      });
+    }
+    const up = facility.blackbox.uploadConsole;
+    inspectObj({
+      id: up.id,
+      quest: 'BLACKBOX',
+      label: up.label,
+      zone: up.zone,
+      x: up.x,
+      y: up.y,
+      z: up.z,
+      approachX: up.teleportPos.x,
+      approachZ: up.teleportPos.z,
+      ignoreTag: 'bb_upload_console',
+      ownObject: up.root,
+    });
+  }
+
+  // 3. PROTOCOL: GENESIS (Main Easter Egg) — Harvesters, Sub-Level Zero terminals/intercoms/relays/workbench
+  for (const h of Object.values(facility.harvesters)) {
+    inspectObj({
+      id: h.spec.id,
+      quest: 'PROTOCOL_GENESIS',
+      label: `${h.spec.code} (${h.spec.zone})`,
+      zone: h.spec.zone,
+      x: h.spec.x,
+      y: h.spec.y + 1.2,
+      z: h.spec.z,
+      approachX: h.spec.teleportPos.x,
+      approachZ: h.spec.teleportPos.z,
+      ignoreTag: h.spec.id,
+      ownObject: h.root,
+    });
+  }
+  const slzWb = facility.workbenches.find((w) => w.zone === 'sublevel_zero');
+  if (slzWb) {
+    inspectObj({
+      id: slzWb.id,
+      quest: 'PROTOCOL_GENESIS',
+      label: slzWb.label,
+      zone: 'sublevel_zero',
+      x: slzWb.x,
+      y: -7.0,
+      z: slzWb.z,
+      approachX: slzWb.x + Math.sin(slzWb.facing) * 1.4,
+      approachZ: slzWb.z + Math.cos(slzWb.facing) * 1.4,
+      baseFloorY: -8.0,
+      ignoreTag: slzWb.id,
+    });
+  }
+  inspectObj({
+    id: 'genesis_slz_terminal',
+    quest: 'PROTOCOL_GENESIS',
+    label: 'Sub-Level Zero Main Terminal',
+    zone: 'sublevel_zero',
+    x: 32.1,
+    y: -6.8,
+    z: -85.8,
+    approachX: 30.5,
+    approachZ: -85.8,
+    baseFloorY: -8.0,
+    ignoreTag: 'slz_ops_mainframe',
+  });
+  inspectObj({
+    id: 'genesis_cell_a_intercom',
+    quest: 'PROTOCOL_GENESIS',
+    label: 'Cell A Intercom (Vance)',
+    zone: 'sublevel_zero',
+    x: 29.1,
+    y: -6.8,
+    z: -72.75,
+    approachX: 29.1,
+    approachZ: -74.2,
+    baseFloorY: -8.0,
+    wallMounted: true,
+  });
+  inspectObj({
+    id: 'genesis_cell_b_intercom',
+    quest: 'PROTOCOL_GENESIS',
+    label: 'Cell B Intercom (Julian)',
+    zone: 'sublevel_zero',
+    x: 13.5,
+    y: -6.8,
+    z: -72.75,
+    approachX: 13.5,
+    approachZ: -74.2,
+    baseFloorY: -8.0,
+    wallMounted: true,
+  });
+  inspectObj({
+    id: 'genesis_testing_console',
+    quest: 'PROTOCOL_GENESIS',
+    label: 'Testing Chamber Staging Console',
+    zone: 'sublevel_zero',
+    x: -4.5,
+    y: -5.0,
+    z: -91.0,
+    approachX: -3.2,
+    approachZ: -91.0,
+    baseFloorY: -6.0,
+    ignoreTag: 'slz_testing_obs_console',
+  });
+  inspectObj({
+    id: 'ascendant_console',
+    quest: 'PROTOCOL_GENESIS',
+    label: 'Observation Sanctum Console / Disruptor',
+    zone: 'sublevel_zero',
+    x: 27.35,
+    y: -6.8,
+    z: -98.0,
+    approachX: 28.8,
+    approachZ: -98.0,
+    baseFloorY: -8.0,
+    ignoreTag: 'slz_sanctum',
+  });
+  inspectObj({
+    id: 'ascendant_relay_nw',
+    quest: 'PROTOCOL_GENESIS',
+    label: 'Emergency Purge Relay NW',
+    zone: 'sublevel_zero',
+    x: 25.4,
+    y: -6.8,
+    z: -102.2,
+    approachX: 26.5,
+    approachZ: -101.0,
+    baseFloorY: -8.0,
+    ignoreTag: 'relay',
+    wallMounted: true,
+  });
+  inspectObj({
+    id: 'ascendant_relay_se',
+    quest: 'PROTOCOL_GENESIS',
+    label: 'Emergency Purge Relay SE',
+    zone: 'sublevel_zero',
+    x: 36.0,
+    y: -6.8,
+    z: -93.8,
+    approachX: 34.8,
+    approachZ: -95.0,
+    baseFloorY: -8.0,
+    ignoreTag: 'relay',
+    wallMounted: true,
+  });
+
+  // 4. XR-9 UPGRADE QUEST INFRASTRUCTURE (part of PROTOCOL: GENESIS)
+  for (const node of facility.xr9UpgradeNodes) {
+    const floorY = facility.getSurfaceHeightAt(node.x, node.z);
+    // Compute a natural 1.3m inward approach point inside the SAME zone with clear standing LOS
+    let ax = node.x;
+    let az = node.z;
+    const dirs: Array<[number, number]> = [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]];
+    for (const [dx, dz] of dirs) {
+      const tx = node.x + dx;
+      const tz = node.z + dz;
+      if (facility.getZoneAt(tx, tz) !== node.zone) continue;
+      if (findColliderAt(tx, floorY + 0.9, tz, 0.35, node.id)) continue;
+      if (checkLos(tx, floorY + 1.65, tz, node.x, Math.max(floorY + 0.75, node.y), node.z, node.root).clear) {
+        ax = tx;
+        az = tz;
+        break;
+      }
+    }
+    inspectObj({
+      id: node.id,
+      quest: 'XR9_UPGRADE',
+      label: node.label,
+      zone: node.zone,
+      x: node.x,
+      y: Math.max(floorY + 0.75, node.y),
+      z: node.z,
+      approachX: ax,
+      approachZ: az,
+      baseFloorY: floorY,
+      ignoreTag: node.id,
+      ownObject: node.root,
+      wallMounted: true,
+    });
+  }
+
+  const obstructed = items.filter((it) => it.issues.length > 0);
+  return {
+    totalInspected: items.length,
+    obstructedCount: obstructed.length,
+    obstructedIds: obstructed.map((it) => it.id),
+    items,
+  };
+}
+

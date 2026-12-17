@@ -677,7 +677,7 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
   addLockerBank('service_locker_n', -35.3, 0, -24.0, Math.PI / 2, 1.6, 2.05, true);
   addLockerBank('service_locker_s', -35.3, 0, 0.5, Math.PI / 2, 1.6, 2.05, true);
   addElectricalCabinet('service_breaker_mid', -35.2, -16.5, Math.PI / 2, true);
-  addBarrelCluster('service_drums_mid', -34.6, -5.8, 0xb86820, true);
+  addBarrelCluster('service_drums_mid', -35.05, -5.8, 0xb86820, true);
   addWallSign(-35.72, 2.75, -18.0, Math.PI / 2, 'SERVICE TUNNEL', 'SUB-LEVEL UTILITY ACCESS', '#ffaa38');
 
   addCeilingLight(-30.5, -22.0, 7.5, 20, 0xd42e20, 0xffb654, 0.34, 18.0);
@@ -736,11 +736,28 @@ export function buildSurfaceExpansion(ctx: ExpansionBuildContext): void {
   addMilitaryTruck('truck_west', -16.5, 22.0, 'NS', false);
   addMilitaryTruck('truck_east', 15.5, 34.5, 'EW', true);
 
-  // Concrete Jersey Barriers, Sandbag Defenses & Evacuation Supply Staging
-  addPropBox(-15.5, 0.55, 33.0, 3.2, 1.1, 0.85, concreteBarrierMat, true, 'barrier_ext_sw');
-  addPropBox(8.5, 0.55, 16.5, 3.2, 1.1, 0.85, concreteBarrierMat, true, 'barrier_ext_ne');
-  addPropBox(-19.5, 0.65, 12.2, 1.8, 1.3, 1.4, propSteelMat, true, 'ext_crate_nw1');
-  addPropBox(19.0, 0.55, 12.2, 1.6, 1.1, 1.3, woodMat, true, 'ext_crate_ne1');
+  // Concrete Jersey Barriers (with beveled top & hazard stripes), Sandbag Defenses & Evacuation Supply Staging
+  const addDetailedBarrier = (x: number, z: number, id: string) => {
+    addPropBox(x, 0.48, z, 3.2, 0.96, 0.85, concreteBarrierMat, true, id);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.16, 0.44), hazardNosingMat);
+    cap.position.set(x, 1.02, z);
+    cap.castShadow = true;
+    scene.add(cap);
+  };
+  const addBandedMilitaryCrate = (x: number, z: number, w: number, h: number, d: number, mat: THREE.Material, id: string) => {
+    addPropBox(x, h * 0.5 + 0.08, z, w, h, d, mat, true, id);
+    const skid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.08, d + 0.06), trimMat);
+    skid.position.set(x, 0.04, z);
+    const bandA = new THREE.Mesh(new THREE.BoxGeometry(0.08, h + 0.04, d + 0.04), trimMat);
+    bandA.position.set(x - w * 0.34, h * 0.5 + 0.08, z);
+    const bandB = bandA.clone();
+    bandB.position.x = x + w * 0.34;
+    scene.add(skid, bandA, bandB);
+  };
+  addDetailedBarrier(-15.5, 33.0, 'barrier_ext_sw');
+  addDetailedBarrier(8.5, 16.5, 'barrier_ext_ne');
+  addBandedMilitaryCrate(-19.5, 12.2, 1.8, 1.22, 1.4, propSteelMat, 'ext_crate_nw1');
+  addBandedMilitaryCrate(19.0, 12.2, 1.6, 1.02, 1.3, woodMat, 'ext_crate_ne1');
   addSandbagWall('ext_sandbag_nw', -9.2, 19.2, 0, 3.0);
   addSandbagWall('ext_sandbag_se', 10.2, 37.2, 0, 3.0);
   addCargoPalletStack('ext_evac_pallet_e', 20.6, 26.8, Math.PI / 2, true);

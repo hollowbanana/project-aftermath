@@ -1,7 +1,52 @@
-import { GraphicsSettings, KeybindAction, KeybindConfig, MobileSettings, PlayerSettings, SpecialGrenadeDef, SpecialGrenadeId } from './types';
+import {
+  GraphicsSettings,
+  KeybindAction,
+  KeybindConfig,
+  MobileSettings,
+  PlayerSettings,
+  SpecialGrenadeDef,
+  SpecialGrenadeId,
+  SubtitleBackground,
+  SubtitlePosition,
+  SubtitleSettings,
+  SubtitleSize,
+} from './types';
 import { loadSettingsJsonAsync, loadSettingsJsonSync, saveSettingsJson } from './platform';
 import { cloneDefaultGraphicsSettings, sanitizeGraphicsSettings } from './graphics';
 import { cloneDefaultMobileSettings, sanitizeMobileSettings } from './mobileControls';
+
+export const DEFAULT_SUBTITLE_SETTINGS: SubtitleSettings = {
+  enabled: true,
+  size: 'medium',
+  showSpeakerNames: true,
+  background: 'subtle',
+  position: 'default',
+};
+
+export function cloneDefaultSubtitleSettings(): SubtitleSettings {
+  return { ...DEFAULT_SUBTITLE_SETTINGS };
+}
+
+const VALID_SUBTITLE_SIZES = new Set<SubtitleSize>(['small', 'medium', 'large']);
+const VALID_SUBTITLE_BACKGROUNDS = new Set<SubtitleBackground>(['off', 'subtle', 'strong']);
+const VALID_SUBTITLE_POSITIONS = new Set<SubtitlePosition>(['default', 'higher']);
+
+export function sanitizeSubtitleSettings(
+  raw: Partial<SubtitleSettings> | null | undefined,
+  legacyEnabled?: boolean
+): SubtitleSettings {
+  const base = cloneDefaultSubtitleSettings();
+  if (typeof legacyEnabled === 'boolean') {
+    base.enabled = legacyEnabled;
+  }
+  if (!raw || typeof raw !== 'object') return base;
+  if (typeof raw.enabled === 'boolean') base.enabled = raw.enabled;
+  if (raw.size && VALID_SUBTITLE_SIZES.has(raw.size)) base.size = raw.size;
+  if (typeof raw.showSpeakerNames === 'boolean') base.showSpeakerNames = raw.showSpeakerNames;
+  if (raw.background && VALID_SUBTITLE_BACKGROUNDS.has(raw.background)) base.background = raw.background;
+  if (raw.position && VALID_SUBTITLE_POSITIONS.has(raw.position)) base.position = raw.position;
+  return base;
+}
 
 export const DEFAULT_KEYBINDS: KeybindConfig = {
   moveForward: 'KeyW',
@@ -37,6 +82,9 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   fov: 74,
   masterVolume: 1.0,
   ambientVolume: 0.75,
+  dialogueVolume: 0.9,
+  subtitlesEnabled: true,
+  subtitles: cloneDefaultSubtitleSettings(),
   muted: false,
   keybinds: { ...DEFAULT_KEYBINDS },
   graphics: cloneDefaultGraphicsSettings(),
@@ -115,6 +163,7 @@ export function formatBindingCode(code: string): string {
 export function cloneDefaultSettings(): PlayerSettings {
   return {
     ...DEFAULT_SETTINGS,
+    subtitles: cloneDefaultSubtitleSettings(),
     keybinds: { ...DEFAULT_KEYBINDS },
     graphics: cloneDefaultGraphicsSettings(),
     mobile: cloneDefaultMobileSettings(),
@@ -166,6 +215,7 @@ function mergeParsedSettings(raw: string | null): PlayerSettings {
     const parsed = JSON.parse(raw) as Partial<PlayerSettings> & {
       graphics?: Partial<GraphicsSettings>;
       mobile?: Partial<MobileSettings>;
+      subtitles?: Partial<SubtitleSettings>;
     };
     if (typeof parsed.sensitivity === 'number' && Number.isFinite(parsed.sensitivity)) {
       base.sensitivity = Math.max(0.2, Math.min(3.0, parsed.sensitivity));
@@ -185,6 +235,14 @@ function mergeParsedSettings(raw: string | null): PlayerSettings {
     if (typeof parsed.ambientVolume === 'number' && Number.isFinite(parsed.ambientVolume)) {
       base.ambientVolume = Math.max(0, Math.min(1, parsed.ambientVolume));
     }
+    if (typeof parsed.dialogueVolume === 'number' && Number.isFinite(parsed.dialogueVolume)) {
+      base.dialogueVolume = Math.max(0, Math.min(1, parsed.dialogueVolume));
+    }
+    if (typeof parsed.subtitlesEnabled === 'boolean') {
+      base.subtitlesEnabled = parsed.subtitlesEnabled;
+    }
+    base.subtitles = sanitizeSubtitleSettings(parsed.subtitles, parsed.subtitlesEnabled);
+    base.subtitlesEnabled = base.subtitles.enabled;
     if (typeof parsed.muted === 'boolean') {
       base.muted = parsed.muted;
     }
