@@ -844,6 +844,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
 
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, h, sz), wallMaterial);
     mesh.position.set(cx, yMin + h * 0.5, cz);
+    mesh.userData.clearanceRole = 'structural_wall';
     mesh.receiveShadow = true;
     mesh.castShadow = true;
     scene.add(mesh);
@@ -866,6 +867,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(86, 54), floorMat);
   floorMesh.rotation.x = -Math.PI / 2;
   floorMesh.position.set(2, 0, -20.0); // x: -41..45, z: -47..7
+  floorMesh.userData.clearanceRole = 'structural_floor';
   floorMesh.receiveShadow = true;
   scene.add(floorMesh);
   staticSolidMeshes.push(floorMesh);
@@ -873,6 +875,7 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   const floorMeshReactorNorth = new THREE.Mesh(new THREE.PlaneGeometry(20, 6), floorMat);
   floorMeshReactorNorth.rotation.x = -Math.PI / 2;
   floorMeshReactorNorth.position.set(0, 0, -50.0); // x: -10..10, z: -53..-47
+  floorMeshReactorNorth.userData.clearanceRole = 'structural_floor';
   floorMeshReactorNorth.receiveShadow = true;
   scene.add(floorMeshReactorNorth);
   staticSolidMeshes.push(floorMeshReactorNorth);
@@ -880,18 +883,21 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   const ceilMeshNorth = new THREE.Mesh(new THREE.PlaneGeometry(80, 34), ceilMat);
   ceilMeshNorth.rotation.x = Math.PI / 2;
   ceilMeshNorth.position.set(2, WALL_H, -30.0); // x: -38..42, z: -47..-13
+  ceilMeshNorth.userData.clearanceRole = 'structural_ceiling';
   scene.add(ceilMeshNorth);
   staticSolidMeshes.push(ceilMeshNorth);
 
   const ceilMeshReactorNorth = new THREE.Mesh(new THREE.PlaneGeometry(20, 6), ceilMat);
   ceilMeshReactorNorth.rotation.x = Math.PI / 2;
   ceilMeshReactorNorth.position.set(0, WALL_H, -50.0); // x: -10..10, z: -53..-47
+  ceilMeshReactorNorth.userData.clearanceRole = 'structural_ceiling';
   scene.add(ceilMeshReactorNorth);
   staticSolidMeshes.push(ceilMeshReactorNorth);
 
   const ceilMeshSouth = new THREE.Mesh(new THREE.PlaneGeometry(62, 20), ceilMat);
   ceilMeshSouth.rotation.x = Math.PI / 2;
   ceilMeshSouth.position.set(-7, WALL_H, -3.0); // x: -38..24, z: -13..7
+  ceilMeshSouth.userData.clearanceRole = 'structural_ceiling';
   scene.add(ceilMeshSouth);
   staticSolidMeshes.push(ceilMeshSouth);
 
@@ -4160,7 +4166,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addFloorMarking(-14.5, -2.5, 6.2, 7.8, 0xe6a832, 0.34);
   addConduitPipe(-23.2, 3.75, -12.0, -23.2, 3.75, 6.0, 0.12);
   addConduitPipe(-10.5, 3.75, -12.0, -10.5, 3.75, 6.0, 0.12);
-  addWallSign(-23.72, 2.65, 2.2, Math.PI / 2, 'LOADING BAY', 'FREIGHT & LOGISTICS', '#6cb8ff');
+  // Phase 6.7.18 Addendum: Relocated off door_loading_service (-24, 2.2) onto solid Loading Bay west wall at z=5.4
+  addWallSign(-23.72, 2.75, 5.4, Math.PI / 2, 'LOADING BAY', 'FREIGHT & LOGISTICS', '#6cb8ff');
 
   // 4. Military Operations Center: command consoles, central tactical briefing table (in interiorDesign.ts) & comms rack
   addWorkstation('ops_cmd_console_n', 22.2, 1.35, 1.8, -Math.PI / 2, screenBlueMat, true);
@@ -4204,7 +4211,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   addContainmentTube(31.8, -33.6, 'containment_pod_se1');
   addMedicalGurney('containment_gurney_n', 23.5, -43.5, 0, true);
   addLabEquipmentDesk('containment_desk_se', 25.0, -46.15, 0, true);
-  addBarrelCluster('containment_drums_e', 32.6, -39.8, 0x3b8c6e, true);
+  // Phase 6.7.18 Addendum: Relocated clear of win_containment_east (34, -39.0) inward landing
+  addBarrelCluster('containment_drums_e', 32.8, -36.2, 0x3b8c6e, true);
   addFloorMarking(23.5, -40.0, 7.0, 5.2, 0x6beeff, 0.30);
   addWorkstation('containment_obs_console_1', 11.4, 1.60, -36.8, Math.PI / 2, screenBlueMat, true);
   addWorkstation('containment_obs_console_2', 13.8, 1.60, -35.2, Math.PI, screenAmberMat, true);
@@ -4232,7 +4240,8 @@ export async function buildFacilityMap(scene: THREE.Scene): Promise<FacilityMap>
   // 11. Reactor Complex: control consoles, coolant switchgear cabinets & radiation exclusion floor ring
   addWorkstation('reactor_ctrl_west', -8.3, 1.50, -51.4, 0, screenAmberMat, true);
   addWorkstation('reactor_ctrl_east', 8.3, 1.50, -51.4, 0, screenAmberMat, true);
-  addElectricalCabinet('reactor_cab_sw', -9.2, -45.2, Math.PI / 2, true);
+  // Phase 6.7.18 Addendum: Relocated off stairs_reactor_west_south (-9.4..-6.6, -46.8..-44.2) onto solid south wall symmetrical with reactor_cab_se
+  addElectricalCabinet('reactor_cab_sw', -8.8, -37.8, Math.PI, true);
   addElectricalCabinet('reactor_cab_se', 8.4, -37.8, Math.PI, true);
   addFloorMarking(0, -43.5, 5.4, 5.4, 0xff8822, 0.45);
   addConduitPipe(-1.2, 3.6, -43.5, -9.6, 3.6, -43.5, 0.14);

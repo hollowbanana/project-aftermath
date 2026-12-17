@@ -1036,6 +1036,8 @@ export interface GameHandle {
   teleportToZone?(zone: ZoneId): void;
   setPlayerPose?(x: number, z: number, yaw?: number, pitch?: number): void;
   auditEasterEggs?(): unknown;
+  runEnvironmentClearanceAudit?(): unknown;
+  setClearanceAuditOverlay?(enabled: boolean): boolean;
   hints?: {
     getActive: () => unknown;
     cycleTier: () => number;

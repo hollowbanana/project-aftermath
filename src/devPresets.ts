@@ -925,13 +925,20 @@ export const DEV_SCENARIO_PRESETS: DevScenarioPreset[] = [
   {
     id: 'env_clearance_audit',
     category: 'environment',
-    name: 'Full Facility Clearance Audit',
-    description: 'Runs automated MapValidationReport across all 17 sectors (colliders, interactables, doors, spawns).',
-    modifies: ['Map Debug', 'Diagnostics'],
-    startingConditions: 'All 17 Sectors • Non-destructive Audit',
+    name: 'Environment Clearance Audit',
+    description:
+      'Audits all 17 sectors for doorway/window obstructions AND storytelling record placement (floating, clipping, support, Cell A/B visibility, interactable clearance), displays 3D clearance volumes, and reports pass/fail summary.',
+    modifies: ['Clearance Audit', 'Record Placement Audit', '3D Clearance Overlay', 'AI Paused'],
+    startingConditions: 'All 17 Sectors • Clearance & Record Placement Audit • AI Paused',
     run: (b) => {
+      b.setAiPaused(true);
+      const clr = b.runEnvironmentClearanceAudit();
       const rep = b.runMapValidation();
-      return `Map Audit: ${rep.errors === 0 ? 'PASS' : 'ISSUES'} (${rep.stats.sectorsReachable}/${rep.stats.sectorsAudited} sectors, ${rep.errors} errors).`;
+      b.setClearanceAuditOverlayEnabled(true);
+      b.setMapDebugVisFlag('colliders', true);
+      const ra = clr.recordAudit;
+      const status = clr.passed && rep.errors === 0 ? 'PASS' : 'FAIL';
+      return `Environment Clearance Audit [${status}]: ${clr.totalPassagesInspected} passages & ${ra.totalInspected} storytelling objects (${ra.passedCount}/${ra.totalInspected} PASS, Floating:${ra.floatingCount}, Clipping:${ra.clippingCount}, CellA:${ra.cellAUnobstructed ? 'CLEAR' : 'BLOCKED'}, CellB:${ra.cellBUnobstructed ? 'CLEAR' : 'BLOCKED'}) • ${clr.criticalFailures} critical, ${clr.warnings} warnings, MapValErr:${rep.errors}.`;
     },
   },
   {

@@ -618,6 +618,7 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     const slab = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.36, hyp + 0.4), shaftConcreteMat);
     slab.position.set(SHAFT_CX, (yNorth + ySouth) * 0.5 + 0.18, (zNorth + zSouth) * 0.5);
     slab.rotation.x = -angle;
+    slab.userData.clearanceRole = 'structural_ceiling';
     scene.add(slab);
     staticSolidMeshes.push(slab);
   };
@@ -626,6 +627,7 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
   // Mid-shaft flat ceiling: z = -60..-57, y = 0.2 (4.2m headroom above Y = -4.0m landing)
   const midCeil = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.36, 3.4), shaftConcreteMat);
   midCeil.position.set(SHAFT_CX, 0.38, -58.5);
+  midCeil.userData.clearanceRole = 'structural_ceiling';
   scene.add(midCeil);
   staticSolidMeshes.push(midCeil);
   // Lower flight ceiling: z = -68..-60, y = -3.8..0.2 (4.2m headroom above Y = -8.0m..-4.0m)
@@ -640,6 +642,7 @@ export function buildSubLevelZero(ctx: SubLevelZeroBuildContext): SubLevelZeroRu
     const slab = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.45, hyp + 0.3), bunkerConcreteMat);
     slab.position.set(SHAFT_CX, (yNorth + ySouth) * 0.5 - 0.36, (zNorth + zSouth) * 0.5);
     slab.rotation.x = -angle;
+    slab.userData.clearanceRole = 'structural_floor';
     scene.add(slab);
   };
   addSlopedShaftUnderSlab(-57.0, -49.0, -4.0, 0.0);

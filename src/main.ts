@@ -179,6 +179,12 @@ import {
   MapValidationReport,
   runAutomatedMapValidation,
 } from './mapDebug';
+import {
+  ClearanceAuditReport,
+  ClearanceAuditVisualizer,
+  runEnvironmentClearanceAudit,
+  validateEnvironmentalPlacement,
+} from './clearanceAudit';
 import { QuestHintTier, resolveActiveQuestHint } from './questHints';
 import {
   XR9_AMMO_TYPE_LABEL,
@@ -633,6 +639,8 @@ class ProjectAftermathGame {
   private debugNavBoundsGroup = new THREE.Group();
   private mapDebugVis!: MapDebugVisualizer;
   private lastMapReport: MapValidationReport | null = null;
+  private clearanceAuditVis!: ClearanceAuditVisualizer;
+  private lastClearanceReport: ClearanceAuditReport | null = null;
 
   // Persistent PC Controls & Settings
   private settings: PlayerSettings = loadPlayerSettingsSync();
@@ -1544,6 +1552,7 @@ class ProjectAftermathGame {
       }
     );
     this.mapDebugVis = new MapDebugVisualizer(this.scene);
+    this.clearanceAuditVis = new ClearanceAuditVisualizer(this.scene);
     this.bossMgr = new BossEncounterManager({
       scene: this.scene,
       navGrid: this.navGrid,
@@ -2188,6 +2197,7 @@ class ProjectAftermathGame {
 
   private setSettingsTab(tab: 'controls' | 'graphics' | 'audio' | 'subtitles' | 'mobile'): void {
     this.settingsTab = tab;
+    this.elSettings.dataset.activeTab = tab;
     this.elTabBtnControls.classList.toggle('active', tab === 'controls');
     this.elTabBtnAudio.classList.toggle('active', tab === 'audio');
     this.elTabBtnSubtitles?.classList.toggle('active', tab === 'subtitles');
@@ -2198,12 +2208,15 @@ class ProjectAftermathGame {
     this.elPanelSubtitles?.classList.toggle('active', tab === 'subtitles');
     this.elPanelGraphics.classList.toggle('active', tab === 'graphics');
     this.elPanelMobile.classList.toggle('active', tab === 'mobile');
+    const scrollEl = this.elSettings.querySelector<HTMLElement>('.settings-scroll');
+    if (scrollEl) scrollEl.scrollTop = 0;
   }
 
   private openSettings(
     returnTo: 'title' | 'paused',
     initialTab: 'controls' | 'graphics' | 'audio' | 'subtitles' | 'mobile' = 'graphics'
   ): void {
+    if (this.startInProgress) return;
     this.settingsOpen = true;
     this.settingsReturnScreen = returnTo;
     this.rebindingAction = null;
@@ -13303,6 +13316,9 @@ class ProjectAftermathGame {
     if (this.mapDebugVis && this.devModeActive) {
       this.mapDebugVis.updateDynamic(dt, this.playerX, this.playerY, this.playerZ, this.zombieMgr, this.navGrid);
     }
+    if (this.clearanceAuditVis && this.devModeActive) {
+      this.clearanceAuditVis.update(dt);
+    }
 
     // Handle Interaction prompt & F trigger
     const interaction = this.getCurrentInteraction();
@@ -15540,6 +15556,20 @@ class ProjectAftermathGame {
         this.updateHUD();
       },
       auditEasterEggs: () => auditEasterEggClearance(this.facility),
+      runEnvironmentClearanceAudit: () => {
+        this.lastClearanceReport = runEnvironmentClearanceAudit(this.facility, this.scene);
+        if (this.clearanceAuditVis?.enabled) {
+          this.clearanceAuditVis.rebuild(this.lastClearanceReport);
+        }
+        return this.lastClearanceReport;
+      },
+      setClearanceAuditOverlay: (enabled: boolean) => {
+        if (!this.lastClearanceReport) {
+          this.lastClearanceReport = runEnvironmentClearanceAudit(this.facility, this.scene);
+        }
+        this.clearanceAuditVis.setEnabled(enabled, this.lastClearanceReport);
+        return this.clearanceAuditVis.enabled;
+      },
       hints: {
         getActive: () => ({ tier: this.questHintTier, bundle: this.getActiveQuestHintBundle() }),
         cycleTier: () => this.cycleQuestHintTier(),
@@ -17622,6 +17652,7 @@ class ProjectAftermathGame {
     this.setDebugVisFlag('spawns', false);
     this.setDebugVisFlag('perfHud', false);
     this.mapDebugVis?.setAllOff();
+    this.clearanceAuditVis?.setEnabled(false);
     this.lightingCtrl?.hideAllDebugVis();
     this.elDevPanel.classList.remove('visible');
     this.elDevActiveBadge.classList.remove('visible');
@@ -19346,6 +19377,21 @@ class ProjectAftermathGame {
           this.lastMapReport = runAutomatedMapValidation(this.facility);
         }
         this.mapDebugVis.setFlag(key, value, this.facility, this.openDoors, this.lastMapReport);
+      },
+      runEnvironmentClearanceAudit: () => {
+        this.lastClearanceReport = runEnvironmentClearanceAudit(this.facility, this.scene);
+        if (this.clearanceAuditVis?.enabled) {
+          this.clearanceAuditVis.rebuild(this.lastClearanceReport);
+        }
+        return this.lastClearanceReport;
+      },
+      getClearanceAuditOverlayEnabled: () => Boolean(this.clearanceAuditVis?.enabled),
+      setClearanceAuditOverlayEnabled: (enabled: boolean) => {
+        if (!this.clearanceAuditVis) return;
+        if (enabled && !this.lastClearanceReport) {
+          this.lastClearanceReport = runEnvironmentClearanceAudit(this.facility, this.scene);
+        }
+        this.clearanceAuditVis.setEnabled(enabled, this.lastClearanceReport);
       },
       getPlayerFloorAlignment: () => ({
         x: this.playerX,

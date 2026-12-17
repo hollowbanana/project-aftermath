@@ -1233,7 +1233,8 @@ export function buildPhase3Interiors(ctx: InteriorDesignContext): void {
   const busBar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 4.6), hazardNosingMat);
   busBar.position.set(-17.0, 3.15, -22.75);
   scene.add(busBar);
-  addWallBulletinBoard(-10.28, 2.25, -26.2, -Math.PI / 2, 'TURBINE GRID // MAINTENANCE SCHEMATIC', '#ffaa38');
+  // Phase 6.7.18 Addendum: Relocated off door_testing_west (-10, -26.0) onto solid Power Station south wall
+  addWallBulletinBoard(-12.6, 2.25, -13.28, Math.PI, 'TURBINE GRID // MAINTENANCE SCHEMATIC', '#ffaa38');
 
   // ============================================================
   // 9. RESEARCH WING (x: 10..24, z: -31..-13)

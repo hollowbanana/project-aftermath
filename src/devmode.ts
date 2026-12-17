@@ -28,6 +28,7 @@ import {
   MapDebugVisFlags,
   MapValidationReport,
 } from './mapDebug';
+import { ClearanceAuditReport } from './clearanceAudit';
 import {
   BalanceConfigPatch,
   BalanceEnemyKey,
@@ -348,6 +349,9 @@ export interface DevBridge {
   runMapValidation(): MapValidationReport;
   getMapDebugVisFlags(): MapDebugVisFlags;
   setMapDebugVisFlag(key: keyof MapDebugVisFlags, value: boolean): void;
+  runEnvironmentClearanceAudit(): ClearanceAuditReport;
+  getClearanceAuditOverlayEnabled(): boolean;
+  setClearanceAuditOverlayEnabled(enabled: boolean): void;
   getPlayerFloorAlignment(): { x: number; y: number; z: number; floorY: number; zone: ZoneId };
   inspectNearbyInteractables(): Array<{
     id: string;
@@ -529,6 +533,7 @@ export class DevModeController {
 
   // Map Debugging & Validation state
   private lastMapReport: MapValidationReport | null = null;
+  private lastClearanceReport: ClearanceAuditReport | null = null;
   private manualChecklist: ManualChecklistItem[] = createDefaultManualChecklist();
 
   constructor(bridge: DevBridge) {
@@ -1584,9 +1589,93 @@ export class DevModeController {
     if (!this.lastMapReport) {
       this.lastMapReport = this.bridge.runMapValidation();
     }
+    if (!this.lastClearanceReport) {
+      this.lastClearanceReport = this.bridge.runEnvironmentClearanceAudit();
+    }
     const rep = this.lastMapReport;
+    const clr = this.lastClearanceReport;
+    const clrOverlayOn = this.bridge.getClearanceAuditOverlayEnabled();
     const wrap = document.createElement('div');
     wrap.className = 'dev-section-stack';
+
+    // 0. Dedicated Environment Clearance Audit (Phase 6.7.18 Addendum)
+    const clrCard = document.createElement('div');
+    clrCard.className = 'dev-card';
+    const clrColor = clr.passed ? '#45d178' : '#ff4d4d';
+    const clrBadge = clr.passed
+      ? `PASS — 0 CRITICAL (${clr.warnings} WARNINGS)`
+      : `FAIL — ${clr.criticalFailures} CRITICAL • ${clr.warnings} WARNINGS`;
+    clrCard.innerHTML = `
+      <div class="dev-row-wrap" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div class="dev-card-title" style="margin:0;">ENVIRONMENT CLEARANCE AUDIT — <span style="color:${clrColor};">${clrBadge}</span></div>
+          <div class="dq-status" style="font-size:11px;">
+            Audited ${clr.timestamp} • ${clr.sectorsAudited}/17 Sectors • ${clr.totalPassagesInspected} Passages
+            (${clr.breakdown.purchasableDoors} Doors • ${clr.breakdown.openPassages} Open • ${clr.breakdown.lockedDoors} Locked • ${clr.breakdown.windows} Windows • ${clr.breakdown.stairsAndRamps} Stairs • ${clr.breakdown.catwalksAndBridges} Decks)
+          </div>
+        </div>
+        <div class="dev-row-wrap" style="gap:6px;">
+          <button class="dev-btn ${clrOverlayOn ? 'on' : ''}" id="dmd-clr-overlay">3D CLEARANCE VOLUMES: ${clrOverlayOn ? 'ON' : 'OFF'}</button>
+          <button class="dev-btn accent" id="dmd-run-clr">RUN CLEARANCE AUDIT</button>
+        </div>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;font-size:11px;color:#b4c0ca;">
+        <span>Visual Overlaps: <b>${clr.countsByKind.visual_overlap}</b></span>
+        <span>Door Anim Conflicts: <b>${clr.countsByKind.door_animation_conflict}</b></span>
+        <span>Collider Obstructions: <b>${clr.countsByKind.collider_obstruction}</b></span>
+        <span>Window Obstructions: <b>${clr.countsByKind.window_obstruction}</b></span>
+        <span>Corridor/Stair: <b>${clr.countsByKind.corridor_obstruction}</b></span>
+        <span>Nav Blocked: <b>${clr.countsByKind.nav_blocked}</b></span>
+        <span>Doors 2-Sided OK: <b>${clr.doorInteractionChecks.filter((d) => d.passed).length}/${clr.doorInteractionChecks.length}</b></span>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;font-size:11px;color:#b4c0ca;padding:5px 8px;border-radius:4px;background:rgba(20,30,38,0.55);border:1px solid rgba(120,170,200,0.22);">
+        <span>Records: <b style="color:${clr.recordAudit.passed ? '#7ff0a8' : '#ff9494'};">${clr.recordAudit.passedCount}/${clr.recordAudit.totalInspected} PASS</b></span>
+        <span>Floating: <b>${clr.recordAudit.floatingCount}</b></span>
+        <span>Clipping: <b>${clr.recordAudit.clippingCount}</b></span>
+        <span>Unsupported: <b>${clr.recordAudit.unsupportedCount}</b></span>
+        <span>Passage Block: <b>${clr.recordAudit.passageObstructionCount}</b></span>
+        <span>Interactable: <b>${clr.recordAudit.interactableObstructionCount}</b></span>
+        <span>Cell A (Vance): <b style="color:${clr.recordAudit.cellAUnobstructed ? '#7ff0a8' : '#ff9494'};">${clr.recordAudit.cellAUnobstructed ? 'UNOBSTRUCTED' : 'OBSTRUCTED'}</b></span>
+        <span>Cell B (Julian): <b style="color:${clr.recordAudit.cellBUnobstructed ? '#7ff0a8' : '#ff9494'};">${clr.recordAudit.cellBUnobstructed ? 'UNOBSTRUCTED' : 'OBSTRUCTED'}</b></span>
+      </div>
+      <div class="dev-row-wrap" style="margin-bottom:8px;gap:4px;">
+        ${clr.sectorSummary
+          .map(
+            (s) =>
+              `<span style="font-size:10px;padding:2px 6px;border-radius:3px;border:1px solid ${s.status === 'PASS' ? 'rgba(69,209,120,0.45)' : 'rgba(255,77,77,0.75)'};background:${s.status === 'PASS' ? 'rgba(69,209,120,0.12)' : 'rgba(255,77,77,0.22)'};color:${s.status === 'PASS' ? '#7ff0a8' : '#ff9494'};">${s.label}: ${s.status}</span>`
+          )
+          .join('')}
+      </div>
+      <div class="dev-log-list" style="max-height:170px;" id="dmd-clr-list">
+        ${
+          clr.failures.length === 0
+            ? `<div class="dev-log-entry info">ALL 17 SECTORS & ${clr.recordAudit.totalInspected} STORYTELLING OBJECTS PASS: 0 floating, 0 clipping, 0 doorway/window blockers, Cell A (Vance) & Cell B (Julian) 100% unobstructed across all ${clr.totalPassagesInspected} inspected passages.</div>`
+            : clr.failures
+                .map(
+                  (f) => `
+              <div class="dev-log-entry ${f.severity === 'critical' ? 'error' : 'warn'}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <span>[${f.kind.toUpperCase()}][${f.sector.toUpperCase()}] <b>${f.objectName}</b> -> ${f.passageLabel} (${f.x}, ${f.y}, ${f.z})</span>
+                <button class="dev-btn sm" data-clr-inspect="${f.inspectPos.x},${f.inspectPos.z},${f.inspectPos.yaw}">INSPECT</button>
+              </div>
+            `
+                )
+                .join('')
+        }
+      </div>
+      <div class="dev-log-list" style="max-height:140px;margin-top:6px;" id="dmd-rec-list">
+        ${clr.recordAudit.items
+          .map(
+            (r) => `
+          <div class="dev-log-entry ${r.status === 'PASS' ? 'info' : 'error'}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;">
+            <span>[${r.status}][${r.sector.toUpperCase()}] <b>${r.code}</b> — gap:${r.gapMeters !== null ? `${r.gapMeters.toFixed(3)}m` : 'N/A'} cov:${Math.round(r.supportCoverage * 100)}% ${r.issues.length > 0 ? `• ${r.issues.join(' | ')}` : `• grounded on ${r.supportName.slice(0, 38)}`}</span>
+            <button class="dev-btn sm" data-clr-inspect="${r.inspectPos.x},${r.inspectPos.z},${r.inspectPos.yaw}">INSPECT</button>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+    wrap.appendChild(clrCard);
 
     // 1. Automated Map Validation Pass
     const valCard = document.createElement('div');
@@ -1617,7 +1706,7 @@ export class DevModeController {
       <div class="dev-log-list" style="max-height:150px;" id="dmd-issue-list">
         ${
           rep.issues.length === 0
-            ? '<div class="dev-log-entry info">All automated checks passed: 0 missing colliders, 0 floating objects, 0 doorway blockers, 0 invalid spawns, all 11 sectors connected.</div>'
+            ? '<div class="dev-log-entry info">All automated checks passed: 0 missing colliders, 0 floating objects, 0 doorway blockers, 0 invalid spawns, all 17 sectors connected.</div>'
             : rep.issues
                 .map(
                   (iss) => `
@@ -1719,6 +1808,30 @@ export class DevModeController {
     this.bodyEl.appendChild(wrap);
 
     // Wire events
+    document.getElementById('dmd-run-clr')?.addEventListener('click', () => {
+      this.lastClearanceReport = this.bridge.runEnvironmentClearanceAudit();
+      this.log(
+        this.lastClearanceReport.passed ? 'info' : 'warn',
+        'CLEARANCE',
+        `Clearance Audit [${this.lastClearanceReport.passed ? 'PASS' : 'FAIL'}]: ${this.lastClearanceReport.totalPassagesInspected} passages across ${this.lastClearanceReport.sectorsAudited} sectors — ${this.lastClearanceReport.criticalFailures} critical, ${this.lastClearanceReport.warnings} warnings.`
+      );
+      this.renderActiveTab();
+    });
+    document.getElementById('dmd-clr-overlay')?.addEventListener('click', () => {
+      const next = !this.bridge.getClearanceAuditOverlayEnabled();
+      this.bridge.setClearanceAuditOverlayEnabled(next);
+      this.log('info', 'CLEARANCE', `3D Clearance Volumes Overlay ${next ? 'ENABLED' : 'DISABLED'}`);
+      this.renderActiveTab();
+    });
+    clrCard.querySelectorAll('[data-clr-inspect]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const [xStr, zStr, yawStr] = ((el as HTMLElement).dataset.clrInspect || '0,0,0').split(',');
+        this.bridge.setClearanceAuditOverlayEnabled(true);
+        this.bridge.teleportToCoords(Number(xStr) || 0, Number(zStr) || 0, Number(yawStr) || 0);
+        this.bridge.closeDevPanel();
+      });
+    });
+
     document.getElementById('dmd-run-val')?.addEventListener('click', () => {
       this.lastMapReport = this.bridge.runMapValidation();
       this.log(

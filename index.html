@@ -2563,6 +2563,10 @@
       visibility: visible;
       pointer-events: auto;
     }
+    .overlay-screen:not(.visible),
+    .overlay-screen:not(.visible) * {
+      pointer-events: none !important;
+    }
 
     /* Asymmetric left-aligned cinematic layout for Title & Pause */
     .overlay-screen.menu-left {
@@ -2951,6 +2955,7 @@
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
+      flex-shrink: 0;
     }
     .settings-tabs {
       display: flex;
@@ -2961,6 +2966,22 @@
       border-bottom: 1px solid var(--border-steel);
       padding-bottom: 0;
       flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .settings-gfx-preset-dock {
+      display: none;
+      flex-shrink: 0;
+      padding: 10px 0 8px;
+      border-bottom: 1px solid rgba(152, 160, 168, 0.18);
+    }
+    #settings-screen[data-active-tab="graphics"] .settings-gfx-preset-dock {
+      display: block;
+    }
+    .settings-gfx-preset-dock .settings-section-title {
+      margin: 0 0 8px;
+    }
+    .settings-gfx-preset-dock .preset-btn-row {
+      margin-bottom: 0;
     }
     .settings-tab-group { display: flex; gap: 4px; flex-wrap: wrap; }
     .settings-tab-btn {
@@ -2996,9 +3017,13 @@
     }
     .settings-scroll {
       overflow-y: auto;
+      overflow-x: hidden;
       padding-right: 6px;
-      margin: 14px 0 18px;
-      flex: 1;
+      margin: 12px 0 16px;
+      flex: 1 1 auto;
+      min-height: 0;
+      scroll-padding-top: 8px;
+      scroll-padding-bottom: 8px;
     }
     .settings-section-title {
       font-family: 'SpaceMono', monospace;
@@ -3075,6 +3100,7 @@
       align-items: center;
       gap: 12px;
       flex-wrap: wrap;
+      flex-shrink: 0;
       border-top: 1px solid var(--border-steel);
       padding-top: 12px;
     }
@@ -3848,7 +3874,7 @@
       gap: 8px;
     }
 
-    /* Compact landscape phone responsiveness (e.g. 844x390) — leaves desktop >=720px 100% untouched */
+    /* Compact landscape phone responsiveness (e.g. 844x390, 667x375) — leaves desktop >=720px 100% untouched */
     @media (max-height: 520px) {
       .overlay-screen {
         padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
@@ -3861,20 +3887,22 @@
         gap: 8px !important;
       }
       .game-title {
-        font-size: clamp(22px, 5.2vh, 30px) !important;
-        line-height: 1.02 !important;
+        font-size: clamp(20px, 5vh, 26px) !important;
+        line-height: 1.0 !important;
         margin-bottom: 2px !important;
       }
       .subtitle, .dossier-header-meta {
-        font-size: 10px !important;
+        font-size: 9px !important;
+        padding-bottom: 4px !important;
         margin-bottom: 4px !important;
       }
       .menu-stack {
         gap: 6px !important;
       }
       .menu-btn {
-        padding: 7px 12px !important;
-        font-size: 12px !important;
+        min-height: 36px;
+        padding: 6px 11px !important;
+        font-size: 11.5px !important;
       }
       .controls-summary,
       .title-briefing-strip {
@@ -3886,20 +3914,123 @@
         padding: 12px 18px !important;
         gap: 6px !important;
       }
+      #title-screen.overlay-screen.menu-left {
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px max(14px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+      }
+      #title-screen .dossier-column {
+        width: min(392px, 47vw);
+        max-height: calc(100dvh - 16px);
+        justify-content: flex-start;
+        padding: 0 4px 0 0;
+      }
+      #title-screen .title-rule { margin: 4px 0 3px; }
+      #title-screen .game-subtitle {
+        font-size: 9px;
+        line-height: 1.25;
+      }
+      #title-screen .menu-nav-stack {
+        margin-top: 7px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px;
+      }
+      #title-screen #btn-start {
+        grid-column: 1 / -1;
+        min-height: 44px;
+        padding: 8px 12px !important;
+        font-size: 13px !important;
+      }
+      #title-screen #btn-title-settings,
+      #title-screen #btn-title-controls {
+        min-height: 36px;
+        padding: 6px 9px !important;
+        font-size: 10.5px !important;
+        letter-spacing: 0.08em;
+      }
+      #title-screen #btn-title-credits {
+        grid-column: 1 / -1;
+        min-height: 34px;
+        padding: 5px 10px !important;
+        font-size: 10.5px !important;
+        letter-spacing: 0.1em;
+      }
+      #title-screen .menu-btn .btn-code {
+        font-size: 9px;
+        margin-left: 6px;
+        flex-shrink: 0;
+      }
       #autodetect-banner {
-        padding: 7px 10px !important;
-        margin-top: 4px !important;
+        padding: 6px 9px !important;
+        margin-top: 6px !important;
+      }
+      #autodetect-banner .autodetect-head {
+        font-size: 9px;
+        margin-bottom: 2px;
+      }
+      #autodetect-banner .autodetect-reason {
+        font-size: 10.5px;
+        line-height: 1.25;
+        margin-bottom: 5px;
+      }
+      #autodetect-banner .autodetect-actions {
+        gap: 5px;
       }
       #autodetect-banner .dev-btn {
-        padding: 4px 8px !important;
-        font-size: 10px !important;
+        padding: 4px 7px !important;
+        font-size: 9.5px !important;
+        min-height: 26px;
       }
       .settings-frame {
-        max-height: calc(100dvh - 16px) !important;
-        padding: 10px 14px !important;
+        max-height: calc(100dvh - 14px) !important;
+        height: calc(100dvh - 14px);
+        padding: 8px 12px !important;
+      }
+      .settings-top-row .dossier-header-meta {
+        display: none;
+      }
+      .settings-top-row .game-title {
+        font-size: 18px !important;
+        margin-bottom: 0 !important;
+      }
+      .settings-fps-pill {
+        font-size: 10px;
+        padding: 2px 8px;
+        margin-bottom: 0;
+      }
+      .settings-tabs {
+        margin-top: 6px;
+      }
+      .settings-tab-btn {
+        padding: 5px 12px;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+      }
+      .settings-gfx-preset-dock {
+        padding: 6px 0 6px;
+      }
+      .settings-gfx-preset-dock .settings-section-title {
+        font-size: 9px;
+        margin: 0 0 4px;
+        padding-bottom: 2px;
+      }
+      .settings-gfx-preset-dock .preset-btn {
+        padding: 5px 4px;
+        font-size: 10.5px;
+        letter-spacing: 0.08em;
       }
       .settings-scroll {
-        max-height: calc(100dvh - 150px) !important;
+        max-height: none !important;
+        margin: 6px 0 8px;
+      }
+      .settings-footer {
+        padding-top: 6px;
+        gap: 8px;
+      }
+      .settings-footer .cta-btn {
+        padding: 6px 14px;
+        font-size: 11.5px;
       }
       .mob-editor-toolbar {
         padding: 6px 10px max(6px, env(safe-area-inset-bottom));
@@ -3907,18 +4038,18 @@
       }
       .mob-editor-hint { display: none; }
       .overlay-screen.menu-left {
-        padding: 10px max(14px, env(safe-area-inset-right)) 10px max(18px, env(safe-area-inset-left));
+        padding: 8px max(14px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
         align-items: center;
       }
       .dossier-column {
         width: min(380px, 60vw);
-        max-height: calc(100dvh - 20px);
+        max-height: calc(100dvh - 16px);
         justify-content: flex-start;
         padding-top: 2px;
       }
-      .title-rule { margin: 7px 0 6px; }
-      .game-subtitle { font-size: 9.5px; line-height: 1.35; }
-      .menu-nav-stack { margin-top: 10px; gap: 5px; }
+      .title-rule { margin: 6px 0 5px; }
+      .game-subtitle { font-size: 9.5px; line-height: 1.3; }
+      .menu-nav-stack { margin-top: 8px; gap: 5px; }
       .title-briefing-right { max-width: 240px; }
       .briefing-card { padding: 9px 12px; }
       .briefing-map { font-size: 13px; }
@@ -3936,8 +4067,10 @@
 
     @media (max-width: 720px) {
       .title-briefing-right { display: none; }
-      .overlay-screen.menu-left { justify-content: flex-start; }
-      .dossier-column { width: min(440px, 92vw); }
+      .overlay-screen.menu-left,
+      #title-screen.overlay-screen.menu-left { justify-content: flex-start; }
+      .dossier-column,
+      #title-screen .dossier-column { width: min(440px, calc(100vw - 32px)); }
     }
 
     /* =====================================================================
@@ -4216,6 +4349,34 @@
       #caption-layer[data-size="small"] #caption-box { font-size: 13px; }
       #caption-layer[data-size="medium"] #caption-box { font-size: 14.5px; }
       #caption-layer[data-size="large"] #caption-box { font-size: 17px; }
+      body.mobile-hud-active #caption-layer {
+        bottom: max(84px, calc(env(safe-area-inset-bottom) + 78px));
+      }
+      body.mobile-hud-active #caption-box {
+        max-width: min(215px, 34vw);
+        padding: 4px 8px;
+        font-size: 11px !important;
+        line-height: 1.3;
+      }
+      body.mobile-hud-active #caption-speaker {
+        display: block !important;
+        margin-bottom: 2px;
+      }
+      body.mobile-hud-active #caption-text {
+        display: block;
+      }
+      body.mobile-hud-active #round-banner {
+        top: 44px;
+        padding: 4px 14px;
+      }
+      body.mobile-hud-active #round-banner-title {
+        font-size: 22px;
+        letter-spacing: 0.14em;
+      }
+      body.mobile-hud-active #round-banner-sub {
+        font-size: 9px;
+        letter-spacing: 0.12em;
+      }
     }
 
     /* Subtitle Live Preview inside Settings */
@@ -5242,6 +5403,16 @@
           <button id="tab-btn-mobile" class="settings-tab-btn">MOBILE</button>
         </div>
       </div>
+      <div class="settings-gfx-preset-dock">
+        <div class="settings-section-title">VISUAL QUALITY PRESET (LIVE PREVIEW)</div>
+        <div class="preset-btn-row">
+          <button class="preset-btn" data-gfx-preset="ultra">ULTRA</button>
+          <button class="preset-btn" data-gfx-preset="medium">MEDIUM</button>
+          <button class="preset-btn" data-gfx-preset="low">LOW</button>
+          <button class="preset-btn" data-gfx-preset="potato">POTATO</button>
+          <button class="preset-btn" data-gfx-preset="custom" disabled style="cursor:default;opacity:0.85;">CUSTOM</button>
+        </div>
+      </div>
       <div class="settings-scroll">
         <!-- TAB 1: CONTROLS -->
         <div id="settings-panel-controls" class="settings-tab-panel active">
@@ -5375,14 +5546,6 @@
 
         <!-- TAB 3: GRAPHICS & PERFORMANCE -->
         <div id="settings-panel-graphics" class="settings-tab-panel">
-          <div class="settings-section-title">VISUAL QUALITY PRESET (LIVE PREVIEW)</div>
-          <div class="preset-btn-row">
-            <button class="preset-btn" data-gfx-preset="ultra">ULTRA</button>
-            <button class="preset-btn" data-gfx-preset="medium">MEDIUM</button>
-            <button class="preset-btn" data-gfx-preset="low">LOW</button>
-            <button class="preset-btn" data-gfx-preset="potato">POTATO</button>
-            <button class="preset-btn" data-gfx-preset="custom" disabled style="cursor:default;opacity:0.85;">CUSTOM</button>
-          </div>
           <div class="preset-desc-bar">
             <span id="gfx-preset-desc">Balanced 90% render scale, 1024px shadows &amp; moderate particles.</span>
             <button id="btn-gfx-autodetect" class="dev-btn sm accent">AUTO-DETECT RECOMMENDED</button>

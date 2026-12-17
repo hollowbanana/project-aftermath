@@ -95,7 +95,8 @@ export function buildXr9UpgradeInfrastructure(
   // =========================================================================
   const cryoValveSpecs: Array<{ id: string; x: number; z: number; rotY: number }> = [
     { id: 'borealis_pipe_1', x: -28.5, z: -31.45, rotY: 0 },
-    { id: 'borealis_pipe_2', x: -35.45, z: -38.5, rotY: Math.PI / 2 },
+    // Phase 6.7.18 Addendum: Relocated off win_tunnels_west (-36, -39.0) landing to solid west wall at z=-36.0
+    { id: 'borealis_pipe_2', x: -35.45, z: -36.0, rotY: Math.PI / 2 },
     { id: 'borealis_pipe_3', x: -21.0, z: -46.45, rotY: Math.PI },
   ];
   for (let i = 0; i < cryoValveSpecs.length; i++) {
@@ -219,10 +220,10 @@ export function buildXr9UpgradeInfrastructure(
     );
   }
 
-  // Reactor Complex lightning rods (x2)
+  // Reactor Complex lightning rods (x2) — Phase 6.7.18 Addendum: clear open floor north of Reactor Core, away from elevated decks & stairs
   const rodSpecs: Array<{ id: string; x: number; z: number }> = [
-    { id: 'voltaic_lightning_rod_1', x: -8.2, z: -48.6 },
-    { id: 'voltaic_lightning_rod_2', x: 8.2, z: -48.6 },
+    { id: 'voltaic_lightning_rod_1', x: -3.8, z: -47.2 },
+    { id: 'voltaic_lightning_rod_2', x: 3.8, z: -47.2 },
   ];
   for (let i = 0; i < rodSpecs.length; i++) {
     const spec = rodSpecs[i];
@@ -291,7 +292,8 @@ export function buildXr9UpgradeInfrastructure(
   const canisterSpecs: Array<{ id: string; zone: ZoneId; x: number; z: number; label: string }> = [
     { id: 'helios_canister_1', zone: 'loading', x: -21.8, z: -4.8, label: 'Loading Bay Thermal Canister' },
     { id: 'helios_canister_2', zone: 'exterior', x: -12.2, z: 22.0, label: 'Exterior Grounds West Thermal Canister' },
-    { id: 'helios_canister_3', zone: 'exterior', x: 15.8, z: 28.0, label: 'Exterior Grounds East Thermal Canister' },
+    // Phase 6.7.18 Addendum: Relocated clear of Exterior Grounds East Perimeter Lane (x=16, z=28.5)
+    { id: 'helios_canister_3', zone: 'exterior', x: 21.2, z: 28.0, label: 'Exterior Grounds East Thermal Canister' },
   ];
   for (const spec of canisterSpecs) {
     const g = new THREE.Group();
@@ -308,7 +310,7 @@ export function buildXr9UpgradeInfrastructure(
     registerNode(spec.id, 'helios', 'thermal_canister', spec.label, spec.zone, spec.x, 0, spec.z, g, indMat);
   }
 
-  // Military Ops surge objective infrastructure
+  // Military Ops surge objective infrastructure — Phase 6.7.18 Addendum: relocated clear of win_ops_east (24, -1.5)
   {
     const g = new THREE.Group();
     g.rotation.y = -Math.PI / 2;
@@ -328,15 +330,15 @@ export function buildXr9UpgradeInfrastructure(
       'surge_relay',
       'Military Ops Thermal Surge Relay',
       'ops',
-      23.2,
+      23.4,
       0,
-      -2.4,
+      -4.2,
       g,
       indMat
     );
   }
 
-  // Reactor Complex Thermal Matrix
+  // Reactor Complex Thermal Matrix — Phase 6.7.18 Addendum: relocated clear of win_reactor_north (0, -53)
   {
     const g = new THREE.Group();
     const indMat = makeStandbyIndicator(0xff7b29);
@@ -353,9 +355,9 @@ export function buildXr9UpgradeInfrastructure(
       'thermal_matrix',
       'Reactor Complex Thermal Matrix',
       'reactor',
-      0.0,
+      2.35,
       0,
-      -52.2,
+      -52.35,
       g,
       indMat
     );

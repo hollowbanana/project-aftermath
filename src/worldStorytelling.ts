@@ -142,11 +142,11 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     sectorLabel: 'Starting Laboratory',
     audioUrl: 'assets/audio/log_01_kowalski.mp3',
     durationSec: 26.5,
-    x: -5.3,
+    x: -5.42,
     y: 0.96,
     z: -3.55,
     facing: 0,
-    teleportPos: { x: -4.4, z: -2.2, yaw: 0 },
+    teleportPos: { x: -4.8, z: -2.2, yaw: 0 },
     dossierTags: ['audio_logs', 'personnel', 'facility_history'],
     summary: 'Early routine lab shift log noting unexplained post-midnight voltage dips while upper labs were idle.',
     segments: [
@@ -180,11 +180,11 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     sectorLabel: 'Military Barracks',
     audioUrl: 'assets/audio/log_02_mercer_watch.mp3',
     durationSec: 18.9,
-    x: 3.1,
+    x: 3.60,
     y: 1.38,
     z: -7.55,
     facing: Math.PI,
-    teleportPos: { x: 3.1, z: -9.2, yaw: Math.PI },
+    teleportPos: { x: 3.60, z: -9.1, yaw: Math.PI },
     dossierTags: ['audio_logs', 'personnel', 'facility_history'],
     summary: 'Guard watch addendum reporting freight elevators bypassing Barracks without signed manifests.',
     segments: [
@@ -218,11 +218,11 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     sectorLabel: 'Military Operations Center',
     audioUrl: 'assets/audio/log_03_harrow_directive.mp3',
     durationSec: 22.6,
-    x: 15.65,
-    y: 0.87,
-    z: -6.78,
+    x: 16.05,
+    y: 0.866,
+    z: -6.80,
     facing: 0,
-    teleportPos: { x: 15.65, z: -5.2, yaw: 0 },
+    teleportPos: { x: 16.05, z: -5.3, yaw: 0 },
     dossierTags: ['audio_logs', 'personnel', 'facility_history', 'chimera', 'thorne'],
     summary: 'Colonel Harrow seals Chimera-0 transit manifests under Director Thorne and forbids security from logging elevator weights.',
     segments: [
@@ -256,11 +256,11 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     sectorLabel: 'Underground Power Station',
     audioUrl: 'assets/audio/log_04_lindqvist_grid.mp3',
     durationSec: 23.0,
-    x: -23.25,
+    x: -23.30,
     y: 0.94,
-    z: -24.05,
+    z: -23.62,
     facing: Math.PI / 2,
-    teleportPos: { x: -21.6, z: -24.05, yaw: Math.PI / 2 },
+    teleportPos: { x: -21.6, z: -23.62, yaw: Math.PI / 2 },
     dossierTags: ['audio_logs', 'personnel', 'facility_history'],
     summary: 'Chief technician reports turbines running 18% past thermal load to feed an unlisted conduit below the Reactor.',
     segments: [
@@ -294,11 +294,11 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     sectorLabel: 'Research Wing',
     audioUrl: 'assets/audio/log_05_sato_chimera.mp3',
     durationSec: 23.2,
-    x: 11.75,
-    y: 0.92,
-    z: -14.75,
+    x: 12.82,
+    y: 0.90,
+    z: -14.96,
     facing: Math.PI,
-    teleportPos: { x: 11.75, z: -16.4, yaw: Math.PI },
+    teleportPos: { x: 12.82, z: -16.2, yaw: Math.PI },
     dossierTags: ['audio_logs', 'personnel', 'chimera', 'vance', 'julian', 'thorne'],
     summary: 'Dr. Sato discovers her Chimera-0 cellular drift charts were altered and Subjects 04 & 07 were removed from medical review.',
     segments: [
@@ -333,8 +333,8 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     audioUrl: 'assets/audio/log_06_okafor_quarantine.mp3',
     durationSec: 21.3,
     x: 24.55,
-    y: 0.92,
-    z: -46.05,
+    y: 0.90,
+    z: -46.04,
     facing: 0,
     teleportPos: { x: 24.55, z: -44.5, yaw: 0 },
     dossierTags: ['audio_logs', 'personnel', 'facility_history', 'chimera', 'thorne'],
@@ -370,12 +370,11 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     sectorLabel: 'Maintenance Tunnels',
     audioUrl: 'assets/audio/log_07_lindqvist_bulkheads.mp3',
     durationSec: 19.8,
-    x: -35.2,
-    y: 1.02,
-    z: -34.6,
-    facing: Math.PI / 2,
-    needsShelf: true,
-    teleportPos: { x: -33.4, z: -34.6, yaw: Math.PI / 2 },
+    x: -34.38,
+    y: 0.92,
+    z: -44.46,
+    facing: 0.35,
+    teleportPos: { x: -33.1, z: -43.2, yaw: 0.75 },
     dossierTags: ['audio_logs', 'personnel', 'facility_history'],
     summary: 'Minutes before the 03:17 blackout, maintenance crews were ordered to weld lower hatches shut as something struck the bulkhead.',
     segments: [
@@ -409,11 +408,11 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     sectorLabel: 'Central Testing Chamber',
     audioUrl: 'assets/audio/log_08_sato_xr9.mp3',
     durationSec: 16.7,
-    x: -8.35,
+    x: -8.24,
     y: 0.88,
-    z: -34.65,
+    z: -34.67,
     facing: Math.PI / 2,
-    teleportPos: { x: -6.7, z: -34.65, yaw: Math.PI / 2 },
+    teleportPos: { x: -6.7, z: -34.67, yaw: Math.PI / 2 },
     dossierTags: ['audio_logs', 'xr9', 'chimera'],
     summary: 'Dr. Sato clarifies that the XR-9 Resonance Emitter and its four harmonic paths were engineered to dampen unstable Chimera fields.',
     segments: [
@@ -447,11 +446,11 @@ export const AUDIO_LOG_DEFS: readonly AudioLogDef[] = [
     sectorLabel: 'Security Annex',
     audioUrl: 'assets/audio/log_09_mercer_missing.mp3',
     durationSec: 17.3,
-    x: -25.15,
+    x: -25.00,
     y: 1.02,
-    z: 13.75,
+    z: 13.08,
     facing: -Math.PI / 2,
-    teleportPos: { x: -27.0, z: 13.75, yaw: -Math.PI / 2 },
+    teleportPos: { x: -27.0, z: 13.08, yaw: -Math.PI / 2 },
     dossierTags: ['audio_logs', 'personnel', 'facility_history', 'chimera', 'thorne'],
     summary: 'Mercer finds east CCTV reels erased and X-09/X-12 transfer canisters signed out under Director clearance.',
     segments: [
@@ -534,11 +533,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'lab',
     sectorLabel: 'Starting Laboratory',
     folderColorHex: 0xb69c68,
-    x: 3.1,
+    x: 3.72,
     y: 0.96,
-    z: 6.08,
+    z: 6.10,
     facing: Math.PI,
-    teleportPos: { x: 3.1, z: 4.5, yaw: Math.PI },
+    teleportPos: { x: 3.72, z: 4.6, yaw: Math.PI },
     dossierTags: ['documents', 'facility_history'],
     paragraphs: [
       'AIRLOCK TELEMETRY: Seals 01-A through 01-C held positive pressure across 00:00–04:00 cycle. Ambient particulate count within standard clean-room tolerance.',
@@ -560,11 +559,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'barracks',
     sectorLabel: 'Military Barracks',
     folderColorHex: 0x5c6852,
-    x: 7.45,
+    x: 7.18,
     y: 0.82,
-    z: -8.35,
+    z: -8.18,
     facing: Math.PI,
-    teleportPos: { x: 6.0, z: -8.35, yaw: -Math.PI / 2 },
+    teleportPos: { x: 6.0, z: -8.18, yaw: -Math.PI / 2 },
     dossierTags: ['documents', 'personnel'],
     paragraphs: [
       'ACTIVE WATCH DETAIL: Squad Alpha (4 personnel) assigned to Perimeter & Security Annex. Squad Bravo (4 personnel) assigned to Containment Escort.',
@@ -586,11 +585,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'loading',
     sectorLabel: 'Underground Loading Bay',
     folderColorHex: 0xa88a56,
-    x: -13.0,
+    x: -13.18,
     y: 0.94,
-    z: -12.25,
+    z: -12.32,
     facing: 0,
-    teleportPos: { x: -13.0, z: -10.6, yaw: 0 },
+    teleportPos: { x: -13.18, z: -10.6, yaw: 0 },
     dossierTags: ['documents', 'facility_history', 'chimera'],
     paragraphs: [
       'SHIPMENT #89-411: Four lead-lined cylindrical containers (Gross Weight: 1,420 kg). Origin: [[REDACTED]]. Destination listed as "SUB-LEVEL UTILITY — PRIORITY ONE".',
@@ -612,11 +611,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'ops',
     sectorLabel: 'Military Operations Center',
     folderColorHex: 0x4c5848,
-    x: 17.25,
-    y: 0.87,
-    z: -7.55,
+    x: 16.85,
+    y: 0.866,
+    z: -7.42,
     facing: 0,
-    teleportPos: { x: 17.25, z: -5.6, yaw: 0 },
+    teleportPos: { x: 16.85, z: -5.6, yaw: 0 },
     dossierTags: ['documents', 'personnel', 'chimera', 'thorne'],
     paragraphs: [
       'TO: SENIOR WATCH OFFICERS // FROM: COL. R. HARROW // SUBJECT: PROJECT CHIMERA-0 INFORMATION CONTROL.',
@@ -638,11 +637,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'power',
     sectorLabel: 'Underground Power Station',
     folderColorHex: 0x9b7a48,
-    x: -23.25,
-    y: 0.94,
-    z: -23.15,
-    facing: Math.PI / 2,
-    teleportPos: { x: -21.6, z: -23.15, yaw: Math.PI / 2 },
+    x: -14.58,
+    y: 0.92,
+    z: -29.91,
+    facing: 0,
+    teleportPos: { x: -14.58, z: -28.4, yaw: 0 },
     dossierTags: ['documents', 'personnel', 'facility_history'],
     paragraphs: [
       'TURBINE BUS A/B: Sustained output at 118% nominal capacity for 36 consecutive hours. Stator temperature warning tripped three times; automatic breaker trip was manually jumpered by [[REDACTED]].',
@@ -664,11 +663,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'research',
     sectorLabel: 'Research Wing',
     folderColorHex: 0x8ea0a8,
-    x: 23.15,
-    y: 0.88,
-    z: -18.55,
+    x: 22.60,
+    y: 0.93,
+    z: -26.20,
     facing: -Math.PI / 2,
-    teleportPos: { x: 21.5, z: -18.55, yaw: -Math.PI / 2 },
+    teleportPos: { x: 21.1, z: -26.20, yaw: -Math.PI / 2 },
     dossierTags: ['documents', 'chimera', 'vance', 'julian'],
     paragraphs: [
       'OBSERVATION CYCLE 19: Exposure to Chimera-0 harmonic carrier induces rapid cellular hyper-metabolism followed by acute neural destabilization in 94% of test cohorts.',
@@ -690,11 +689,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'archives',
     sectorLabel: 'Research Archives',
     folderColorHex: 0x7e4238,
-    x: 29.7,
-    y: 0.92,
-    z: -13.85,
+    x: 30.58,
+    y: 0.90,
+    z: -14.06,
     facing: Math.PI,
-    teleportPos: { x: 29.7, z: -15.6, yaw: Math.PI },
+    teleportPos: { x: 30.58, z: -15.4, yaw: Math.PI },
     dossierTags: ['documents', 'personnel', 'thorne', 'facility_history'],
     paragraphs: [
       'SUBJECT: THORNE, ARIS (Ph.D., Biophysics & High-Energy Resonance). Appointed Site 09 Facility Director in 1984 following the closure of [[REDACTED]] Directorate.',
@@ -716,11 +715,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'containment',
     sectorLabel: 'Containment Wing',
     folderColorHex: 0x944038,
-    x: 11.45,
+    x: 11.52,
     y: 2.48,
-    z: -36.5,
+    z: -36.28,
     facing: Math.PI / 2,
-    teleportPos: { x: 12.8, z: -36.5, yaw: Math.PI / 2 },
+    teleportPos: { x: 12.8, z: -36.28, yaw: Math.PI / 2 },
     dossierTags: ['documents', 'personnel', 'facility_history', 'chimera'],
     paragraphs: [
       'INCIDENT TIME: 01:18 HOURS. Three quarantine orderlies exposed during specimen transfer from Research Wing. Symptoms progressed from disorientation to violent motor hyperactivity in under 40 minutes.',
@@ -742,11 +741,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'testing',
     sectorLabel: 'Central Testing Chamber',
     folderColorHex: 0x4c7a88,
-    x: 8.35,
+    x: 8.28,
     y: 0.88,
-    z: -30.15,
+    z: -30.02,
     facing: -Math.PI / 2,
-    teleportPos: { x: 6.7, z: -30.15, yaw: -Math.PI / 2 },
+    teleportPos: { x: 6.7, z: -30.02, yaw: -Math.PI / 2 },
     dossierTags: ['documents', 'xr9'],
     paragraphs: [
       'PROTOTYPE DESIGNATION: XR-9 Resonance Emitter. Designed to counter unstable Chimera-0 bio-fields using modular harmonic crystal cores.',
@@ -768,11 +767,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'reactor',
     sectorLabel: 'Reactor Complex',
     folderColorHex: 0x9c6b36,
-    x: -8.1,
+    x: -7.82,
     y: 2.38,
-    z: -51.3,
+    z: -51.28,
     facing: 0,
-    teleportPos: { x: -8.1, z: -49.8, yaw: 0 },
+    teleportPos: { x: -7.82, z: -49.8, yaw: 0 },
     dossierTags: ['documents', 'facility_history'],
     paragraphs: [
       'CORE TELEMETRY (02:45): Harmonic feedback spikes detected on Lower Bus 09. Coolant flow pressure oscillating between 82% and 134% without operator input.',
@@ -794,11 +793,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'exterior',
     sectorLabel: 'Surface Compound',
     folderColorHex: 0x626c58,
-    x: -0.45,
+    x: 0.48,
     y: 2.63,
-    z: 28.75,
+    z: 28.60,
     facing: Math.PI,
-    teleportPos: { x: 0.0, z: 27.1, yaw: Math.PI },
+    teleportPos: { x: 0.48, z: 27.1, yaw: Math.PI },
     dossierTags: ['documents', 'facility_history'],
     paragraphs: [
       'PROTOCOL BLACKOUT (03:14): Surface convoy departure halted by order of [[REDACTED]]. All perimeter gates sealed; transport trucks immobilized at Checkpoint North.',
@@ -820,11 +819,11 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     zone: 'warehouse',
     sectorLabel: 'Industrial Warehouse',
     folderColorHex: 0x8e6b44,
-    x: 42.15,
+    x: 42.08,
     y: 2.88,
-    z: 12.6,
+    z: 11.70,
     facing: -Math.PI / 2,
-    teleportPos: { x: 40.5, z: 12.6, yaw: -Math.PI / 2 },
+    teleportPos: { x: 40.5, z: 11.70, yaw: -Math.PI / 2 },
     dossierTags: ['documents', 'chimera', 'thorne'],
     paragraphs: [
       'INVENTORY DISCREPANCY (02:50): Two reinforced cryogenic stasis canisters — Serial X-09 (Kinetic Catalyst) and Serial X-12 (Harmonic Stabilizer) — missing from Cage B-4.',
@@ -839,26 +838,25 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     title: 'Subject 04 — Vance (X-09 Containment Record)',
     docType: 'Subject Observation Sheet',
     classification: 'EYES ONLY',
-    department: 'Sub-Level Zero — Cell A',
+    department: 'Sub-Level Zero — Observation Station A',
     author: 'Dr. Aris Thorne',
     date: '1989-10-19',
     chronologicalOrder: 13,
     zone: 'sublevel_zero',
-    sectorLabel: 'Sub-Level Zero (Cell A)',
+    sectorLabel: 'Sub-Level Zero (Obs. Station A)',
     folderColorHex: 0x8a4832,
-    x: 28.8,
-    y: -7.02,
-    z: -73.05,
+    x: 26.06,
+    y: -7.12,
+    z: -73.38,
     facing: Math.PI,
-    needsShelf: true,
-    teleportPos: { x: 28.8, z: -74.6, yaw: 0 },
+    teleportPos: { x: 26.06, z: -74.9, yaw: Math.PI },
     dossierTags: ['documents', 'vance', 'chimera', 'thorne'],
     paragraphs: [
       'SUBJECT 04 (VANCE): Former facility security specialist voluntarily—later involuntarily—assigned to X-09 kinetic infusion trials after resisting [[REDACTED]].',
       'CONTAINMENT STATUS: Cell A reinforced polycarbonate locks holding at 84% tolerance. Subject remains lucid between surge episodes and repeatedly warns personnel away from Dr. Thorne’s Sanctum.',
       'THORNE ANNOTATION: "X-09 resonance exceeds biological equilibrium. Should Cell A interlocks fail during Harvester discharge, Subject 04 will enter irreversible kinetic overload."',
     ],
-    footnote: 'SUB-LEVEL ZERO // CONTAINMENT CELL A',
+    footnote: 'SUB-LEVEL ZERO // OBSERVATION STATION A',
   },
   {
     id: 'doc_14_slz_julian',
@@ -866,26 +864,25 @@ export const FACILITY_DOCUMENT_DEFS: readonly FacilityDocumentDef[] = [
     title: 'Subject 07 — Julian (X-12 Harmonic Profile)',
     docType: 'Subject Observation Sheet',
     classification: 'EYES ONLY',
-    department: 'Sub-Level Zero — Cell B',
+    department: 'Sub-Level Zero — Observation Station B',
     author: 'Dr. Aris Thorne',
     date: '1989-10-19',
     chronologicalOrder: 14,
     zone: 'sublevel_zero',
-    sectorLabel: 'Sub-Level Zero (Cell B)',
+    sectorLabel: 'Sub-Level Zero (Obs. Station B)',
     folderColorHex: 0x3b6c7a,
-    x: 13.5,
-    y: -7.02,
-    z: -73.05,
+    x: 21.14,
+    y: -7.12,
+    z: -73.38,
     facing: Math.PI,
-    needsShelf: true,
-    teleportPos: { x: 13.5, z: -74.6, yaw: 0 },
+    teleportPos: { x: 21.14, z: -74.9, yaw: Math.PI },
     dossierTags: ['documents', 'julian', 'chimera', 'thorne'],
     paragraphs: [
       'SUBJECT 07 (JULIAN): Unique neural harmonic baseline discovered during initial Chimera-0 screening. Unlike Subject 04, Julian suppresses cascade drift without external dampeners.',
       'OBSERVATION NOTE: Cell B intercom left active at low gain. Subject 07 has deduced the connection between the Bio-Kinetic Harvesters and the Sanctum containment pylon.',
       'THORNE ANNOTATION: "Subject 07 proves X-12 ascension is achievable without cognitive collapse. Keep Cell B sealed until the Observation Sanctum apparatus reaches full charge."',
     ],
-    footnote: 'SUB-LEVEL ZERO // CONTAINMENT CELL B',
+    footnote: 'SUB-LEVEL ZERO // OBSERVATION STATION B',
   },
 ];
 
@@ -1084,19 +1081,12 @@ export class WorldStorytellingManager {
     const faceGeo = new THREE.BoxGeometry(0.32, 0.02, 0.18);
     const reelGeo = new THREE.CylinderGeometry(0.048, 0.048, 0.022, 12);
     const ledGeo = new THREE.BoxGeometry(0.036, 0.022, 0.022);
-    const shelfGeo = new THREE.BoxGeometry(0.54, 0.04, 0.36);
 
     for (const def of AUDIO_LOG_DEFS) {
       const g = new THREE.Group();
       g.name = `AudioLog_${def.id}`;
       g.position.set(def.x, def.y, def.z);
       g.rotation.y = def.facing;
-
-      if (def.needsShelf) {
-        const shelf = new THREE.Mesh(shelfGeo, this.shelfMat);
-        shelf.position.set(0, -0.02, 0);
-        g.add(shelf);
-      }
 
       const body = new THREE.Mesh(bodyGeo, this.tapeDeckMat);
       body.position.set(0, 0.06, 0);
@@ -1137,19 +1127,12 @@ export class WorldStorytellingManager {
   private buildDocumentProps(): void {
     const folderGeo = new THREE.BoxGeometry(0.28, 0.018, 0.35);
     const pageGeo = new THREE.PlaneGeometry(0.24, 0.30);
-    const shelfGeo = new THREE.BoxGeometry(0.50, 0.036, 0.42);
 
     for (const def of FACILITY_DOCUMENT_DEFS) {
       const g = new THREE.Group();
       g.name = `FacilityDoc_${def.id}`;
       g.position.set(def.x, def.y, def.z);
-      g.rotation.y = def.facing + 0.12;
-
-      if (def.needsShelf) {
-        const shelf = new THREE.Mesh(shelfGeo, this.shelfMat);
-        shelf.position.set(0, -0.02, 0);
-        g.add(shelf);
-      }
+      g.rotation.y = def.facing + 0.06;
 
       const folderMat = new THREE.MeshStandardMaterial({
         color: def.folderColorHex,
@@ -1198,33 +1181,39 @@ export class WorldStorytellingManager {
     const badgeGeo = new THREE.BoxGeometry(0.08, 0.006, 0.055);
     const toolboxGeo = new THREE.BoxGeometry(0.38, 0.16, 0.18);
 
-    // 1. Starting Lab — abandoned steel thermos & staff ID badge on west bench
+    // 1. Starting Lab — abandoned steel thermos & staff ID badge on clear east end of west bench
     const labThermos = new THREE.Mesh(thermosGeo, thermosMat);
-    labThermos.position.set(-4.05, 0.96 + 0.11, -3.52);
+    labThermos.name = 'micro_lab_thermos';
+    labThermos.position.set(-3.72, 0.96 + 0.11, -3.55);
     const labBadge = new THREE.Mesh(badgeGeo, badgeMat);
-    labBadge.position.set(-4.22, 0.96 + 0.004, -3.45);
+    labBadge.name = 'micro_lab_badge';
+    labBadge.position.set(-3.88, 0.96 + 0.003, -3.48);
     labBadge.rotation.y = 0.38;
     this.microDetailGroup.add(labThermos, labBadge);
 
-    // 2. Barracks — abandoned mess cup on mess table
+    // 2. Barracks — abandoned mess cup on clear center-north surface of mess table
     const barCup = new THREE.Mesh(cupGeo, cupMat);
-    barCup.position.set(8.15, 0.82 + 0.038, -8.22);
+    barCup.name = 'micro_barracks_cup';
+    barCup.position.set(7.82, 0.82 + 0.0375, -8.12);
     this.microDetailGroup.add(barCup);
 
-    // 3. Auxiliary Research — specimen folder & thermos on NW bench
+    // 3. Auxiliary Research — thermos on clear west-front corner of aux lab desk
     const auxThermos = new THREE.Mesh(thermosGeo, thermosMat);
-    auxThermos.position.set(-14.2, 0.90 + 0.11, 45.75);
+    auxThermos.name = 'micro_aux_thermos';
+    auxThermos.position.set(-15.48, 0.90 + 0.11, 45.98);
     this.microDetailGroup.add(auxThermos);
 
-    // 4. Reactor Complex — maintenance toolbox next to west control console (elevated platform y=1.50)
+    // 4. Reactor Complex — maintenance toolbox resting flush on elevated platform (y=1.50)
     const rctBox = new THREE.Mesh(toolboxGeo, toolboxMat);
+    rctBox.name = 'micro_reactor_toolbox';
     rctBox.position.set(-6.85, 1.50 + 0.08, -51.65);
     rctBox.rotation.y = 0.18;
     this.microDetailGroup.add(rctBox);
 
-    // 5. Sub-Level Zero Ops — abandoned director's mug near tape core
+    // 5. Sub-Level Zero Ops — abandoned director's mug resting flush on tape core
     const slzCup = new THREE.Mesh(cupGeo, cupMat);
-    slzCup.position.set(33.25, -6.88 + 0.038, -86.18);
+    slzCup.name = 'micro_slz_cup';
+    slzCup.position.set(33.25, -6.88 + 0.0375, -86.18);
     this.microDetailGroup.add(slzCup);
   }
 
